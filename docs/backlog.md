@@ -5,18 +5,23 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Decisions for the owner
 
-- **Which git version is the compatibility target**, and how it is pinned for
-  tests (a vendored git.git checkout at a tag, or the system git in CI).
-- **How compatibility is proven:** run git's own `t/` suite against `grft`
-  installed as `git`, compare `grft` with real git command by command (a
-  differential oracle, as tmxr does with `tmxr-compat-oracle`), or both.
-- **What to build first.** A read-only slice (open a repository, read loose and
-  packed objects, resolve refs, `cat-file`, `rev-parse`, `log`) is the usual
-  start, since every other command stands on it.
-- **SHA-256 object format** from the start, or SHA-1 first.
-- **Whether to reuse gitoxide crates** for any part (hashing, pack decoding,
-  config parsing) or build everything in-house like the other kryptic-sh
-  projects.
+The plan is written against proposed answers, listed under "Proposed decisions"
+in `docs/plan/01-overview.md`. None is confirmed yet:
+
+- **Compatibility target:** git 2.56.1, built from its tag in CI.
+- **Proof of compatibility:** the differential oracle and corpus first, git's
+  `t/` suite once the write path can build its fixtures.
+- **Object formats:** SHA-1 and SHA-256 designed in together, SHA-1 tested
+  first.
+- **gitoxide:** not reused; general-purpose crates (zlib, hashing) allowed, each
+  recorded when added.
+- **First slice:** the read path, after the oracle.
+
+## Coverage gaps
+
+- **The oracle on macOS and Windows.** Phase 03 runs it on Linux only, as tmxr's
+  does; building git 2.56.1 from source on the other two runners is not planned
+  yet.
 
 ## Not set up yet
 
