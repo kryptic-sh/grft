@@ -47,13 +47,40 @@ apps/
 └── grft/           # bin: `grft`
 crates/
 ├── grft-core/          # lib: the git library, re-exporting the split crates
+├── grft-config/        # lib: config file syntax, lookups and value types
 ├── grft-hash/          # lib: object IDs, SHA-1 and SHA-256
 └── grft-compat-oracle/ # test harness: grft compared with git (unpublished)
+fuzz/                   # cargo-fuzz targets, a workspace of their own
+├── fuzz_targets/       # one binary per target, calling src/lib.rs
+├── seeds/<target>/     # starting inputs, committed
+└── regressions/<target>/ # inputs that once crashed, minimized, committed
 ```
 
 The binary stays thin: every bit of git behaviour belongs in a library crate,
 where other programs can use it and it can be tested without the CLI. The
 library is split into more `grft-*` crates as its seams appear.
+
+## Fuzzing
+
+Every parser of untrusted input has a target in `fuzz/`, with its body in
+`fuzz/src/lib.rs`. The replay test runs each committed seed and regression input
+through its target on stable, as CI's `fuzz-replay` job does:
+
+```sh
+cargo test --manifest-path fuzz/Cargo.toml --locked
+```
+
+Fuzzing itself needs nightly and
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
+
+```sh
+cargo +nightly fuzz run --fuzz-dir fuzz config_file \
+  fuzz/corpus/config_file fuzz/seeds/config_file -- -max_total_time=60
+```
+
+`fuzz.yml` runs every target briefly on each push to `main` and for longer
+nightly. An input that crashes a target is fixed with that input, minimized
+(`cargo +nightly fuzz tmin`), committed under `fuzz/regressions/<target>/`.
 
 ## Compatibility with git
 

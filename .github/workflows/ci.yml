@@ -105,6 +105,29 @@ jobs:
       # yanked advisories are warnings, matching deny.toml's policy.
       - run: cargo audit
 
+  # The fuzz crate (fuzz/, its own workspace) on stable: formatted, lint
+  # clean, and every committed seed and regression input through its target,
+  # so a crash a fuzzer found stays fixed. The fuzzing is fuzz.yml.
+  fuzz-replay:
+    name: fuzz targets replay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+          cache: false
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
+      - run:
+          cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked --
+          -D warnings
+      - run: cargo test --manifest-path fuzz/Cargo.toml --locked
+
   test:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

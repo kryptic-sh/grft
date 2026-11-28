@@ -1,0 +1,28 @@
+# A user's ~/.gitconfig, as people write them.
+[user]
+	name = A U Thor
+	email = author@example.com
+[core]
+	editor = vim
+	autocrlf = input
+	pager = less -FRX
+[alias]
+	lg = log --graph --pretty=format:'%h %s' --abbrev-commit
+	st = status -sb ; short
+	wip = "!git add -A && git commit -m \"wip\""
+[color "diff"]
+	meta = yellow bold
+[url "git@github.com:"]
+	insteadOf = https://github.com/
+[remote "origin"]
+	url = https://example.com/repo.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[branch "main"]
+	remote = origin
+	merge = refs/heads/main
+[http]
+	postBuffer = 512m
+[gc]
+	auto = 0x100
+[includeIf "gitdir:~/work/"]
+	path = ~/.gitconfig-work

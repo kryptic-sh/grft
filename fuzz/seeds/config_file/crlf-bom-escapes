@@ -1,0 +1,9 @@
+﻿[Core]
+	Bare = false
+	SharedRepository = 0660 \
+  ; trailing
+[Sec "Sub \"q\" \\"]
+	k = " a\tb\n" # c
+[deprecated.Sub]
+	flag
+	empty =

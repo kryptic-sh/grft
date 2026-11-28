@@ -1,0 +1,18 @@
+[package]
+name = "grft-config"
+description = "git's config file syntax for grft."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "config"]
+categories = ["development-tools", "parser-implementations"]
+
+[dependencies]
+thiserror = "2.0.21"
+
+[lints]
+workspace = true

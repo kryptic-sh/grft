@@ -1,0 +1,35 @@
+[package]
+name = "grft-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+description = "Fuzz targets for grft's parsers of untrusted input: cargo fuzz run <target>."
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace, so the main build and the stable toolchain never see
+# libfuzzer-sys.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+grft-config = { version = "0.1.0", path = "../crates/grft-config" }
+grft-hash = { version = "0.1.0", path = "../crates/grft-hash" }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "config_file"
+path = "fuzz_targets/config_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "object_id_hex"
+path = "fuzz_targets/object_id_hex.rs"
+test = false
+doc = false
+bench = false

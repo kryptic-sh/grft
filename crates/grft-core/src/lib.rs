@@ -4,6 +4,8 @@
 
 pub mod exec_path;
 
+/// Config file syntax, lookups and value types: the [`grft_config`] crate.
+pub use grft_config as config;
 /// Object IDs and hashing: the [`grft_hash`] crate.
 pub use grft_hash as hash;
 

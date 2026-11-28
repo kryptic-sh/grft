@@ -27,6 +27,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`<type> <size>\0<content>`). SHA-1 runs with collision detection, as git's
   does, and a detected collision is `HashError::Sha1Collision`, whose message is
   git's: `SHA-1 appears to be part of a collision attack: <id>`.
+- The `grft-config` crate, re-exported as `grft_core::config`: git's config file
+  syntax, read as git 2.56.1 reads it. `Parser::file(data, path)` yields a
+  file's entries one at a time in file order, then at most one
+  `ParseError::BadLine` (`bad config line <N> in file <path>`, with the line git
+  names), so a caller can stop at a bad value before a later bad line as git
+  does; `ConfigFile::parse` reads a whole file with it. Errors and entries carry
+  an `Origin` (`File`, `Blob`, `Stdin`, `SubmoduleBlob`, `CommandLine`, `Other`)
+  whose wording in messages is git's, including the form with no origin that
+  `-c` values get. An `Entry` has its `name()` as git lists it (section and
+  variable name lowercased, a quoted subsection as written,
+  `[section.subsection]` lowercased), its `section()`, `subsection()`, `key()`,
+  `origin()`, the `line()` git names for it, and its `value()`, which is `None`
+  for a bare `name` (git's implicit true) and empty for `name =`. Values follow
+  git's quoting, escapes (`\n`, `\t`, `\b`, `\\`, `\"`), comments, continuation
+  lines, CRLF line endings and leading BOM, and end at a NUL as in git; as in
+  git, every character past a source's 2147483647th reads as a NUL, which cuts a
+  value short and makes any other line bad. `ConfigFile::get` gives a key's last
+  entry and `get_all` every one, matching the section and variable name in any
+  case and the subsection exactly. Typed values: `Entry::bool`
+  (`true`/`yes`/`on`, `false`/`no`/`off`, empty, bare, or an integer),
+  `Entry::int` (`i32`) and `Entry::int64` (with `k`/`m`/`g` units, hex and octal
+  as git reads them), and `ConfigFile::get_bool`/`get_int`/ `get_int64`, which
+  read a key's last value only, as git's lookups do. A bad value is a
+  `ValueError` (`Bool`, or `Number` with a `NumberReason` of `OutOfRange` or
+  `InvalidUnit`) whose message is git's.
 - `grft_core::exec_path`: `exec_path()` and its `ExecPathError`, with the
   variable names `GIT_EXEC_PATH`, `GRFT_GIT` and `GRFT_FINDING_EXEC_PATH`. grft
   sets the last on the git it runs and fails when it finds it set, so a

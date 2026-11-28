@@ -113,9 +113,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "grft-config"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "grft-core"
 version = "0.1.0"
 dependencies = [
+ "grft-config",
  "grft-hash",
  "tempfile",
  "thiserror",
