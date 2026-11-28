@@ -165,3 +165,7 @@ jobs:
           export GRFT_BIN="$GITHUB_WORKSPACE/target/debug/grft"
           export ORACLE_REQUIRE_GIT=1
           cargo test --locked -p grft-compat-oracle -- --nocapture
+      - name: Command inventory
+        run: |
+          export GIT_BIN="$RUNNER_TEMP/git/bin/git"
+          cargo run --locked -p grft-compat-oracle --bin inventory >> "$GITHUB_STEP_SUMMARY"

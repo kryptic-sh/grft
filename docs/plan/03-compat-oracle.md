@@ -78,9 +78,13 @@ compatibility.
 ## Progress
 
 - **Done:** the oracle crate, its corpus format, the git-against-itself
-  self-check, and the CI job. Every case diverges for now, since grft implements
-  no command; they sit in `known_divergences.toml`.
-- **Left:** the command inventory and the `t/` suite runner.
+  self-check, the CI job, and the command inventory (in the job's summary).
+  Every case diverges for now, since grft implements no command; they sit in
+  `known_divergences.toml`.
+- **Left:** the `t/` suite runner. git's `test-lib.sh` stops every script before
+  its first test unless `git version` and `git --exec-path` succeed, so the
+  runner waits for grft to answer both (the first step of
+  [04](04-read-path.md)).
 
 ## Done when
 

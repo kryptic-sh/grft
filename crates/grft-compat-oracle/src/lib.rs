@@ -9,6 +9,7 @@
 //! the values its last command must produce, which is how the corpus still
 //! checks grft where no git is given.
 
+pub mod inventory;
 mod process;
 mod sandbox;
 mod snapshot;

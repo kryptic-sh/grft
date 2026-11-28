@@ -3,6 +3,13 @@
 Reading a repository, which every other command stands on. Nothing here writes
 to the repository.
 
+## First
+
+`git version` and `git --exec-path` answered as git answers them, so git's own
+`t/` suite can start its scripts against grft ([03](03-compat-oracle.md)). The
+exec path is where git's helper scripts live (`git-sh-setup`, the merge
+strategies, ...); which one grft reports, git's or its own, is decided here.
+
 ## Library
 
 - **Repository discovery:** `.git` directories and files, `GIT_DIR`,
