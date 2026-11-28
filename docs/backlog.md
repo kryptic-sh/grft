@@ -38,7 +38,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   42-digit SHA-1 ID whose extra digits are zeros (`ce01…464a0` names the same
   blob), and refuses other extra digits. Seen with `cat-file -t`; likely the
   short-ID lookup comparing against a zero-padded ID. `ObjectId::from_hex` stays
-  strict, as git's full-ID parser is; the revision slice (04, slice 7) must
+  strict, as git's full-ID parser is; the revision slice (04, slice 9) must
   match the lookup's behaviour.
 - **`grft-hash` waits on `sha1-checked` 0.11.** Its 0.11 is a release candidate
   only; 0.10.0 uses `digest` 0.10, so `sha2` stays on 0.10.x to share one
