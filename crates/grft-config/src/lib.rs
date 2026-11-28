@@ -7,8 +7,12 @@
 //! further on is reached; [`ConfigFile`] holds a whole file for lookups.
 //! Errors name their [`Origin`] as git's messages do.
 //!
-//! Scopes, `include` and `includeIf`, and writing are not here yet; see
-//! `docs/plan/04-read-path.md`.
+//! [`command_line()`] reads the config given on the command line (`-c`,
+//! `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) into entries, and
+//! [`parse_key`] checks a key as git does. Where config files are and in
+//! which order git reads them is `grft-repo`'s, which has the environment
+//! and the filesystem; `include` and `includeIf`, and writing, are not here
+//! yet (`docs/plan/04-read-path.md`).
 //!
 //! ```
 //! use std::path::Path;
@@ -22,12 +26,17 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod command_line;
 mod file;
+mod key;
 mod origin;
 mod parse;
 mod value;
+pub mod wildmatch;
 
+pub use command_line::{CommandLineError, command_line};
 pub use file::{ConfigFile, Entry};
+pub use key::{KeyError, parse_key};
 pub use origin::Origin;
 pub use parse::{ParseError, Parser};
 pub use value::{NumberReason, ValueError};

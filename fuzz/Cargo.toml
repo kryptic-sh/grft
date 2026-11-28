@@ -55,3 +55,24 @@ path = "fuzz_targets/repository_settings.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "command_line"
+path = "fuzz_targets/command_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "safe_directory"
+path = "fuzz_targets/safe_directory.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wildmatch"
+path = "fuzz_targets/wildmatch.rs"
+test = false
+doc = false
+bench = false

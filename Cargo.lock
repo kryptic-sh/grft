@@ -153,8 +153,10 @@ version = "0.1.0"
 dependencies = [
  "grft-config",
  "grft-hash",
+ "libc",
  "tempfile",
  "thiserror",
+ "windows-sys",
 ]
 
 [[package]]

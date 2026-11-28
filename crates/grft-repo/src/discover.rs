@@ -16,15 +16,19 @@ use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::Path;
 
-use grft_config::{ParseError, Parser, ValueError};
+use grft_config::{CommandLineError, Entry, ParseError, Parser, ValueError};
 use grft_hash::ObjectFormat;
 
+use crate::config::{self, Locations, Scope};
 use crate::environment::Environment;
 use crate::format::{Format, FormatError, RefStorage};
+use crate::include::{IncludeContext, IncludeProblem, RepoContext};
 use crate::layout::{self, CommonDirError, Overrides};
 use crate::path::{self, Missing, RealpathError};
+use crate::safe::{self, Interpolation};
 use crate::search::{self, Found, Location};
 use crate::settings::{ConfigFile, Reader, SettingError};
+use crate::user::OwnerContext;
 
 /// The longest `GIT_DIR` git 2.56.1 takes, in bytes: one of 4057 is
 /// refused with `'$GIT_DIR' too big` (`GIT_DIR=$(printf '%04057d' 0)
@@ -70,6 +74,21 @@ pub struct Options {
     /// `core.commitGraph`, `index.version`, `fetch.negotiationAlgorithm`
     /// and the rest ([`settings`](crate::settings)).
     pub repository_settings: bool,
+    /// The system and global config files ([`crate::config`]).
+    pub locations: Locations,
+    /// The command line's config (`-c`, `GIT_CONFIG_PARAMETERS`,
+    /// `GIT_CONFIG_COUNT`), or why git cannot read it, which fails setup
+    /// only where git reads it.
+    pub command_line: Result<Vec<Entry>, CommandLineError>,
+    /// `GIT_TEST_ASSUME_DIFFERENT_OWNER`: git's test knob, honoured as git
+    /// honours it, that takes every repository found by the search for
+    /// someone else's, so the `safe.directory` rules can be tested by one
+    /// user.
+    pub assume_different_owner: bool,
+    /// What the ownership check reads from the environment.
+    pub owner: OwnerContext,
+    /// What `~` and `%(prefix)/` in `safe.directory` expand to.
+    pub interpolation: Interpolation,
 }
 
 /// A boolean variable set to something that is no boolean, as
@@ -82,7 +101,7 @@ pub struct BadBoolean {
 
 impl BadBoolean {
     /// The error git dies with when it reads the variable.
-    fn error(&self) -> DiscoverError {
+    pub(crate) fn error(&self) -> DiscoverError {
         DiscoverError::BadEnvBool {
             name: self.name.to_owned(),
             value: self.value.clone(),
@@ -101,10 +120,16 @@ pub mod vars {
     pub const GIT_IMPLICIT_WORK_TREE: &str = "GIT_IMPLICIT_WORK_TREE";
     pub const GIT_REFERENCE_BACKEND: &str = "GIT_REFERENCE_BACKEND";
     pub const GIT_SHALLOW_FILE: &str = "GIT_SHALLOW_FILE";
+    pub const GIT_TEST_ASSUME_DIFFERENT_OWNER: &str = "GIT_TEST_ASSUME_DIFFERENT_OWNER";
+    pub const SUDO_UID: &str = "SUDO_UID";
+    pub const HOME: &str = "HOME";
 }
 
 impl Options {
-    /// Search from `cwd` with no variables set.
+    /// Search from `cwd` with no variables set and no environment: no
+    /// config file outside the repository is read, nor `HOME`. A program
+    /// using grft as git would use [`from_env`](Self::from_env), which
+    /// reads the protected configuration.
     pub fn new(cwd: &Path) -> Self {
         Self {
             cwd: path::from_os(cwd),
@@ -119,7 +144,24 @@ impl Options {
             shallow_file: None,
             bad_booleans: Vec::new(),
             repository_settings: false,
+            locations: Locations::default(),
+            command_line: Ok(Vec::new()),
+            assume_different_owner: false,
+            owner: OwnerContext::default(),
+            interpolation: Interpolation::default(),
         }
+    }
+
+    /// These options with no system or global config file read: only the
+    /// repository's own and the command line's. This drops the
+    /// protected configuration's `safe.directory` and
+    /// `safe.bareRepository` too, so a repository someone else owns is
+    /// refused whatever those files say, and a bare one is used whatever
+    /// they say; for a caller that knows it wants exactly that.
+    #[must_use]
+    pub fn without_config_files(mut self) -> Self {
+        self.locations = Locations::default();
+        self
     }
 
     /// The error for the boolean variable `name` when it was set to no
@@ -135,7 +177,16 @@ impl Options {
     /// reads them. A working directory that cannot be read is an error, as
     /// in git; a boolean variable that is no boolean is kept in
     /// [`bad_booleans`](Self::bad_booleans), for setup to refuse where git
-    /// reads it.
+    /// reads it. The protected configuration is read from where `env`
+    /// says, as git reads it: the system file (`GIT_CONFIG_SYSTEM`, else
+    /// [`PLATFORM_SYSTEM_CONFIG`](crate::config::PLATFORM_SYSTEM_CONFIG);
+    /// a caller that can ask the installed git for its own sets
+    /// [`locations`](Self::locations) from [`Locations::from_env`]), the
+    /// global files and the command line, so `safe.directory` and
+    /// `safe.bareRepository` there apply.
+    /// [`without_config_files`](Self::without_config_files) opts out of the
+    /// files. git's runtime
+    /// prefix, for `%(prefix)/`, is the caller's to give ([`Interpolation`]).
     pub fn from_env(env: &Environment) -> Result<Self, DiscoverError> {
         let cwd = env.cwd().map_err(|e| DiscoverError::Cwd(copy_error(e)))?;
         let var = |name: &str| env.var(name).map(OsStr::to_owned);
@@ -149,6 +200,8 @@ impl Options {
         };
         let across_filesystem = boolean(vars::GIT_DISCOVERY_ACROSS_FILESYSTEM, false);
         let implicit_work_tree = boolean(vars::GIT_IMPLICIT_WORK_TREE, true);
+        let assume_different_owner = boolean(vars::GIT_TEST_ASSUME_DIFFERENT_OWNER, false);
+        let home = bytes(vars::HOME);
         Ok(Self {
             git_dir: bytes(vars::GIT_DIR),
             work_tree: bytes(vars::GIT_WORK_TREE),
@@ -162,6 +215,17 @@ impl Options {
             bad_booleans,
             ref_backend: bytes(vars::GIT_REFERENCE_BACKEND),
             shallow_file: bytes(vars::GIT_SHALLOW_FILE),
+            locations: Locations::from_env(env, config::PLATFORM_SYSTEM_CONFIG)?,
+            command_line: config::command_line_from_env(env),
+            assume_different_owner,
+            owner: OwnerContext {
+                sudo_uid: bytes(vars::SUDO_UID),
+                home: home.clone(),
+            },
+            interpolation: Interpolation {
+                home,
+                runtime_prefix: None,
+            },
             ..Self::new(cwd)
         })
     }
@@ -178,7 +242,7 @@ fn copy_error(e: &io::Error) -> io::Error {
 
 /// The boolean variable `name`, `default` when unset, read as git reads
 /// a config boolean (`true`, `no`, `1`, an empty value for false, ...).
-fn env_bool(
+pub fn env_bool(
     var: &dyn Fn(&str) -> Option<OsString>,
     name: &'static str,
     default: bool,
@@ -232,6 +296,28 @@ pub enum Warning {
     /// `core.fsyncMethod` names no method git knows.
     #[error("ignoring unknown core.fsyncMethod value '{}'", path::display(.0))]
     UnknownFsyncMethod(Vec<u8>),
+    /// A `safe.directory` entry that is relative, and so ignored.
+    #[error("safe.directory '{}' not absolute", path::display(.0))]
+    SafeDirectoryNotAbsolute(Vec<u8>),
+    /// An `includeIf` condition starting `./` from the command line, which
+    /// git reports as an error and then takes for true.
+    #[error("relative config include conditionals must come from files")]
+    RelativeIncludeCondition,
+    /// Git for Windows could not find who owns a path, which it reports
+    /// as an error and goes on taking the path for someone else's.
+    #[error("{0}")]
+    OwnerUnknown(String),
+}
+
+impl Warning {
+    /// The level git reports it at: `warning`, or `error` for one git
+    /// reports as an error and carries on.
+    pub const fn level(&self) -> &'static str {
+        match self {
+            Self::OwnerUnknown(_) | Self::RelativeIncludeCondition => "error",
+            _ => "warning",
+        }
+    }
 }
 
 /// Why no repository could be used. `Display` is git's message, which it
@@ -295,6 +381,61 @@ pub enum DiscoverError {
     /// cannot be read.
     #[error(transparent)]
     Setting(#[from] SettingError),
+    /// The command line's config cannot be read, for the reason
+    /// [`errors`](Self::errors) gives.
+    #[error("unable to parse command-line config")]
+    CommandLine(CommandLineError),
+    /// The repository found is not the user's, and `safe.directory` does
+    /// not take it. `path` is its work tree, or the git dir of a bare
+    /// repository; `report` is what Git for Windows adds about who owns
+    /// what (empty elsewhere).
+    #[error(
+        "detected dubious ownership in repository at '{}'\n{report}To add an exception for this directory, call:\n\n\tgit config --global --add safe.directory {}",
+        path::display(.path),
+        path::display(&safe::shell_word(.path))
+    )]
+    DubiousOwnership { path: Vec<u8>, report: String },
+    /// A bare repository the search found, under
+    /// `safe.bareRepository=explicit`.
+    #[error("cannot use bare repository '{}' (safe.bareRepository is 'explicit')", path::display(.0))]
+    BareRepositoryNotAllowed(Vec<u8>),
+    /// An include line git refuses (with the `error:` line
+    /// [`errors`](Self::errors) gives, or after a warning for a directory),
+    /// named as a bad config line.
+    #[error("bad config line {line} in file {}", path::display(.path))]
+    IncludeLine {
+        problem: Option<IncludeProblem>,
+        path: Vec<u8>,
+        line: usize,
+    },
+    /// An include from the command line git refuses.
+    #[error("unable to parse command-line config")]
+    CommandLineInclude(Option<IncludeProblem>),
+    /// Includes more than [`MAX_INCLUDE_DEPTH`](crate::include::MAX_INCLUDE_DEPTH)
+    /// deep: `included` from `from`.
+    #[error(
+        "exceeded maximum include depth ({}) while including\n\t{}\nfrom\n\t{}\nThis might be due to circular includes.",
+        crate::include::MAX_INCLUDE_DEPTH,
+        path::display(.included),
+        path::display(.from)
+    )]
+    IncludeDepth { included: Vec<u8>, from: Vec<u8> },
+    /// A `remote.<name>.url` in a file an `includeIf` brings in, where a
+    /// `hasconfig:remote.*.url` condition is being decided.
+    #[error(
+        "remote URLs cannot be configured in file directly or indirectly included by includeIf.hasconfig:remote.*.url"
+    )]
+    RemoteUrlInHasconfigInclude,
+    /// A `~user` in `safe.directory` naming no user, or `~` with no
+    /// `HOME`.
+    #[error("failed to expand user dir in: '{}'", path::display(.0))]
+    ExpandUserDir(Vec<u8>),
+    /// A `safe.directory` value starting `%(prefix)/`, with no runtime
+    /// prefix given ([`Interpolation::runtime_prefix`]): grft has no
+    /// install of its own, so git's is needed, and a caller that can ask
+    /// the installed git sets it and sets up again.
+    #[error("cannot expand '{}': git's runtime prefix is not known (grft takes it from the git GRFT_GIT names)", path::display(.0))]
+    NoRuntimePrefix(Vec<u8>),
 }
 
 impl DiscoverError {
@@ -304,6 +445,10 @@ impl DiscoverError {
         match self {
             Self::Format(FormatError::Entry { problem, .. }) => vec![problem.to_string()],
             Self::Setting(e) => e.errors(),
+            Self::CommandLine(e) => vec![e.to_string()],
+            Self::IncludeLine { problem, .. } | Self::CommandLineInclude(problem) => {
+                problem.iter().map(ToString::to_string).collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -525,18 +670,25 @@ impl Discovery {
     /// `warning: ` line for each warning, then for a failure its `error: `
     /// lines and the `fatal: ` line (exit code 128).
     pub fn report(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for warning in &self.warnings {
-            out.extend(report_line("warning", warning.to_string().as_bytes()));
-        }
-        if let Err(e) = &self.result {
-            for line in e.errors() {
-                out.extend(report_line("error", line.as_bytes()));
-            }
-            out.extend(report_line("fatal", e.to_string().as_bytes()));
-        }
-        out
+        report(&self.warnings, self.result.as_ref().err())
     }
+}
+
+/// What git writes to stderr for `warnings` and then, if there is one,
+/// the failure `error`: each warning at its level, then the failure's
+/// `error: ` lines and its `fatal: ` line.
+pub fn report(warnings: &[Warning], error: Option<&DiscoverError>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for warning in warnings {
+        out.extend(report_line(warning.level(), warning.to_string().as_bytes()));
+    }
+    if let Some(e) = error {
+        for line in e.errors() {
+            out.extend(report_line("error", line.as_bytes()));
+        }
+        out.extend(report_line("fatal", e.to_string().as_bytes()));
+    }
+    out
 }
 
 /// The longest message line git writes, its newline aside: git formats
@@ -583,6 +735,9 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
     }
     let start = real_cwd(&opts.cwd)?;
     let location = search::locate(opts, &start)?;
+    if location.found != Found::Variable {
+        safe::check(opts, &start, &location, warnings)?;
+    }
     let common = CommonDir::of(&location, opts)?;
     let mut format = read_format(&location, &common, warnings)?;
     if opts.work_tree.is_some() && location.found != Found::Variable {
@@ -652,7 +807,15 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
     } else {
         git_dir.clone()
     };
-    let bare = read_settings(&cwd, &common_dir, &git_dir, &format, opts, warnings)?;
+    let bare = read_settings(
+        &cwd,
+        &common_dir,
+        &git_dir,
+        work_tree.as_deref(),
+        &format,
+        opts,
+        warnings,
+    )?;
     let git_dir_var =
         (location.found != Found::DotGit || git_dir != DOT_GIT).then(|| git_dir.clone());
     Ok(Repository {
@@ -891,14 +1054,16 @@ fn where_git_runs(start: &[u8], work_tree: Option<&[u8]>) -> (Vec<u8>, Option<Ve
     (tree.to_vec(), prefix)
 }
 
-/// The config git reads once set up, from `cwd`: the common dir's config,
-/// then `config.worktree` when the format reads it. The file names are
+/// The config git reads once set up, from `cwd`: the system and global
+/// files, the common dir's config, then `config.worktree` when the format
+/// reads it, then the command line's. The file names are
 /// the directories as git now holds them (`.` naming none). Gives the
 /// last `core.bare`.
 fn read_settings(
     cwd: &[u8],
     common_dir: &[u8],
     git_dir: &[u8],
+    work_tree: Option<&[u8]>,
     format: &Format,
     opts: &Options,
     warnings: &mut Vec<Warning>,
@@ -910,16 +1075,52 @@ fn read_settings(
             file_in(dir, file)
         }
     };
-    let mut names = vec![name(common_dir, b"config")];
+    let mut names = vec![(Scope::Local, name(common_dir, b"config"))];
     if format.worktree_config {
-        names.push(name(git_dir, b"config.worktree"));
+        names.push((Scope::Worktree, name(git_dir, b"config.worktree")));
     }
     let mut reader = Reader::default();
-    for name in names {
-        reader.read(config_file(cwd, &name)?, &name, warnings)?;
+    reader.read_outside(cwd, &opts.locations)?;
+    for (scope, name) in names {
+        reader.read(config_file(cwd, &name)?, scope, &name);
     }
-    reader.finish(opts.repository_settings, warnings)
+    reader.read_command_line(&opts.command_line);
+    let cx = IncludeContext {
+        follow: true,
+        cwd: cwd.to_vec(),
+        home: opts.interpolation.home.clone(),
+        repo: Some(RepoContext {
+            git_dir: path::join(cwd, git_dir),
+            git_dir_real: path::realpath(cwd, git_dir, Missing::Last).ok(),
+            work_tree: work_tree.map(<[u8]>::to_vec),
+            branch: head_branch(cwd, git_dir),
+        }),
+    };
+    reader.finish(opts.repository_settings, &cx, warnings)
 }
+
+/// The branch `HEAD` in `git_dir` names, after `refs/heads/`: by a link's
+/// target, or by a `ref:` line, blanks around the name dropped as git
+/// drops them; `None` for a detached `HEAD` or one naming no branch.
+fn head_branch(cwd: &[u8], git_dir: &[u8]) -> Option<Vec<u8>> {
+    let head = path::os_path(cwd, &file_in(git_dir, b"HEAD")).ok()?;
+    let target = match fs::read_link(&head) {
+        Ok(target) => path::from_os(&target),
+        Err(_) => {
+            let mut data = Vec::new();
+            fs::File::open(&head)
+                .and_then(|f| f.take(HEAD_READ_MAX).read_to_end(&mut data))
+                .ok()?;
+            let rest = data.strip_prefix(b"ref:")?;
+            rest.trim_ascii().to_vec()
+        }
+    };
+    let branch = target.strip_prefix(b"refs/heads/")?;
+    (!branch.is_empty()).then(|| branch.to_vec())
+}
+
+/// The most of `HEAD` read for its branch: far more than a ref's name.
+const HEAD_READ_MAX: u64 = 4096;
 
 #[cfg(test)]
 mod tests {
@@ -959,6 +1160,10 @@ mod tests {
     /// rev-parse` with the first alone, and `GIT_DIR=.git git rev-parse`
     /// with the second alone, succeed.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_bad_environment_boolean_is_refused_where_git_reads_it() {
         let (_d, root) = hand_made("");
         let env = |name: &str| {
@@ -1023,6 +1228,10 @@ mod tests {
     /// init -q r && printf '[core]\n\tbare = true\n\tworktree = .\n\tfilemode
     /// = maybe\n' >>r/.git/config && git -C r rev-parse`.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn warnings_come_back_when_setup_fails() {
         let (_d, root) = hand_made(
             "[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tworktree = .\n\tfilemode = maybe\n",
@@ -1045,6 +1254,10 @@ mod tests {
     /// r/.git/config && git -C r rev-parse --git-dir`.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_config_that_cannot_be_opened_warns_then_fails() {
         let (dir, root) = hand_made("");
         let config = dir.path().join(".git/config");
@@ -1067,6 +1280,10 @@ mod tests {
     /// with this until `r/.git/inner` exists; `printf '[core]\n\tworktree
     /// =\n' >>r/.git/config` gives the empty one.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn core_worktree_is_relative_to_the_git_dir() {
         let (dir, root) = hand_made("[core]\n\trepositoryformatversion = 0\n\tworktree = inner\n");
         let err = discover(&options(&root)).unwrap_err();
@@ -1085,10 +1302,13 @@ mod tests {
 
         let (_d, root) = hand_made("[core]\n\trepositoryformatversion = 0\n\tworktree =\n");
         let err = discover(&options(&root)).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "cannot chdir to '': No such file or directory"
-        );
+        // Git for Windows' `chdir("")` is EINVAL, not ENOENT.
+        let reason = if cfg!(windows) {
+            "Invalid argument"
+        } else {
+            "No such file or directory"
+        };
+        assert_eq!(err.to_string(), format!("cannot chdir to '': {reason}"));
     }
 
     /// The precedence git 2.56.1 shows with `git rev-parse --show-toplevel
@@ -1195,6 +1415,10 @@ mod tests {
     /// left after the first piece; with 900 it prints `true`. A NUL ends
     /// what git shows of a piece.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn the_shallow_file_is_read_in_pieces() {
         let (dir, root) = hand_made("");
         let shallow = dir.path().join(".git/shallow");
@@ -1231,6 +1455,10 @@ mod tests {
     /// reads no more than its limit.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_config_that_never_ends_is_a_bad_line() {
         let (dir, root) = hand_made("");
         let config = dir.path().join(".git/config");
@@ -1247,6 +1475,10 @@ mod tests {
     /// there the check cannot be shown.)
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_directory_only_others_can_enter_is_not_enterable() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, root) = hand_made("");
@@ -1269,6 +1501,10 @@ mod tests {
     /// path as given from the top itself (macOS's `/var` is such a link).
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn an_absolute_git_dir_through_a_link_is_real_once_git_moves() {
         let (dir, root) = hand_made("");
         fs::create_dir(dir.path().join("a")).unwrap();
@@ -1293,6 +1529,10 @@ mod tests {
     /// `GIT_DIR=$(printf '%04057d' 0) git rev-parse` dies with `'$GIT_DIR'
     /// too big`; with 4056 bytes git looks for it and finds nothing.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_git_dir_too_long_is_refused() {
         let (_d, root) = hand_made("");
         let named = |len: usize| {

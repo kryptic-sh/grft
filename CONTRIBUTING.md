@@ -48,9 +48,10 @@ apps/
 crates/
 ├── grft-command/       # lib: git's commands, argv in and an exit code out
 ├── grft-core/          # lib: the git library, re-exporting the split crates
-├── grft-config/        # lib: config file syntax, lookups and value types
+├── grft-config/        # lib: config syntax, lookups, value types, -c config
 ├── grft-hash/          # lib: object IDs, SHA-1 and SHA-256
-├── grft-repo/          # lib: finding a repository and reading its format
+├── grft-repo/          # lib: finding a repository, its config files and format,
+│                       #      and the ownership and safe.* checks
 └── grft-compat-oracle/ # test harness: grft compared with git (unpublished)
 fuzz/                   # cargo-fuzz targets, a workspace of their own
 ├── fuzz_targets/       # one binary per target, calling src/lib.rs

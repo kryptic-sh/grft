@@ -58,9 +58,16 @@ pub struct Case {
     #[serde(default)]
     pub stdin: Option<String>,
     /// Variables set for setup and every command, over the oracle's own.
-    /// `{work}` in a value stands for the work directory's absolute path.
+    /// `{work}` in a value, or in a word of a `setup` or `run` command
+    /// line, stands for the work directory's absolute path.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Variables set only for the commands under test, over `env`: not for
+    /// setup, nor for the git that reads the state back. For what would
+    /// stop git there (`GIT_CONFIG_PARAMETERS` it cannot parse,
+    /// `GIT_TEST_ASSUME_DIFFERENT_OWNER`). `{work}` as in `env`.
+    #[serde(default)]
+    pub run_env: BTreeMap<String, String>,
     #[serde(default = "every_check")]
     pub checks: Vec<Check>,
     /// The platforms the case runs on, for a setup that needs what only
@@ -421,7 +428,10 @@ fn setup(sandbox: &Sandbox, case: &Case, git: &Path) -> Result<(), String> {
     for step in &case.setup {
         match step {
             SetupStep::Git(line) => {
-                let argv = split_words(line)?;
+                let argv: Vec<String> = split_words(line)?
+                    .iter()
+                    .map(|word| sandbox.expand(word))
+                    .collect();
                 let output = process::run(&mut sandbox.command(git, &argv), None)?;
                 if output.code != Some(0) {
                     return Err(format!(
@@ -460,7 +470,9 @@ fn run_side(
     };
     for argv in argvs {
         let stdin = case.stdin.as_deref().map(str::as_bytes);
-        let mut command = sandbox.command(program, argv);
+        let argv: Vec<String> = argv.iter().map(|word| sandbox.expand(word)).collect();
+        let mut command = sandbox.command(program, &argv);
+        command.envs(case.run_env.iter().map(|(k, v)| (k, sandbox.expand(v))));
         if let Some(dir) = &case.cwd {
             command.current_dir(sandbox.work().join(dir));
         }
@@ -637,6 +649,38 @@ mod tests {
         } else {
             PathBuf::from("/bin/sh")
         }
+    }
+
+    /// `run_env` reaches the commands under test and not setup: a setup
+    /// step failing on it would stop the case.
+    #[cfg(unix)]
+    #[test]
+    fn run_env_is_for_the_commands_under_test_only() {
+        let corpus: Corpus = toml::from_str(
+            r#"
+            [[cases]]
+            name = "c"
+            run = "-c 'echo $ONLY_RUN'"
+            env = { BOTH = "b" }
+            run_env = { ONLY_RUN = "{work}/r" }
+            "#,
+        )
+        .unwrap();
+        let case = &corpus.cases[0];
+        let sandbox = Sandbox::new(ObjectFormat::Sha1, &case.env, None).unwrap();
+        let setup_env = sandbox.command(Path::new("/x"), &[]);
+        assert!(setup_env.get_envs().all(|(k, _)| k != "ONLY_RUN"));
+        sandbox.seal().unwrap();
+        let run = run_side(
+            &sandbox,
+            case,
+            &case.run.argvs().unwrap(),
+            Path::new("/bin/sh"),
+            None,
+        )
+        .unwrap();
+        let got = String::from_utf8(run.outputs[0].stdout.clone()).unwrap();
+        assert_eq!(got, format!("{}/r\n", sandbox.work().display()));
     }
 
     #[test]

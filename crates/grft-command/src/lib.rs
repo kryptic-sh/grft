@@ -5,8 +5,10 @@
 //!
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
-//! `--bare`), and `rev-parse`'s questions about the repository. Anything
-//! else exits 1 with an error saying it is not implemented.
+//! `--bare`), `-c <name>=<value>`, and `rev-parse`'s questions about the
+//! repository. Anything else exits 1 with an error saying it is not
+//! implemented. Before any of it, as git does, the system and global
+//! config files are read ([`grft_core::repo::config`]).
 
 mod rev_parse;
 
@@ -15,8 +17,10 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+use grft_core::config::command_line::{GIT_CONFIG_PARAMETERS, push_parameter};
 pub use grft_core::environment::Environment;
-use grft_core::repo::{path, report_line, vars};
+use grft_core::repo::config::{self, Locations};
+use grft_core::repo::{self, path, report_line, vars};
 
 /// git's exit code for a fatal error.
 const FATAL: u8 = 128;
@@ -40,6 +44,8 @@ usage: git [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
 pub(crate) struct Context {
     pub env: Environment,
     pub force_bare: bool,
+    /// The installed git's system config file, asked for once.
+    pub system_config: Option<Vec<u8>>,
 }
 
 /// Run the command `args` names, as git would, and return its exit code.
@@ -56,9 +62,14 @@ pub fn run(
     // The program name chooses nothing yet: run as `grft` or as `git`, it
     // behaves the same.
     let args: Vec<OsString> = args.into_iter().skip(1).collect();
+    let system_config = match read_early_config(env, stderr) {
+        Ok(file) => file,
+        Err(code) => return code,
+    };
     let mut cx = Context {
         env: env.clone(),
         force_bare: false,
+        system_config,
     };
     let mut i = 0;
     while let Some(arg) = args.get(i) {
@@ -85,6 +96,22 @@ pub fn run(
             b"--work-tree" => value("--work-tree").map(|v| cx.env.set_var(vars::GIT_WORK_TREE, v)),
             b"-C" => value("-C").and_then(|dir| change_dir(&mut cx.env, &dir, stderr)),
             b"--bare" => bare(&mut cx, stderr),
+            b"-c" => match args.get(i + 1) {
+                Some(arg) => {
+                    i += 1;
+                    let parameters = cx
+                        .env
+                        .var(GIT_CONFIG_PARAMETERS)
+                        .map(OsStr::as_encoded_bytes);
+                    let value = push_parameter(parameters, arg.as_encoded_bytes());
+                    cx.env.set_var(GIT_CONFIG_PARAMETERS, os(&value));
+                    Ok(())
+                }
+                None => {
+                    let _ = write!(stderr, "-c expects a configuration string\n{GIT_USAGE}");
+                    Err(USAGE)
+                }
+            },
             _ => {
                 if let Some(dir) = arg.strip_prefix(b"--git-dir=") {
                     cx.env.set_var(vars::GIT_DIR, os(dir));
@@ -155,7 +182,6 @@ fn is_known_global_option(arg: &[u8]) -> bool {
         b"--no-lazy-fetch",
         b"--no-replace-objects",
         b"--namespace",
-        b"-c",
         b"--config-env",
         b"--literal-pathspecs",
         b"--no-literal-pathspecs",
@@ -174,6 +200,30 @@ fn is_known_global_option(arg: &[u8]) -> bool {
         b"--attr-source=",
     ];
     EXACT.contains(&arg) || PREFIXES.iter().any(|p| arg.starts_with(p))
+}
+
+/// What git does before it reads its options: find the system and global
+/// config files and read them from where the command started, dying on a
+/// bad one. The system file the installed git uses (with no `GRFT_GIT`,
+/// [`config::PLATFORM_SYSTEM_CONFIG`]), for setup to read again; an exit
+/// code when git would stop.
+fn read_early_config(env: &Environment, stderr: &mut dyn Write) -> Result<Option<Vec<u8>>, u8> {
+    let fatal = |stderr: &mut dyn Write, message: String| {
+        let _ = stderr.write_all(&report_line("fatal", message.as_bytes()));
+        FATAL
+    };
+    let system = if Locations::needs_default_system(env) {
+        grft_core::install::system_config(env, stderr)
+            .map_err(|e| fatal(stderr, e.to_string()))?
+            .or_else(|| config::PLATFORM_SYSTEM_CONFIG.map(<[u8]>::to_vec))
+    } else {
+        None
+    };
+    let locations =
+        Locations::from_env(env, system.as_deref()).map_err(|e| fatal(stderr, e.to_string()))?;
+    let (warnings, result) = config::read_early(env, &locations);
+    let _ = stderr.write_all(&repo::report(&warnings, result.as_ref().err()));
+    result.map(|()| system).map_err(|_| FATAL)
 }
 
 /// `git --exec-path`.

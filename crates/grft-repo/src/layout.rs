@@ -5,6 +5,7 @@ use std::io::{self, Read};
 
 use crate::gitfile;
 use crate::path::{self, Missing};
+use crate::user;
 
 /// The variables that move parts of a repository: `GIT_COMMON_DIR` and
 /// `GIT_OBJECT_DIRECTORY`, which change what git takes for a repository.
@@ -167,41 +168,13 @@ fn valid_head(cwd: &[u8], head: &[u8]) -> bool {
 
 /// Whether `dir` can be entered by this process, as git asks with
 /// `access(X_OK)`, which asks only for execute permission, not for a
-/// directory.
-///
-/// On Unix, for a directory this is exact: looking up `dir/.` needs the
-/// search permission that applies to the caller (owner, group or other,
-/// or none at all for root). For anything else (git takes a file with an
-/// execute bit) the standard library cannot tell which of the owner,
-/// group and other bits applies to this process, having no user or group
-/// IDs to compare, so any execute bit counts: exact for root, whom any
-/// bit lets in, and for a file whose bits agree; a file executable only
-/// by its group or others reads as enterable for its owner, where git
-/// says no. Windows has no execute permission, and Git for Windows asks
-/// only that `dir` exists.
+/// directory ([`user::may_execute`]): a file with the execute bit that
+/// applies to this user counts too.
 fn enterable(cwd: &[u8], dir: &[u8]) -> bool {
     let Ok(os) = path::os_path(cwd, dir) else {
         return false;
     };
-    let Ok(meta) = fs::metadata(&os) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.is_dir() {
-            fs::metadata(os.join(".")).is_ok()
-        } else {
-            meta.permissions().mode() & 0o111 != 0
-        }
-    }
-    #[cfg(windows)]
-    {
-        let _ = meta;
-        true
-    }
-    #[cfg(not(any(unix, windows)))]
-    compile_error!("grft-repo checks permissions on Unix and Windows only");
+    fs::metadata(&os).is_ok() && user::may_execute(&os)
 }
 
 #[cfg(test)]
@@ -224,6 +197,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_git_dir_needs_head_objects_and_refs() {
         let (_d, root) = tree(&[
             ("g/HEAD", "ref: refs/heads/main\n"),
@@ -235,6 +212,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn head_may_hold_an_id_or_spaces_before_the_ref() {
         for head in [
             "ref:   refs/x",
@@ -267,6 +248,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn the_object_directory_can_be_elsewhere() {
         let (_d, root) = tree(&[("g/HEAD", "ref: refs/x"), ("g/refs/", ""), ("o/", "")]);
         assert!(!is_git_directory(&root, b"g", &Overrides::default()).unwrap());
@@ -278,6 +263,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_worktree_s_common_dir_is_named_by_commondir() {
         let (_d, root) = tree(&[
             ("main/objects/", ""),
@@ -295,6 +284,10 @@ mod tests {
     /// git 2.56.1 dies with `failed to read <path>/commondir: No such file
     /// or directory` for an empty file, seen from a linked worktree.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn an_empty_commondir_is_an_error() {
         let (_d, root) = tree(&[("g/commondir", "")]);
         let err = common_dir(&root, b"g", &Overrides::default()).unwrap_err();
@@ -308,6 +301,10 @@ mod tests {
     /// (git reads it all: `ln -s /dev/zero .git/worktrees/w/commondir`
     /// runs git out of memory).
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_huge_commondir_is_refused() {
         let big = "x".repeat(usize::try_from(COMMONDIR_MAX).unwrap() + 1);
         let (_d, root) = tree(&[("g/commondir", &big)]);
@@ -322,6 +319,10 @@ mod tests {
     /// 2.56.1 fails reading through the link.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_commondir_link_to_nothing_fails_to_read() {
         let (dir, root) = tree(&[
             ("g/HEAD", "ref: refs/x"),
@@ -341,6 +342,10 @@ mod tests {
     /// rev-parse --git-dir` prints `.git`), and not one without.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn an_executable_file_is_enterable() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, root) = tree(&[
@@ -353,5 +358,16 @@ mod tests {
         assert!(!is_git_directory(&root, b"g", &Overrides::default()).unwrap());
         fs::set_permissions(&refs, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(is_git_directory(&root, b"g", &Overrides::default()).unwrap());
+        // Executable by its group and others but not its owner: `chmod 611
+        // .git/refs` and git finds no repository. Root may execute it.
+        fs::set_permissions(&refs, fs::Permissions::from_mode(0o611)).unwrap();
+        let root_user = std::fs::metadata(dir.path()).is_ok_and(|m| {
+            use std::os::unix::fs::MetadataExt;
+            m.uid() == 0
+        });
+        assert_eq!(
+            is_git_directory(&root, b"g", &Overrides::default()).unwrap(),
+            root_user
+        );
     }
 }

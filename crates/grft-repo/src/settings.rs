@@ -12,10 +12,12 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
-use grft_config::{Entry, NumberReason, ParseError, Parser, ValueError};
+use grft_config::{CommandLineError, Entry, NumberReason, ValueError};
 
+use crate::config::{self, Loaded, Locations, Scope};
 use crate::discover::{DiscoverError, Warning};
 use crate::format::EntryProblem;
+use crate::include::{self, IncludeContext, Source};
 use crate::path;
 
 /// The most of one config file grft reads. git reads up to 2147483647
@@ -26,6 +28,7 @@ use crate::path;
 pub const CONFIG_READ_MAX: u64 = 64 << 20;
 
 /// What reading a config file found.
+#[derive(Debug)]
 pub(crate) enum ConfigFile {
     /// There is none: the path names nothing, or goes through a file.
     Missing,
@@ -94,13 +97,13 @@ pub enum SettingError {
     /// A value that is not of its key's type.
     #[error(transparent)]
     Value(#[from] ValueError),
-    /// A value git's reader refuses with an `error:` line of its own.
-    #[error("bad config variable '{}' in file '{}' at line {line}", path::display(.name), path::display(.path))]
+    /// A value git's reader refuses, most with an `error:` line of their
+    /// own ([`errors`](Self::errors)), naming where it was set.
+    #[error("{}", variable_message(.name, .at))]
     Variable {
         problem: SettingProblem,
         name: Vec<u8>,
-        path: Vec<u8>,
-        line: usize,
+        at: VariableSource,
     },
     /// `core.compression` or `core.looseCompression` outside -1 to 9.
     #[error("bad zlib compression level {0}")]
@@ -121,6 +124,42 @@ pub enum SettingError {
     /// directory), after its warning.
     #[error("unknown error occurred while reading the configuration files")]
     Unknown,
+}
+
+/// Where a refused value was set, as git's message for it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VariableSource {
+    /// A file, by the name git gives it, and the entry's line.
+    File { path: Vec<u8>, line: usize },
+    /// `-c`, `GIT_CONFIG_PARAMETERS` or `GIT_CONFIG_COUNT`.
+    CommandLine,
+}
+
+impl VariableSource {
+    /// Where the loaded entry `item` was set.
+    pub(crate) fn of(item: &Loaded) -> Self {
+        match &item.file {
+            Some(path) => Self::File {
+                path: path.clone(),
+                line: item.entry.line(),
+            },
+            None => Self::CommandLine,
+        }
+    }
+}
+
+/// git's message for a refused value of `name` set at `source`.
+fn variable_message(name: &[u8], source: &VariableSource) -> String {
+    let name = path::display(name);
+    match source {
+        VariableSource::File { path: file, line } => format!(
+            "bad config variable '{name}' in file '{}' at line {line}",
+            path::display(file)
+        ),
+        VariableSource::CommandLine => {
+            format!("unable to parse '{name}' from command-line config")
+        }
+    }
 }
 
 impl SettingError {
@@ -154,6 +193,9 @@ pub enum SettingProblem {
     MalformedPushDefault(Vec<u8>),
     /// A size above what git holds for the key.
     TooBig { name: Vec<u8>, max: u64 },
+    /// `safe.bareRepository` neither `all` nor `explicit`, which git
+    /// refuses with no `error:` line.
+    UnknownBarePolicy(Vec<u8>),
 }
 
 impl SettingProblem {
@@ -184,6 +226,7 @@ impl SettingProblem {
                 "value for '{}' exceeds maximum of {max}",
                 lossy(name)
             )],
+            Self::UnknownBarePolicy(_) => Vec::new(),
         }
     }
 }
@@ -397,102 +440,83 @@ fn kind_of(name: &[u8]) -> Option<Kind> {
         .map(|&(_, kind)| kind)
 }
 
-/// The config read after setup, one file after another.
+/// The config git reads after setup, in two passes as git reads it:
+/// every source is loaded first (a file that cannot be read, a bad line
+/// or bad command-line config stopping it there), then each value is
+/// checked in order.
+#[derive(Default)]
 pub(crate) struct Reader {
-    /// The last `core.bare`.
-    pub(crate) bare: Option<bool>,
-    /// A file was a directory: git fails once it has read them all.
-    unreadable: bool,
-    /// The last entry of each of [`REPOSITORY_KEYS`], with its file's
-    /// name, in that order.
-    repository: Vec<Option<(Entry, Vec<u8>)>>,
-}
-
-impl Default for Reader {
-    fn default() -> Self {
-        Self {
-            bare: None,
-            unreadable: false,
-            repository: vec![None; REPOSITORY_KEYS.len()],
-        }
-    }
+    sources: Vec<Source>,
 }
 
 impl Reader {
-    /// Read one config file, named `path` in messages, adding what git
-    /// warns about to `warnings`. A file that cannot be opened stops
-    /// here, as git dies on it; a directory is warned about, and fails
-    /// [`finish`](Self::finish).
-    pub(crate) fn read(
+    /// The system and global files, from `cwd`.
+    pub(crate) fn read_outside(
         &mut self,
-        file: ConfigFile,
-        path: &[u8],
-        warnings: &mut Vec<Warning>,
+        cwd: &[u8],
+        locations: &Locations,
     ) -> Result<(), DiscoverError> {
-        let data = match file {
-            ConfigFile::Missing => return Ok(()),
-            ConfigFile::Unreadable(source) => {
-                return Err(SettingError::Access {
-                    path: path.to_vec(),
-                    source,
-                }
-                .into());
-            }
-            ConfigFile::Directory => {
-                warnings.extend(ConfigFile::Directory.warning(path));
-                self.unreadable = true;
-                return Ok(());
-            }
-            ConfigFile::Data(data) => data,
-        };
-        self.read_data(&data, path, warnings)
-    }
-
-    fn read_data(
-        &mut self,
-        data: &[u8],
-        path: &[u8],
-        warnings: &mut Vec<Warning>,
-    ) -> Result<(), DiscoverError> {
-        let os = path::to_os(path).map_err(|source| DiscoverError::InvalidPath {
-            path: path.to_vec(),
-            source,
-        })?;
-        for entry in Parser::file(data, &os) {
-            let entry = entry.map_err(|e: ParseError| DiscoverError::from(e))?;
-            let name = entry.name();
-            if name == b"core.bare" {
-                self.bare = Some(entry.bool()?);
-            }
-            if let Some(kind) = kind_of(&name) {
-                check(&entry, &name, kind, path, warnings)?;
-            }
-            if let Some(i) = REPOSITORY_KEYS.iter().position(|(key, _)| *key == name) {
-                self.repository[i] = Some((entry, path.to_vec()));
-            }
-        }
+        self.sources
+            .extend(config::file_sources(Some(cwd), locations)?);
         Ok(())
     }
 
-    /// Fail for a file that could not be read; then, for a command that
-    /// uses the repository (`repository_settings`), check the last value
-    /// of each of the settings git reads for it.
+    /// One of the repository's files, named `path` in messages.
+    pub(crate) fn read(&mut self, file: ConfigFile, scope: Scope, path: &[u8]) {
+        self.sources.push(Source::File {
+            scope,
+            name: path.to_vec(),
+            file,
+        });
+    }
+
+    /// The command line's config, last.
+    pub(crate) fn read_command_line(
+        &mut self,
+        command_line: &Result<Vec<Entry>, CommandLineError>,
+    ) {
+        self.sources.push(Source::CommandLine(command_line.clone()));
+    }
+
+    /// Load every source with its includes (`cx`), a file that cannot be
+    /// opened stopping it there and a directory, warned about, failing it
+    /// once all are read; then check every value in order and, for a
+    /// command that uses the repository (`repository_settings`), the last
+    /// value of each of the settings git reads for it. Gives the last
+    /// `core.bare`, from whichever source (whether there is a work tree was
+    /// decided from the repository's own file before).
     pub(crate) fn finish(
         self,
         repository_settings: bool,
+        cx: &IncludeContext,
         warnings: &mut Vec<Warning>,
     ) -> Result<Option<bool>, DiscoverError> {
-        if self.unreadable {
+        let (loaded, unreadable) = include::read(&self.sources, cx, warnings)?;
+        if unreadable {
             return Err(SettingError::Unknown.into());
         }
+        let mut bare = None;
+        let mut last: Vec<Option<&Loaded>> = vec![None; REPOSITORY_KEYS.len()];
+        for item in &loaded {
+            let name = item.entry.name();
+            if name == b"core.bare" {
+                bare = Some(item.entry.bool()?);
+            }
+            if let Some(kind) = kind_of(&name) {
+                check(item, &name, kind, warnings)?;
+            }
+            if let Some(i) = REPOSITORY_KEYS.iter().position(|(key, _)| *key == name) {
+                last[i] = Some(item);
+            }
+        }
         if repository_settings {
-            for (last, (name, kind)) in self.repository.iter().zip(REPOSITORY_KEYS) {
-                if let Some((entry, path)) = last {
-                    check(entry, name, *kind, path, warnings)?;
+            for (item, (name, kind)) in last.iter().zip(REPOSITORY_KEYS) {
+                if let Some(item) = item {
+                    check(item, name, *kind, warnings)?;
                 }
             }
         }
-        Ok(self.bare)
+        Ok(bare)
     }
 }
 
@@ -507,27 +531,31 @@ pub fn check_config(
 ) -> (Vec<Warning>, Result<(), DiscoverError>) {
     let mut warnings = Vec::new();
     let mut reader = Reader::default();
+    reader.read(ConfigFile::Data(data.to_vec()), Scope::Local, path);
+    // Nothing is read from the filesystem: includes are not followed.
     let result = reader
-        .read_data(data, path, &mut warnings)
-        .and_then(|()| reader.finish(repository_settings, &mut warnings))
+        .finish(
+            repository_settings,
+            &IncludeContext::default(),
+            &mut warnings,
+        )
         .map(|_| ());
     (warnings, result)
 }
 
-/// Check `entry` (named `name`, from the file `path`) as git's reader
-/// takes a value of `kind`, adding what git warns about to `warnings`.
+/// Check the loaded entry `item` (named `name`) as git's reader takes a
+/// value of `kind`, adding what git warns about to `warnings`.
 fn check(
-    entry: &Entry,
+    item: &Loaded,
     name: &[u8],
     kind: Kind,
-    path: &[u8],
     warnings: &mut Vec<Warning>,
 ) -> Result<(), SettingError> {
+    let entry = &item.entry;
     let refuse = |problem| SettingError::Variable {
         problem,
         name: name.to_vec(),
-        path: path.to_vec(),
-        line: entry.line(),
+        at: VariableSource::of(item),
     };
     let text = || {
         entry.value().ok_or_else(|| {
@@ -923,7 +951,9 @@ mod tests {
             "[core]\n\tcreateobject = link\n\tcommentchar = auto\n\tloosecompression = -1\n",
             "[core]\n\teol = maybe\n\tlogallrefupdates = maybe\n\tignorecase = -1\n",
             "[branch]\n\tautosetupmerge = inherit\n\tautosetuprebase = remote\n[push]\n\tdefault = tracking\n",
-            "[color]\n\tadvice = Auto\n[pack]\n\tpacksizelimit = 99999999999\n[index]\n\tmaxpathlen = 1k\n",
+            // A size that fits 32 bits, as Git for Windows' `unsigned long`
+            // must (sizes_are_unsigned_longs).
+            "[color]\n\tadvice = Auto\n[pack]\n\tpacksizelimit = 4294967295\n[index]\n\tmaxpathlen = 1k\n",
             "[advice]\n\tnoSuchAdvice = maybe\n\tstatusAheadBehind = maybe\n",
         ] {
             let (result, warnings) = read(config);
@@ -934,15 +964,36 @@ mod tests {
 
     #[test]
     fn the_last_core_bare_counts() {
-        let mut reader = Reader::default();
-        reader
-            .read_data(
-                b"[core]\n\tbare = true\n\tbare = false\n",
-                b"c",
-                &mut Vec::new(),
-            )
-            .unwrap();
-        assert_eq!(reader.finish(false, &mut Vec::new()).unwrap(), Some(false));
+        // Every source counts, an included one too: with `GIT_DIR=r/.git
+        // GIT_IMPLICIT_WORK_TREE=0` and no `core.bare` in `r/.git/config`,
+        // `git rev-parse --is-bare-repository` says `false` after `-c
+        // core.bare=false`, or with it in `~/.gitconfig` or in a file the
+        // repository's config includes.
+        let file = |data: &[u8]| ConfigFile::Data(data.to_vec());
+        let cx = IncludeContext::default();
+        let last = |sources: &[(Scope, &[u8])]| {
+            let mut reader = Reader::default();
+            for (scope, data) in sources {
+                reader.read(file(data), *scope, b"c");
+            }
+            reader.finish(false, &cx, &mut Vec::new()).unwrap()
+        };
+        assert_eq!(
+            last(&[(Scope::Local, b"[core]\n\tbare = true\n\tbare = false\n")]),
+            Some(false)
+        );
+        assert_eq!(
+            last(&[
+                (Scope::Local, b"[core]\n\tbare = true\n"),
+                (Scope::Command, b"[core]\n\tbare = false\n"),
+            ]),
+            Some(false)
+        );
+        assert_eq!(
+            last(&[(Scope::Global, b"[core]\n\tbare = false\n")]),
+            Some(false)
+        );
+        assert_eq!(last(&[]), None);
     }
 
     /// What git 2.56.1 warns about for each value: `git -c
@@ -988,20 +1039,27 @@ mod tests {
 
     #[test]
     fn fsync_settings_warn_and_go_on() {
+        // Git for Windows prints no `core.fsyncObjectFiles is deprecated`
+        // (seen on CI's oracle on Windows); git elsewhere does.
+        let deprecated: &[&str] = if cfg!(windows) {
+            &[]
+        } else {
+            &["core.fsyncObjectFiles is deprecated; use core.fsync instead"]
+        };
         let (result, warnings) =
             read("[core]\n\tfsyncmethod = Batch\n\tfsyncobjectfiles\n\tfsync = x\n");
         assert!(result.is_ok());
         let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
-        assert_eq!(
-            warnings,
-            [
-                "ignoring unknown core.fsyncMethod value 'Batch'",
-                "core.fsyncObjectFiles is deprecated; use core.fsync instead",
-                "ignoring unknown core.fsync component 'x'",
-            ]
-        );
+        let want = [
+            &["ignoring unknown core.fsyncMethod value 'Batch'"][..],
+            deprecated,
+            &["ignoring unknown core.fsync component 'x'"],
+        ]
+        .concat();
+        assert_eq!(warnings, want);
         let (result, warnings) = read("[core]\n\tfsyncobjectfiles = maybe\n");
-        assert_eq!(warnings, [Warning::FsyncObjectFilesDeprecated]);
+        let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(warnings, deprecated);
         assert_eq!(
             result.unwrap_err().to_string(),
             "bad boolean config value 'maybe' for 'core.fsyncobjectfiles'"
@@ -1013,30 +1071,33 @@ mod tests {
     /// .git/config`).
     #[test]
     fn a_directory_is_warned_about_and_fails_after() {
+        let cx = IncludeContext::default();
         let mut reader = Reader::default();
         let mut warnings = Vec::new();
-        reader
-            .read(ConfigFile::Directory, b"config", &mut warnings)
-            .unwrap();
+        reader.read(ConfigFile::Directory, Scope::Local, b"config");
+        assert_eq!(
+            reader
+                .finish(false, &cx, &mut warnings)
+                .unwrap_err()
+                .to_string(),
+            "unknown error occurred while reading the configuration files"
+        );
         assert_eq!(
             warnings[0].to_string(),
-            "unable to access 'config': Is a directory"
+            // Windows opens no directory, and Git for Windows says so.
+            if cfg!(windows) {
+                "unable to access 'config': Permission denied"
+            } else {
+                "unable to access 'config': Is a directory"
+            }
         );
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
-        let err = Reader::default()
-            .read(
-                ConfigFile::Unreadable(denied),
-                b".git/config",
-                &mut warnings,
-            )
-            .unwrap_err();
+        let mut reader = Reader::default();
+        reader.read(ConfigFile::Unreadable(denied), Scope::Local, b".git/config");
+        let err = reader.finish(false, &cx, &mut warnings).unwrap_err();
         assert_eq!(
             err.to_string(),
             "unable to access '.git/config': Permission denied"
-        );
-        assert_eq!(
-            reader.finish(false, &mut warnings).unwrap_err().to_string(),
-            "unknown error occurred while reading the configuration files"
         );
     }
 
@@ -1085,51 +1146,68 @@ mod tests {
         );
     }
 
-    /// git takes sizes as unsigned 64-bit numbers. After
+    /// git takes sizes as C `unsigned long`s: 64 bits on Linux and macOS,
+    /// 32 on Windows (LLP64). After
     ///
     /// ```text
     /// git init -q r && printf '[core]\n\tpackedGitLimit = 18446744073709551615\n' >>r/.git/config
     /// ```
     ///
-    /// `git -C r rev-parse --git-dir` prints `.git`; one more is out of
-    /// range, and `8589934592g` (2^63) is taken.
+    /// `git -C r rev-parse --git-dir` prints `.git` on Linux; one more is
+    /// out of range, and `8589934592g` (2^63) is taken. Git for Windows
+    /// refuses the first (CI's oracle on Windows); its limit at 2^32 - 1 is
+    /// the C type's, not seen on it.
     #[test]
-    fn sizes_are_unsigned_64_bit() {
+    fn sizes_are_unsigned_longs() {
+        let (taken, too_big): (&[&str], &[&str]) = if cfg!(windows) {
+            (
+                &["4294967295", "4194303k", "0x10k"],
+                &["4294967296", "4g", "18446744073709551615"],
+            )
+        } else {
+            (
+                &[
+                    "9223372036854775808",
+                    "18446744073709551615",
+                    "8589934592g",
+                    "0x10k",
+                ],
+                &["18446744073709551616", "17179869184g"],
+            )
+        };
         for key in ["core.packedGitLimit", "pack.packSizeLimit"] {
             let (section, name) = key.split_once('.').unwrap();
             let config = |value: &str| format!("[{section}]\n\t{name} = {value}\n");
-            for taken in [
-                "9223372036854775808",
-                "18446744073709551615",
-                "8589934592g",
-                "0x10k",
-            ] {
-                assert!(read(&config(taken)).0.is_ok(), "{key} = {taken}");
+            for value in taken {
+                assert!(read(&config(value)).0.is_ok(), "{key} = {value}");
             }
             let lower = key.to_ascii_lowercase();
-            assert_eq!(
-                refusal(&config("18446744073709551616")).1,
+            let refused = |value: &str, reason: &str| {
                 format!(
-                    "bad numeric config value '18446744073709551616' for '{lower}' in file .git/config: out of range"
+                    "bad numeric config value '{value}' for '{lower}' in file .git/config: {reason}"
                 )
-            );
-            assert_eq!(
-                refusal(&config("17179869184g")).1,
-                format!(
-                    "bad numeric config value '17179869184g' for '{lower}' in file .git/config: out of range"
-                )
-            );
+            };
+            for value in too_big {
+                assert_eq!(refusal(&config(value)).1, refused(value, "out of range"));
+            }
             assert_eq!(
                 refusal(&config("16777215t")).1,
-                format!(
-                    "bad numeric config value '16777215t' for '{lower}' in file .git/config: invalid unit"
-                )
+                refused("16777215t", "invalid unit")
             );
         }
-        assert_eq!(
-            refusal("[index]\n\tmaxpathlen = 18446744073709551615\n").0,
-            ["value for 'index.maxpathlen' exceeds maximum of 2147483647"]
-        );
+        let max = refusal("[index]\n\tmaxpathlen = 18446744073709551615\n");
+        if cfg!(windows) {
+            // Out of an `unsigned long` before it is above the maximum.
+            assert_eq!(
+                max.1,
+                "bad numeric config value '18446744073709551615' for 'index.maxpathlen' in file .git/config: out of range"
+            );
+        } else {
+            assert_eq!(
+                max.0,
+                ["value for 'index.maxpathlen' exceeds maximum of 2147483647"]
+            );
+        }
     }
 
     /// `git init -q r && printf '[core]\n\tuntrackedCache\n' >>r/.git/config

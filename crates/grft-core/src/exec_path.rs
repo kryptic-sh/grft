@@ -6,6 +6,7 @@
 //! by its absolute path in [`GRFT_GIT`], never looked up on `PATH`: grft is
 //! often on `PATH` as `git` itself.
 
+use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -23,6 +24,11 @@ pub const GRFT_GIT: &str = "GRFT_GIT";
 /// by another grft through a [`GRFT_GIT`] naming a copy of grft, or the
 /// variable was left in the environment.
 pub const GRFT_FINDING_EXEC_PATH: &str = "GRFT_FINDING_EXEC_PATH";
+
+/// What keeps the git grft asks from reading any config file: none is
+/// needed for its answers.
+pub(crate) const NO_CONFIG_FILES: [(&str, &str); 2] =
+    [("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "")];
 
 /// Why the exec path could not be found.
 #[derive(Debug, thiserror::Error)]
@@ -45,8 +51,20 @@ pub enum ExecPathError {
         #[source]
         source: io::Error,
     },
-    #[error("'{} --exec-path' failed ({status})", .path.display())]
-    Failed { path: PathBuf, status: ExitStatus },
+    /// `git var GIT_CONFIG_SYSTEM`, which grft asks for the installed
+    /// git's system config file, failed: a bad system file, or a git older
+    /// than 2.42, which has no such variable.
+    #[error(
+        "'{} var GIT_CONFIG_SYSTEM' failed ({status}): grft asks git for its system config file this way, which needs git 2.42 or later",
+        .path.display()
+    )]
+    SystemConfigQuery { path: PathBuf, status: ExitStatus },
+    #[error("'{} {args}' failed ({status})", .path.display())]
+    Failed {
+        path: PathBuf,
+        args: String,
+        status: ExitStatus,
+    },
 }
 
 /// What `git --exec-path` prints, without its newline: `GIT_EXEC_PATH`
@@ -59,7 +77,9 @@ pub fn exec_path() -> Result<Vec<u8>, ExecPathError> {
 
 /// [`exec_path`] in `env` rather than the process environment: the
 /// variables are read from it, the git it runs gets exactly its variables
-/// and nothing else, and what that git writes to stderr goes to `stderr`.
+/// and nothing else but two that keep it from reading config files
+/// (grft has read them already, as git does), and what that git writes to
+/// stderr goes to `stderr`.
 /// That git runs in `env`'s working directory, or, when that cannot be
 /// read, in the directory it is installed in.
 ///
@@ -82,6 +102,23 @@ fn resolve(
     if let Some(dir) = env.var(GIT_EXEC_PATH).filter(|dir| !dir.is_empty()) {
         return Ok(dir.as_encoded_bytes().to_vec());
     }
+    let git = installed_git(env, own_path)?;
+    // grft has read the config files itself before it got here, as git
+    // does, so the git it asks is kept from reading them again: what it
+    // would warn about would come twice.
+    let vars = env
+        .vars()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .chain(NO_CONFIG_FILES.map(|(k, v)| (k.into(), v.into())));
+    run_git(&git, &["--exec-path"], vars, env, stderr)
+}
+
+/// The git `GRFT_GIT` names, refused when it is relative, is grft itself,
+/// or this grft was run by another looking for git.
+pub(crate) fn installed_git(
+    env: &Environment,
+    own_path: impl FnOnce() -> io::Result<PathBuf>,
+) -> Result<PathBuf, ExecPathError> {
     if env.var(GRFT_FINDING_EXEC_PATH).is_some() {
         return Err(ExecPathError::Recursion);
     }
@@ -98,26 +135,29 @@ fn resolve(
     {
         return Err(ExecPathError::GitIsGrft(git));
     }
-    run_git(&git, env, stderr)
+    Ok(git)
 }
 
-/// Run `git --exec-path` in `env` and return its line.
-fn run_git(
+/// Run `git <args>` with exactly the variables `vars` (and the guard), in
+/// `env`'s working directory, and return its line.
+pub(crate) fn run_git(
     git: &Path,
+    args: &[&str],
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
     env: &Environment,
     stderr: &mut dyn Write,
 ) -> Result<Vec<u8>, ExecPathError> {
     let mut command = Command::new(git);
     command
-        .arg("--exec-path")
+        .args(args)
         .env_clear()
-        .envs(env.vars())
+        .envs(vars)
         .env(GRFT_FINDING_EXEC_PATH, "1")
         .stdin(Stdio::null())
         .stderr(Stdio::piped());
-    // `git --exec-path` reads no directory, but a child runs somewhere,
-    // and never in grft's own process directory by default: in `env`'s,
-    // else (when it cannot be read) in the one git is installed in.
+    // The query reads no directory, but a child runs somewhere, and never
+    // in grft's own process directory by default: in `env`'s, else (when
+    // it cannot be read) in the one git is installed in.
     match env.cwd() {
         Ok(cwd) => command.current_dir(cwd),
         Err(_) => command.current_dir(git.parent().unwrap_or(git)),
@@ -132,6 +172,7 @@ fn run_git(
     if !output.status.success() {
         return Err(ExecPathError::Failed {
             path: git.to_owned(),
+            args: args.join(" "),
             status: output.status,
         });
     }
@@ -146,7 +187,6 @@ fn run_git(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
     use std::fs;
 
     fn env_of(vars: &[(&str, &OsString)]) -> Environment {

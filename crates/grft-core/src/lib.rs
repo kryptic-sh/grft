@@ -5,6 +5,7 @@
 /// The variables and working directory a command runs in.
 pub use grft_repo::environment;
 pub mod exec_path;
+pub mod install;
 
 /// Config file syntax, lookups and value types: the [`grft_config`] crate.
 pub use grft_config as config;
