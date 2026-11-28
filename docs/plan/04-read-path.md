@@ -60,8 +60,14 @@ cases matching git in both object formats:
    `rev-parse` for the repository questions (`--git-dir`, `--show-toplevel`,
    `--is-bare-repository`, ...), with a corpus `cwd` per case for running in
    subdirectories.
-5. **`safe.directory`**: git's ownership check before using a repository, on
-   Unix and Windows (the owner's SID there), with its config and error.
+5. **`safe.directory` and protected config**: git's ownership check before using
+   a repository, on Unix (with `SUDO_UID` for root) and Windows (the owner's
+   SID), its `safe.directory` list (`*`, `/*` suffixes, `~/` and `%(prefix)/`
+   interpolation, an empty value resetting the list) and `safe.bareRepository`,
+   with git's errors. Both settings are read only from protected configuration
+   (system, global, `-c` and `GIT_CONFIG_PARAMETERS`), so this slice brings
+   those scopes in ahead of slice 11. The ownership check needs a second user to
+   test, which only CI has (tmxr's socket checks do the same).
 6. **Objects and loose storage** (`grft-object`, `grft-odb`): parsing blobs,
    trees, commits and tags strictly; reading loose objects (`flate2` on
    `zlib-rs`). Command: `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`), with fuzz
