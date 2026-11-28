@@ -16,7 +16,29 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
 
+## Found, not fixed
+
+- **`apps/grft` panics on a non-UTF-8 argument.** `main` reads
+  `std::env::args()`, which panics when argv is not valid Unicode; git takes any
+  bytes. Goes away with real argument parsing over `args_os`.
+- **`grft --version` panics when stdout cannot be written** (`println!`, e.g. to
+  `/dev/full`); git ignores the failed write and exits 0, as `--exec-path` now
+  does.
+- **`--exec-path=<dir>`**, git's global option that sets the exec path for the
+  command that follows, is not implemented; it falls through to "not
+  implemented".
+- **git's `t/` suite barely starts yet.** test-lib runs `git init` before a
+  script's first test unless the script sets `TEST_NO_CREATE_REPO` (only a
+  handful do), so nearly every script stops before its tests until grft has
+  `init`. It also reads the default hash from `git version --build-options`,
+  which grft does not answer, so the CI job sets `GIT_TEST_DEFAULT_HASH=sha1`;
+  drop that once `--build-options` matches git.
+
 ## Coverage gaps
+
+- **A successful `--exec-path` run is unit-tested on Unix only.** The tests that
+  run a stand-in git are shell scripts (`#[cfg(unix)]`); on Windows only the
+  oracle covers it.
 
 - **What the oracle's snapshot leaves out.** It compares refs, reflogs, objects
   by content, `ls-files --stage`, the repository's `config` file, `fsck` and the

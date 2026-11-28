@@ -95,6 +95,7 @@ through `PATH` or the working directory:
 - **Every command change adds corpus cases** to `crates/grft-compat-oracle`,
   covering options and error paths, not only the happy path. A case that starts
   matching moves out of `known_divergences.toml`.
+- A difference from git that is found or reported becomes a corpus case first.
 - A fix comes with a test that fails without it; say that you saw it fail.
 - Library code has unit tests for what the oracle cannot reach (a malformed
   pack, an API edge), checked against values git produces, not values the code

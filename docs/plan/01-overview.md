@@ -44,7 +44,7 @@ dependency for it.
 ## Compatibility target
 
 **git 2.56.1**, the latest release when the project started. The comparison
-corpus ([03](03-compat-oracle.md)) and git's own test suite are run against that
+corpus ([the oracle](../../crates/grft-compat-oracle/README.md)) and git's own test suite are run against that
 exact version in CI (built from its release tarball, and Git for Windows' build
 of it on Windows), so a difference is grft's and not a difference between gits.
 Moving to a newer git is its own change: bump the pinned version, re-run the
@@ -57,7 +57,7 @@ library's consumers are the grft CLI, krypt and hjkl.
 
 - **Compatibility is proven two ways.** A differential oracle over a corpus of
   cases runs every case in grft and in real git and compares the results
-  ([03](03-compat-oracle.md)); it gives feedback from the first command. git's
+  ([the oracle](../../crates/grft-compat-oracle/README.md)); it gives feedback from the first command. git's
   own `t/` suite, run with grft installed as `git`, is the end measure, useful
   once enough of the write path exists to set up its fixtures.
 - **SHA-1 and SHA-256 from the design up.** The object ID type carries its hash
@@ -114,4 +114,4 @@ A Cargo workspace laid out like tmxr's:
   command, read alongside git's source where it is silent.
 - **tmxr-compat-oracle and hjkl-compat-oracle**: the kryptic-sh pattern for a
   differential oracle with a TOML corpus and a known-divergences file, which
-  [03](03-compat-oracle.md) follows.
+  [`grft-compat-oracle`](../../crates/grft-compat-oracle/README.md) follows.
