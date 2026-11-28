@@ -47,7 +47,8 @@ pinned version, re-run the corpus, and fix or record what moved.
 
 ## Decisions
 
-Confirmed by the owner on 2026-11-28; the phases are written against them.
+Confirmed by the owner on 2026-11-28; the phases are written against them. krypt
+and hjkl are the only consumers so far.
 
 - **Compatibility is proven two ways.** A differential oracle over a corpus of
   cases runs every case in grft and in real git and compares the results
@@ -67,6 +68,15 @@ Confirmed by the owner on 2026-11-28; the phases are written against them.
   the release grft matches, and the binary still says what it is. It is the one
   output that differs from git by design; the oracle compares the rest of
   `--version` with git, and `apps/grft`'s tests pin the line.
+- **`--exec-path` reports real git's exec path at first**, so git's `t/` suite
+  can run its scripts against grft while grft lacks the helpers they use
+  (`git-sh-setup`, the merge strategies, `git-upload-pack`). grft takes over
+  with an exec dir of its own as it implements them; until then it leans on an
+  installed git for those helpers.
+- **Compression and hashing crates:** `flate2` on its pure-Rust `zlib-rs`
+  backend, `sha1-checked` (SHA-1 with collision detection, as git uses) and
+  `sha2`. No C toolchain is needed on any platform.
+- **The oracle runs on Linux, macOS and Windows**, each against git 2.56.1.
 - **Read path first.** Every command stands on reading a repository, so the
   first command slice is read-only ([04](04-read-path.md)).
 

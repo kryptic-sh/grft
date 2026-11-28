@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "version-control", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 grft-core.workspace = true

@@ -6,9 +6,9 @@ to the repository.
 ## First
 
 `git version` and `git --exec-path` answered as git answers them, so git's own
-`t/` suite can start its scripts against grft ([03](03-compat-oracle.md)). The
-exec path is where git's helper scripts live (`git-sh-setup`, the merge
-strategies, ...); which one grft reports, git's or its own, is decided here.
+`t/` suite can start its scripts against grft ([03](03-compat-oracle.md)).
+`--exec-path` reports the installed git's exec path, as decided in
+[01](01-overview.md), and the `t/` runner follows.
 
 ## Library
 

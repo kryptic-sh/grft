@@ -9,6 +9,7 @@ rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/kryptic-sh/grft"
 authors = ["mxaddict <mxaddict@kryptic.sh>"]
+readme = "README.md"
 
 [workspace.dependencies]
 grft-core = { version = "0.1.0", path = "crates/grft-core" }

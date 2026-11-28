@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28
+
 ### Added
 
 - The `grft` workspace: the `grft-core` library crate and the `grft` binary,
@@ -15,4 +17,5 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   release grft is compatible with. `grft_core::GIT_VERSION` names that release
   and `grft_core::version_line()` builds the line.
 
-[Unreleased]: https://github.com/kryptic-sh/grft/commits/main
+[Unreleased]: https://github.com/kryptic-sh/grft/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kryptic-sh/grft/releases/tag/v0.1.0
