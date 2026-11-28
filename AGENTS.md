@@ -14,6 +14,10 @@ The plan is in `docs/plan/`, open work in `docs/backlog.md`.
   - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
   - `cargo nextest run --workspace --all-features --locked`
   - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`
+  - the fuzz crate, its own workspace that `--all` and `--workspace` do not
+    reach: `cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check`,
+    `cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings`,
+    `cargo test --manifest-path fuzz/Cargo.toml --locked`
   - the oracle against git 2.56.1:
     `GIT_BIN=<absolute path to git 2.56.1> ORACLE_REQUIRE_GIT=1 cargo test -p grft-compat-oracle`.
     Check `$GIT_BIN --version` first; if the system git is another release,
