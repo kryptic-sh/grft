@@ -13,6 +13,46 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Owed
 
+- **Slice 5 is parked on `wip/slice5-protected-config`** (pushed, `901d0ed`;
+  wrap-up 2026-11-28). It holds protected configuration (system, global, `-c`,
+  `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, with `include` and `includeIf`),
+  the ownership check with `safe.directory` and `safe.bareRepository` (`libc`
+  and `windows-sys`), an exact execute check, and CI jobs `ownership` (second
+  user) and `miri`. State: three review rounds done; round 3 found eight
+  blockers, a licensing problem and six nits, and the coder was stopped part way
+  through fixing them, so the branch may not build. Left, in order:
+  1. Round 3's blockers: a missing file at include depth 11 must be skipped, not
+     fatal; `worktree:./` from the command line in a bare repository is false
+     with no error; a `./` prefix compares the including file's directory
+     literally and globs only the rest; `~user/` expands in `gitdir:` and
+     `worktree:`, and a failed expansion keeps the pattern with `**/` in front;
+     an `includeIf` condition is evaluated for every key, not only `path`; the
+     `hasconfig` first pass prints its warnings and errors again, as git's does;
+     three wildmatch cases (`[:` with no `:]` before the first `]`, `**\/`, and
+     no case folding of an escaped character under `/i`); and unit tests must
+     not read the host's `/etc/gitconfig`.
+  2. Licensing: the `hasconfig` first pass mirrors git's state design
+     (`remote_urls` filled lazily, `unconditional_remote_url`, swapping in
+     `forbid_remote_url`). Probe what is observable and rebuild it in grft's own
+     design.
+  3. Round 3's nits: the stale "no system file without `GRFT_GIT`" doc in
+     `grft-core/src/install.rs`, the false "warns about once" comment in
+     `include.rs`, the wildmatch module doc, an unasserted claim in
+     `include/tests.rs`, the unchecked time bound and repeated test in the
+     wildmatch fuzz target, and corpus cases for the blockers above.
+  4. Five Windows unit tests on `main` pin Linux values (see the next entry);
+     their fix can be made on `main` first.
+  5. Then a full review loop until a round finds no blockers and no nits, the
+     gate (fuzz crate and Miri included), and a merge of the branch into `main`
+     (no force-push; rebase or merge as the owner prefers).
+- **Windows unit tests on `main` pin Linux values** (CI run for `4b2d53b`):
+  `discover::tests::core_worktree_is_relative_to_the_git_dir`,
+  `settings::tests::fsync_settings_warn_and_go_on`,
+  `a_directory_is_warned_about_and_fails_after`, `sizes_are_unsigned_64_bit` and
+  `values_git_accepts` expect Linux's message or limit where grft now follows
+  Git for Windows. Make each expect the platform's value. `main` is red on
+  `test windows-latest` until then.
+
 - **Reviews owed under the coder-reviewer rule (2026-11-28).** These went to
   `main` without a review that came back clean: the fixes after slice 4's final
   review (in `c751a8a`), the macOS fix `548ed39` and the Windows fix `4b2d53b`,
@@ -162,6 +202,11 @@ whose inputs changed, judged from the PR's changed files. Not started.
 - **grft needs git 2.42 or later as `GRFT_GIT`** for
   `git var GIT_CONFIG_SYSTEM`; an older git fails every command with a message
   saying so. Checked only against a script standing in for an old git.
+
+- **Include fan-out is exponential, in git as in grft.** A config file that
+  includes the next one k times, ten deep, makes k^10 reads; a hostile
+  repository's config can make both very slow. Matching git's limits keeps grft
+  no worse; a total-read cap would make it better but differ from git.
 
 ## Coverage gaps
 
