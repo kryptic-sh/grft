@@ -32,6 +32,42 @@ to the repository.
   `:/message`, `<rev>:<path>`, ranges) and history walking with its ordering
   options.
 
+## Slices
+
+In build order, each one coder brief and one review, each ending with its corpus
+cases matching git in both object formats:
+
+1. **`--exec-path` and the `t/` runner.** `git --exec-path` (and
+   `GIT_EXEC_PATH`) answered as decided in [01](01-overview.md). Finding the
+   installed git must not find grft itself, which may be on `PATH` as `git`.
+   Then the CI job that runs git's `t/` suite against grft installed as `git`
+   and reports pass counts per script.
+2. **Object IDs and hashing** (`grft-hash`): an ID type carrying its algorithm,
+   hex parsing and formatting, SHA-1 with collision detection (`sha1-checked`)
+   and SHA-256 (`sha2`). Unit tests against IDs git computes; no command yet.
+3. **Repository discovery and the config it needs**: finding `.git` (directory
+   or gitfile), `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CEILING_DIRECTORIES`, bare
+   repositories, `safe.directory`; reading the local config far enough for
+   `core.repositoryformatversion` and `extensions.objectFormat`, refusing
+   unknown extensions. Command: `rev-parse` for the repository questions
+   (`--git-dir`, `--show-toplevel`, `--is-bare-repository`, ...).
+4. **Objects and loose storage** (`grft-object`, `grft-odb`): parsing blobs,
+   trees, commits and tags strictly; reading loose objects (`flate2` on
+   `zlib-rs`). Command: `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`), with fuzz
+   targets for the object parsers.
+5. **Packs**: `.pack` and `.idx` v1/v2, `OFS_DELTA` and `REF_DELTA`, then
+   `verify-pack` and `count-objects`. Fuzz targets for pack and index parsing.
+6. **Refs**: loose refs, `packed-refs`, symbolic refs, `HEAD` and the
+   pseudo-refs, reflogs. Commands: `show-ref`, `for-each-ref`, `symbolic-ref`
+   (reading), `rev-parse` for refs.
+7. **Revisions**: the `gitrevisions` syntax (`~`, `^`, `@{...}`, `:/`,
+   `<rev>:<path>`, ranges), with `rev-parse` covering it, and `ls-tree`.
+8. **History**: walking with its orderings, then `rev-list`, `log` and its
+   formats, `show`, `merge-base`, `name-rev`, `describe`.
+9. **The rest of reading**: the full config (scopes, `include`, `includeIf`,
+   value types) and `config --get` / `--list`; reftable; multi-pack-index;
+   alternates; the commit-graph.
+
 ## Commands
 
 `cat-file`, `rev-parse`, `show-ref`, `for-each-ref`, `ls-tree`, `rev-list`,

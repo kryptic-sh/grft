@@ -4,3 +4,6 @@
 
 # Binary repo: track the lockfile (override any global *.lock ignore).
 !Cargo.lock
+
+# Reference checkouts for reading (git at ref/git): see AGENTS.md.
+/ref/

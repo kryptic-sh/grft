@@ -82,6 +82,11 @@ library's consumers are the grft CLI, krypt and hjkl.
   backend, `sha1-checked` (SHA-1 with collision detection, as git uses) and
   `sha2`. No C toolchain is needed on any platform.
 - **The oracle runs on Linux, macOS and Windows**, each against git 2.56.1.
+- **Errors are `thiserror` enums per crate**, as tmxr, krypt and hjkl do, until
+  an org-wide error crate is decided (see `docs/backlog.md`).
+- **git's source is a reference, never a source of code.** A checkout at
+  `ref/git` (gitignored) is read for behaviour and formats; git is GPL-2.0 and
+  grft is MIT, so nothing is translated or copied from it (`AGENTS.md`).
 - **Read path first.** Every command stands on reading a repository, so the
   first command slice is read-only ([04](04-read-path.md)).
 

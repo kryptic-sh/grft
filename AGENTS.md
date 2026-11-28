@@ -1,0 +1,96 @@
+# Repository instructions
+
+grft is a git implementation in Rust: a library with git's whole feature set,
+and a CLI that is only an interface over it and must match git byte for byte.
+The plan is in `docs/plan/`, open work in `docs/backlog.md`.
+
+## Branch and delivery
+
+- Keep all work on `main`.
+- Pull the latest changes before each slice of work, preserving local changes.
+- Commit and push each completed slice to `main`.
+- Run what CI runs before pushing:
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
+  - `cargo nextest run --workspace --all-features --locked`
+  - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`
+  - the oracle against git 2.56.1:
+    `GIT_BIN=<git 2.56.1> ORACLE_REQUIRE_GIT=1 cargo test -p grft-compat-oracle`.
+    Check `$GIT_BIN --version` first; if the system git is another release,
+    build one from `ref/git` (`make -C ref/git prefix=<dir> install`).
+- Watch CI for the pushed commit, read each job, and resolve failures before
+  calling the slice done. A push alone is not verification; macOS and Windows
+  code is only compiled there.
+
+## How work is run
+
+- The main agent orchestrates. Each slice goes through a coder agent, then a
+  separate reviewer agent that reads the diff without being told what to
+  conclude; the orchestrator re-checks both reports against the tree, and
+  re-runs the gate, before committing.
+- While sub-agents work, the orchestrator plans what comes next: the next
+  slice's brief, the plan under `docs/plan/`, findings in `docs/backlog.md`.
+- When the plan's slices and the backlog's actionable items run out, have a
+  reviewer read a part of the codebase no earlier pass covered and record what
+  it finds in the backlog.
+
+## What to work on
+
+- **Compatibility with git 2.56.1 comes first.** Output, exit codes, error
+  messages and everything written to disk match git exactly. The oracle
+  (`crates/grft-compat-oracle`) is the judge, not a reading of git's docs or a
+  memory of what git prints.
+- **The library is the product.** Every piece of git behaviour, output
+  formatting included, lives in a library crate; `apps/grft` only turns argv
+  into library calls. Its consumers are the grft CLI, krypt and hjkl, and the
+  phases put what they need first (`docs/plan/01-overview.md`).
+- **Correctness over speed**, then speed on the paths that matter: object
+  lookup, pack decoding, history walks, status.
+- Large refactors are fine when they buy correctness or a cleaner seam; say what
+  they buy and keep the move separate from the behaviour change.
+
+## git's source: read it, never copy it
+
+- A reference checkout of git lives at `ref/git` (gitignored):
+  `git clone --depth 1 --branch v2.56.1 https://github.com/git/git.git ref/git`.
+- **git is GPL-2.0 and grft is MIT.** Read git's `Documentation/` (notably
+  `gitformat-*`, `gitprotocol-*`, the command pages) as the specification, and
+  its source only to understand a behaviour. Never translate, transcribe or
+  paste git's code, tests or comments into grft: write the implementation from
+  the documented format and the observed behaviour. The same goes for libgit2
+  (GPL-2.0 with a linking exception). gitoxide is MIT/Apache-2.0, and is prior
+  art to learn from; grft still uses none of its crates.
+
+## Code
+
+- **Bytes, not strings.** Paths, ref names and messages are bytes in git; keep
+  them as bytes and convert only at the OS boundary.
+- **Hash agnostic.** An object ID carries its algorithm; never assume 20 bytes.
+- **Untrusted input.** Every format read from disk or the wire is parsed with
+  bounds checked and sizes capped; malformed input is an error, never a panic, a
+  hang or unbounded memory. A new parser of external input gets a fuzz target.
+- **Errors** are typed enums per crate, derived with `thiserror`, whose
+  `Display` is git's own message, so the CLI prints them unchanged and callers
+  can match on variants.
+- **Crates split along seams** as code lands (`docs/plan/02-architecture.md`),
+  never ahead of it; `grft-core` re-exports them.
+- Fix every site with the same defect: grep for the pattern before committing.
+- Comments say why. Measurements and history go in commits and the changelog.
+
+## Tests
+
+- **Every command change adds corpus cases** to `crates/grft-compat-oracle`,
+  covering options and error paths, not only the happy path. A case that starts
+  matching moves out of `known_divergences.toml`.
+- A fix comes with a test that fails without it; say that you saw it fail.
+- Library code has unit tests for what the oracle cannot reach (a malformed
+  pack, an API edge), checked against values git produces, not values the code
+  under test produced.
+
+## Changelog, docs and commits
+
+- A `CHANGELOG.md` entry under `[Unreleased]` names the API, command or option
+  that changed; a changed public API is a `Breaking` entry.
+- Markdown goes through `prettier --write`.
+- Conventional Commits: `type(scope): subject`, at most 72 characters, then a
+  body wrapped at 72 columns saying what changed and why.

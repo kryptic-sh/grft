@@ -29,6 +29,7 @@ body.
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
 CI runs the same on Linux, macOS and Windows, plus `cargo nextest`,

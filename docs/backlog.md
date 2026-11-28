@@ -3,6 +3,14 @@
 Work raised and not finished, decisions still open, and gaps in what has been
 verified. Delete an entry when it ships; `git log` keeps the history.
 
+## Decisions for the owner
+
+- **An org-wide error crate.** grft uses `thiserror` for now, as tmxr, krypt and
+  hjkl do; hjkl and hrdr also use `anyhow`. The owner wants every kryptic-sh
+  project reviewed for how it builds, renders and matches errors, to decide
+  whether a shared crate should replace that. Not started; the review spans
+  every repo, not only grft.
+
 ## Owed
 
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
