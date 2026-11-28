@@ -37,10 +37,12 @@ through `PATH` or the working directory:
 
 ## Deleting files
 
-- **Delete by naming files:** `rm path/a path/b`. Never build a delete out of a
-  variable, a glob or command output (`rm -rf "$DIR"`, `rm -rf "$DIR"/*`,
-  `rm -rf $(...)`, `find ... -delete`, `... | xargs rm`): an unset variable or a
-  glob that matches more than you checked deletes the wrong thing.
+- **Delete by writing the path out:** `rm path/a path/b`, or
+  `rm -rf path/to/dir` for a directory. Deleting a directory is fine; the path
+  must be written literally in the command, never built from a variable, a glob
+  or command output (`rm -rf "$DIR"`, `rm -rf "$DIR"/*`, `rm -rf $(...)`,
+  `find ... -delete`, `... | xargs rm`): an unset variable or a glob that
+  matches more than you checked deletes the wrong thing.
 - **One command never both chooses what to delete and deletes it.** List the
   targets first (`ls`, `find` without `-delete`), read the list, then delete
   them by name in a separate command.
