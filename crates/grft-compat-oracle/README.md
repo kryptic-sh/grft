@@ -65,6 +65,7 @@ cwd = "dir/sub"                   # where `run` runs, relative to the work
 stdin = ""                        # default: closed
 env = { GIT_TRACE = "0" }         # over the oracle's own, for setup too
 checks = ["stdout", "stderr", "status", "repo"] # default: all four
+platforms = ["unix"]              # default: everywhere; else skipped
 expect_status = 0                 # pinned for the last command, both sides
 expect_stdout = "..."
 expect_stderr = ""
@@ -75,6 +76,11 @@ included, with nothing expanded. Setup always runs in the work directory; `cwd`
 moves only the commands under test, and must exist once setup is done. In `env`
 values, `{work}` stands for the work directory's absolute path, which differs
 from run to run (`GIT_CEILING_DIRECTORIES = "{work}/a"`).
+
+A case whose setup needs what only some platforms have (Unix links or
+permissions; on Windows `git apply` makes a link a plain file, and `chmod` does
+nothing) names them in `platforms` (`"unix"`, `"windows"`), and is skipped
+elsewhere with that reason.
 
 ## Command inventory
 

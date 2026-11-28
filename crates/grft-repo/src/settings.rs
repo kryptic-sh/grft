@@ -40,6 +40,11 @@ pub(crate) enum ConfigFile {
 impl ConfigFile {
     /// The config file at `os`.
     pub(crate) fn read(os: &Path) -> Self {
+        // Windows refuses to open a directory, which is still a directory
+        // to git there.
+        if cfg!(windows) && fs::metadata(os).is_ok_and(|m| m.is_dir()) {
+            return Self::Directory;
+        }
         let file = match fs::File::open(os) {
             Ok(file) => file,
             Err(e) if is_missing(&e) => return Self::Missing,
@@ -61,6 +66,8 @@ impl ConfigFile {
         let reason = match self {
             Self::Missing | Self::Data(_) => return None,
             Self::Unreadable(e) => path::os_error_message(e),
+            // Windows opens no directory, and Git for Windows says so.
+            Self::Directory if cfg!(windows) => "Permission denied".into(),
             Self::Directory => "Is a directory".into(),
         };
         Some(Warning::Unreadable {
@@ -650,8 +657,11 @@ fn check(
             }
         }
         Kind::FsyncObjectFiles => {
-            // git warns before it reads the value.
-            warnings.push(Warning::FsyncObjectFilesDeprecated);
+            // git warns before it reads the value; Git for Windows 2.56.1
+            // was seen not to (CI's oracle on Windows).
+            if !cfg!(windows) {
+                warnings.push(Warning::FsyncObjectFilesDeprecated);
+            }
             entry.bool()?;
         }
         Kind::Negotiation => {
@@ -728,9 +738,23 @@ fn size(entry: &Entry, name: &[u8]) -> Result<u64, ValueError> {
         reason,
     };
     match entry.value() {
-        Some(value) if !value.contains(&b'-') => parse_unsigned(value).map_err(refuse),
+        Some(value) if !value.contains(&b'-') => parse_unsigned(value)
+            .and_then(|n| {
+                if fits_ulong(n) {
+                    Ok(n)
+                } else {
+                    Err(NumberReason::OutOfRange)
+                }
+            })
+            .map_err(refuse),
         _ => Err(refuse(NumberReason::InvalidUnit)),
     }
+}
+
+/// Whether `n` fits a C `unsigned long`, which git reads these sizes into:
+/// 32 bits on Windows (LLP64), 64 elsewhere.
+fn fits_ulong(n: u64) -> bool {
+    !cfg!(windows) || u32::try_from(n).is_ok()
 }
 
 /// `value` as C's `strtoumax` reads it in base 0, as git reads an

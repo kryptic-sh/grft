@@ -852,8 +852,14 @@ fn enter_setting(git_dir: &[u8], tree: &[u8]) -> Result<Vec<u8>, DiscoverError> 
         path: tree.to_vec(),
         source,
     };
+    // `chdir("")`: no such directory, or on Windows not a name at all.
     if tree.is_empty() {
-        return Err(chdir(io::ErrorKind::NotFound.into()));
+        let kind = if cfg!(windows) {
+            io::ErrorKind::InvalidInput
+        } else {
+            io::ErrorKind::NotFound
+        };
+        return Err(chdir(kind.into()));
     }
     let meta = fs::metadata(os(&path::join(git_dir, tree))?).map_err(chdir)?;
     if !meta.is_dir() {

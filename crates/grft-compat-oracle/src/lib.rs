@@ -63,6 +63,11 @@ pub struct Case {
     pub env: BTreeMap<String, String>,
     #[serde(default = "every_check")]
     pub checks: Vec<Check>,
+    /// The platforms the case runs on, for a setup that needs what only
+    /// some have (Unix links and permissions); default: all. Elsewhere it
+    /// is skipped with that reason.
+    #[serde(default)]
+    pub platforms: Option<Vec<Platform>>,
     /// The last command's exit code, checked on both sides.
     #[serde(default)]
     pub expect_status: Option<i32>,
@@ -77,6 +82,25 @@ pub struct Case {
 impl Case {
     const fn pins_a_value(&self) -> bool {
         self.expect_status.is_some() || self.expect_stdout.is_some() || self.expect_stderr.is_some()
+    }
+}
+
+/// A platform a case can be limited to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Unix,
+    Windows,
+}
+
+impl Platform {
+    /// The platform the oracle runs on.
+    const fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Unix
+        }
     }
 }
 
@@ -296,6 +320,11 @@ pub fn run_corpus(corpus: &Corpus, git: Option<&Path>, grft: &Path) -> Vec<CaseR
 }
 
 fn run_case(case: &Case, git: Option<&Path>, grft: &Path) -> Status {
+    if let Some(platforms) = &case.platforms
+        && !platforms.contains(&Platform::current())
+    {
+        return Status::Skipped(format!("runs only on {platforms:?}"));
+    }
     let argvs = match case.run.argvs() {
         Ok(argvs) => argvs,
         Err(e) => return Status::Error(e),
@@ -622,6 +651,40 @@ mod tests {
             .and_then(|(_, v)| v)
             .unwrap();
         assert_eq!(got.to_str().unwrap(), format!("{work}/a:{work}"));
+    }
+
+    #[test]
+    fn a_case_for_other_platforms_is_skipped() {
+        let corpus: Corpus = toml::from_str(
+            r#"
+            [[cases]]
+            name = "c"
+            run = "--version"
+            platforms = ["unix", "windows"]
+
+            [[cases]]
+            name = "elsewhere"
+            run = "--version"
+            platforms = ["windows"]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            corpus.cases[0].platforms,
+            Some(vec![Platform::Unix, Platform::Windows])
+        );
+        let other = if cfg!(windows) {
+            Platform::Unix
+        } else {
+            Platform::Windows
+        };
+        let mut case = corpus.cases[1].clone();
+        case.platforms = Some(vec![other]);
+        let status = run_case(&case, None, Path::new("/nonexistent"));
+        assert!(
+            matches!(&status, Status::Skipped(why) if why.contains("runs only on")),
+            "{status:?}"
+        );
     }
 
     #[test]

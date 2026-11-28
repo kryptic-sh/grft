@@ -238,6 +238,11 @@ fn change_dir(env: &mut Environment, dir: &OsStr, stderr: &mut dyn Write) -> Res
 fn bare(cx: &mut Context, stderr: &mut dyn Write) -> Result<(), u8> {
     if cx.env.var(vars::GIT_DIR).is_none() {
         let cwd = match cx.env.cwd() {
+            // git takes `getcwd()`, which is a real path on Unix already
+            // and, from Git for Windows, has the long names and `/`.
+            Ok(cwd) if cfg!(windows) => {
+                fs::canonicalize(cwd).map_or_else(|_| git_form(cwd), |real| git_form(&real))
+            }
             Ok(cwd) => git_form(cwd),
             Err(e) => {
                 let message = format!(

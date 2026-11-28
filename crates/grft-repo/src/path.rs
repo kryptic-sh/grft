@@ -212,7 +212,7 @@ pub fn realpath(cwd: &[u8], path: &[u8], missing: Missing) -> Result<Vec<u8>, Re
             pos += 1;
         }
         if pos == todo.len() {
-            return Ok(out.path);
+            return Ok(long_form(out.path));
         }
         let end = todo[pos..]
             .iter()
@@ -423,10 +423,62 @@ fn components(path: &[u8]) -> Vec<(&[u8], usize)> {
     out
 }
 
+/// `path` (resolved) as Git for Windows gives a real path: the part that
+/// exists by the name Windows gives it (long names, not `RUNNER~1`, in the
+/// case they have on disk), `/` between components. Elsewhere `path` as it
+/// is.
+fn long_form(path: Vec<u8>) -> Vec<u8> {
+    if !cfg!(windows) {
+        return path;
+    }
+    let slashes = |p: &[u8]| -> Vec<u8> {
+        p.iter()
+            .map(|&b| if b == b'\\' { b'/' } else { b })
+            .collect()
+    };
+    let root = root_len(&path);
+    let mut cut = path.len();
+    loop {
+        let found = to_os(&path[..cut])
+            .ok()
+            .and_then(|os| fs::canonicalize(os).ok());
+        if let Some(real) = found {
+            let mut out = from_os(&real);
+            out.extend(slashes(&path[cut..]));
+            return out;
+        }
+        match path[..cut].iter().rposition(|&b| is_dir_sep(b)) {
+            Some(i) if i >= root => cut = i,
+            _ => return slashes(&path),
+        }
+    }
+}
+
 /// What C's `strerror` says for `e`, as git's messages end with it:
 /// `No such file or directory` rather than Rust's wording, and without the
-/// `(os error N)` Rust adds.
+/// `(os error N)` Rust adds. On Windows the error is first taken to the C
+/// library's error number as Git for Windows takes it, seen in its
+/// messages: a name Windows refuses (`ERROR_INVALID_NAME`), a file where a
+/// directory should be (`ERROR_DIRECTORY`) and an empty path are all
+/// `Invalid argument`.
 pub fn os_error_message(e: &io::Error) -> String {
+    #[cfg(windows)]
+    {
+        /// `ERROR_INVALID_NAME` and `ERROR_DIRECTORY`.
+        const EINVAL_ERRORS: [i32; 2] = [123, 267];
+        let invalid = e
+            .raw_os_error()
+            .is_some_and(|code| EINVAL_ERRORS.contains(&code))
+            || (e.raw_os_error().is_none()
+                && e.get_ref().is_none()
+                && matches!(
+                    e.kind(),
+                    io::ErrorKind::NotADirectory | io::ErrorKind::InvalidInput
+                ));
+        if invalid {
+            return "Invalid argument".into();
+        }
+    }
     match e.kind() {
         io::ErrorKind::NotFound => "No such file or directory".into(),
         io::ErrorKind::PermissionDenied => "Permission denied".into(),

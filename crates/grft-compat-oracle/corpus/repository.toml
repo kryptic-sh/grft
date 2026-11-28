@@ -548,6 +548,8 @@ run = "rev-parse --git-dir"
 # dir made by hand around it.
 [[cases]]
 name = "a_config_that_cannot_be_opened"
+# The link `git apply` makes is a plain file where there are no links.
+platforms = ["unix"]
 setup = [
   "init -q",
   { write = "b/HEAD", content = "ref: refs/heads/main\n" },
@@ -564,6 +566,8 @@ run = ["rev-parse --git-dir", "rev-parse"]
 # work tree, so it warns twice.
 [[cases]]
 name = "a_config_that_cannot_be_opened_with_a_work_tree"
+# The link `git apply` makes is a plain file where there are no links.
+platforms = ["unix"]
 setup = [
   "init -q",
   { write = "b/HEAD", content = "ref: refs/heads/main\n" },

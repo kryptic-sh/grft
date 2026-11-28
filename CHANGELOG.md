@@ -163,6 +163,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `#[non_exhaustive]`. Only the repository's own config is read: `core.bare`
   from the global or system config, `include`, and the `safe.directory`
   ownership check are not applied yet.
+- On Windows, grft's real paths are what Git for Windows prints: the names
+  Windows has for the files (long ones, not `RUNNER~1`) with `/` between them,
+  for `GIT_DIR`, `GIT_CEILING_DIRECTORIES`, `--bare` and the rest; a name
+  Windows refuses, `-C` to a file and an empty `core.worktree` are
+  `Invalid argument`; a config file that is a directory is warned about as
+  `Permission denied` and fails as a directory does elsewhere; sizes such as
+  `core.packedGitLimit` are refused past 32 bits, as Git for Windows' C
+  `unsigned long` holds them; and `core.fsyncObjectFiles` is not warned about,
+  as Git for Windows does not warn. `grft-compat-oracle` cases take `platforms`
+  (`unix`, `windows`) for a setup only some platforms can make.
 - Fuzz targets `gitfile` (`grft_repo::gitfile::parse_gitfile` and
   `parse_commondir`), `repository_format` (`Format::read`) and
   `repository_settings` (`grft_repo::settings::check_config`), with seeds.
