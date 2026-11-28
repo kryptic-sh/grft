@@ -575,22 +575,26 @@ mod tests {
     #[test]
     fn the_thirty_fourth_link_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let real = from_os(&fs::canonicalize(dir.path()).unwrap());
-        let d = dir.path().join("d");
+        // The links name real paths: the temporary directory may be under
+        // a link itself (macOS's `/var`), which would cost every absolute
+        // target one link more than the chain has.
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let real = from_os(&root);
+        let d = root.join("d");
         fs::create_dir(&d).unwrap();
         let want = [&real[..], b"/d"].concat();
-        link_chain(&dir.path().join("c33"), 33, &d);
-        link_chain(&dir.path().join("c34"), 34, &d);
+        link_chain(&root.join("c33"), 33, &d);
+        link_chain(&root.join("c34"), 34, &d);
         assert_eq!(realpath(&real, b"c33/l1", Missing::Last).unwrap(), want);
         let err = realpath(&real, b"c34/l1", Missing::Last).unwrap_err();
         assert_eq!(
             err.to_string(),
             "More than 32 nested symlinks on path 'c34/l1'"
         );
-        link_chain(&dir.path().join("s17"), 17, &dir.path().join("t17"));
-        link_chain(&dir.path().join("t17"), 17, &d);
-        link_chain(&dir.path().join("s16"), 17, &dir.path().join("t16"));
-        link_chain(&dir.path().join("t16"), 16, &d);
+        link_chain(&root.join("s17"), 17, &root.join("t17"));
+        link_chain(&root.join("t17"), 17, &d);
+        link_chain(&root.join("s16"), 17, &root.join("t16"));
+        link_chain(&root.join("t16"), 16, &d);
         assert_eq!(realpath(&real, b"s16/l1/l1", Missing::Last).unwrap(), want);
         assert!(matches!(
             realpath(&real, b"s17/l1/l1", Missing::Last),

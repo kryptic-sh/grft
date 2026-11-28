@@ -638,7 +638,11 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
         Found::DotGit => cwd == location.dir && (start == location.dir || holding_dir),
         Found::ItSelf => cwd == location.dir && start == location.dir,
     };
-    let git_dir = if keep_relative || path::is_absolute(&location.git_dir) {
+    // Once it has moved, git holds the git dir by its real path, an
+    // absolute `GIT_DIR` through a link included (`GIT_DIR=/link/.git
+    // GIT_WORK_TREE=/link git -C /link/a rev-parse --git-dir` prints the
+    // real path; from `/link` itself, `/link/.git`).
+    let git_dir = if keep_relative {
         location.git_dir.clone()
     } else {
         git_dir_abs
@@ -1251,6 +1255,33 @@ mod tests {
         }
         assert!(!found);
         assert!(layout::is_git_directory(&root, DOT_GIT, &Overrides::default()).unwrap());
+    }
+
+    /// An absolute `GIT_DIR` through a link: `GIT_DIR=/link/.git
+    /// GIT_WORK_TREE=/link git -C /link/a rev-parse --git-dir` prints the
+    /// real path once git has moved to the top of the work tree, and the
+    /// path as given from the top itself (macOS's `/var` is such a link).
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_git_dir_through_a_link_is_real_once_git_moves() {
+        let (dir, root) = hand_made("");
+        fs::create_dir(dir.path().join("a")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(path::to_os(&root).unwrap(), &link).unwrap();
+        let link = path::from_os(&link);
+        let at = |cwd: &[u8]| Options {
+            git_dir: Some([&link[..], b"/.git"].concat()),
+            work_tree: Some(link.clone()),
+            ..options(cwd)
+        };
+        let moved = discover(&at(&[&link[..], b"/a"].concat())).unwrap();
+        assert_eq!(moved.git_dir(), [&root[..], b"/.git"].concat());
+        assert_eq!(
+            moved.reported_git_dir().unwrap(),
+            [&root[..], b"/.git"].concat()
+        );
+        let top = discover(&at(&link)).unwrap();
+        assert_eq!(top.git_dir(), [&link[..], b"/.git"].concat());
     }
 
     /// `GIT_DIR=$(printf '%04057d' 0) git rev-parse` dies with `'$GIT_DIR'

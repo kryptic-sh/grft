@@ -568,33 +568,46 @@ mod tests {
         .unwrap();
         let case = &corpus.cases[0];
         assert_eq!(case.cwd.as_deref(), Some("a/b"));
-        // The commands run there, as the shell's own `pwd` reports.
+        // The commands run there: a shell's `mkdir` makes its directory
+        // there. (Not its own report of where it is, whose form on Windows
+        // was not one a path lookup took.)
         let sandbox = Sandbox::new(ObjectFormat::Sha1, &case.env, None).unwrap();
         fs::create_dir_all(sandbox.work().join("a/b")).unwrap();
         sandbox.seal().unwrap();
-        let pwd = PathBuf::from(if cfg!(windows) {
-            "C:/Windows/System32/cmd.exe"
-        } else {
-            "/bin/sh"
-        });
+        let shell = shell();
         let mut probe = case.clone();
         probe.run = Commands::One(if cfg!(windows) {
-            "/c cd".into()
+            "/c mkdir made".into()
         } else {
-            "-c pwd".into()
+            "-c 'mkdir made'".into()
         });
-        let run = run_side(&sandbox, &probe, &probe.run.argvs().unwrap(), &pwd, None).unwrap();
-        let got = String::from_utf8(run.outputs[0].stdout.clone()).unwrap();
-        let want = fs::canonicalize(sandbox.work().join("a/b")).unwrap();
-        assert_eq!(fs::canonicalize(got.trim_end()).unwrap(), want);
+        let run = run_side(&sandbox, &probe, &probe.run.argvs().unwrap(), &shell, None).unwrap();
+        assert_eq!(run.outputs[0].code, Some(0), "{:?}", run.outputs[0]);
+        assert!(sandbox.work().join("a/b/made").is_dir());
+        assert!(!sandbox.work().join("made").exists());
         // Without `cwd`, the work directory.
         probe.cwd = None;
-        let run = run_side(&sandbox, &probe, &probe.run.argvs().unwrap(), &pwd, None).unwrap();
-        let got = String::from_utf8(run.outputs[0].stdout.clone()).unwrap();
-        assert_eq!(
-            fs::canonicalize(got.trim_end()).unwrap(),
-            fs::canonicalize(sandbox.work()).unwrap()
-        );
+        let run = run_side(&sandbox, &probe, &probe.run.argvs().unwrap(), &shell, None).unwrap();
+        assert_eq!(run.outputs[0].code, Some(0), "{:?}", run.outputs[0]);
+        assert!(sandbox.work().join("made").is_dir());
+        assert!(!sandbox.work().join("a/b/made").exists());
+    }
+
+    /// A shell to run probes with: on Windows the one `ComSpec` names (else
+    /// `cmd.exe` in `SystemRoot`), which is where Windows has it, not at a
+    /// fixed path; elsewhere `/bin/sh`.
+    fn shell() -> PathBuf {
+        if cfg!(windows) {
+            std::env::var_os("ComSpec").map_or_else(
+                || {
+                    let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
+                    PathBuf::from(root).join("System32").join("cmd.exe")
+                },
+                PathBuf::from,
+            )
+        } else {
+            PathBuf::from("/bin/sh")
+        }
     }
 
     #[test]
