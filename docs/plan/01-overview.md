@@ -73,8 +73,9 @@ library's consumers are the grft CLI, krypt and hjkl.
   the release grft matches, and the binary still says what it is. It is the one
   output that differs from git by design; the oracle compares the rest of
   `--version` with git, and `apps/grft`'s tests pin the line.
-- **`--exec-path` reports real git's exec path at first**, so git's `t/` suite
-  can run its scripts against grft while grft lacks the helpers they use
+- **`--exec-path` reports real git's exec path at first** (the git named by
+  `GRFT_GIT`, an absolute path; nothing is looked up on `PATH`), so git's `t/`
+  suite can run its scripts against grft while grft lacks the helpers they use
   (`git-sh-setup`, the merge strategies, `git-upload-pack`). grft takes over
   with an exec dir of its own as it implements them; until then it leans on an
   installed git for those helpers.

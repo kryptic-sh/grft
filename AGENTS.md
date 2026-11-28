@@ -15,12 +15,25 @@ The plan is in `docs/plan/`, open work in `docs/backlog.md`.
   - `cargo nextest run --workspace --all-features --locked`
   - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`
   - the oracle against git 2.56.1:
-    `GIT_BIN=<git 2.56.1> ORACLE_REQUIRE_GIT=1 cargo test -p grft-compat-oracle`.
+    `GIT_BIN=<absolute path to git 2.56.1> ORACLE_REQUIRE_GIT=1 cargo test -p grft-compat-oracle`.
     Check `$GIT_BIN --version` first; if the system git is another release,
     build one from `ref/git` (`make -C ref/git prefix=<dir> install`).
 - Watch CI for the pushed commit, read each job, and resolve failures before
   calling the slice done. A push alone is not verification; macOS and Windows
   code is only compiled there.
+
+## Full paths, never PATH
+
+grft can be installed as `git`, so a bare `git` on `PATH` may be grft, and a
+bare `grft` may be anything. Neither grft nor its tests ever find git or grft
+through `PATH` or the working directory:
+
+- grft reaches real git only through `GRFT_GIT`, an absolute path, and refuses a
+  relative one.
+- The oracle takes `GIT_BIN` and `GRFT_BIN` as absolute paths and refuses
+  relative ones; CI passes absolute paths everywhere.
+- In your own runs, call git and grft by absolute path, after checking which
+  binary and which version it is.
 
 ## How work is run
 

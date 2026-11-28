@@ -38,8 +38,9 @@ In build order, each one coder brief and one review, each ending with its corpus
 cases matching git in both object formats:
 
 1. **`--exec-path` and the `t/` runner.** `git --exec-path` (and
-   `GIT_EXEC_PATH`) answered as decided in [01](01-overview.md). Finding the
-   installed git must not find grft itself, which may be on `PATH` as `git`.
+   `GIT_EXEC_PATH`) answered as decided in [01](01-overview.md): without
+   `GIT_EXEC_PATH`, grft asks the real git named by `GRFT_GIT`, an absolute
+   path, and never searches `PATH`, where it may find itself installed as `git`.
    Then the CI job that runs git's `t/` suite against grft installed as `git`
    and reports pass counts per script.
 2. **Object IDs and hashing** (`grft-hash`): an ID type carrying its algorithm,
