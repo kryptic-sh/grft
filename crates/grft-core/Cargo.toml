@@ -12,6 +12,7 @@ keywords = ["git", "vcs", "version-control"]
 categories = ["development-tools"]
 
 [dependencies]
+grft-hash.workspace = true
 thiserror = "2.0.21"
 
 [lints]

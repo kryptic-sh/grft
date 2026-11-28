@@ -4,6 +4,9 @@
 
 pub mod exec_path;
 
+/// Object IDs and hashing: the [`grft_hash`] crate.
+pub use grft_hash as hash;
+
 /// The git release grft is compatible with, and is tested against.
 pub const GIT_VERSION: &str = "2.56.1";
 

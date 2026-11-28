@@ -15,6 +15,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   anything but `=` (`--exec-pathfoo`) is the same query, and a line stdout
   cannot take still exits 0. A missing or relative `GRFT_GIT`, one naming grft
   itself, or a git that fails is `fatal:` with exit code 128.
+- The `grft-hash` crate, re-exported as `grft_core::hash`: object IDs and the
+  hashes that make them. `ObjectFormat` (`Sha1`, `Sha256`) with git's names
+  (`from_name`, `name`, exact as in `extensions.objectFormat`), `raw_len`,
+  `hex_len` and `null_id`. `ObjectId` carries its format; it is built with
+  `null`, `from_bytes` or `from_hex` (exactly the format's length, hex digits in
+  either case, as git takes a full ID), `sha1` and `sha256`, and gives `format`,
+  `as_bytes`, `is_null` and lowercase hex through `Display`; a bad length or
+  digit is an `ObjectIdError`. `Hasher` (`new`, `format`, `update`, `finalize`)
+  and `hash_object`, which names an object as git does
+  (`<type> <size>\0<content>`). SHA-1 runs with collision detection, as git's
+  does, and a detected collision is `HashError::Sha1Collision`, whose message is
+  git's: `SHA-1 appears to be part of a collision attack: <id>`.
 - `grft_core::exec_path`: `exec_path()` and its `ExecPathError`, with the
   variable names `GIT_EXEC_PATH`, `GRFT_GIT` and `GRFT_FINDING_EXEC_PATH`. grft
   sets the last on the git it runs and fails when it finds it set, so a

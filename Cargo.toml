@@ -16,6 +16,7 @@ readme = "README.md"
 
 [workspace.dependencies]
 grft-core = { version = "0.1.0", path = "crates/grft-core" }
+grft-hash = { version = "0.1.0", path = "crates/grft-hash" }
 
 [workspace.lints.clippy]
 or_fun_call = "deny"

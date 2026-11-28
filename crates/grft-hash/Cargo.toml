@@ -1,0 +1,22 @@
+[package]
+name = "grft-hash"
+description = "Object IDs and SHA-1/SHA-256 hashing for grft."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "sha1", "sha256", "hash"]
+categories = ["development-tools"]
+# Only the unit tests read it.
+exclude = ["testdata/"]
+
+[dependencies]
+sha1-checked = { version = "0.10.0", default-features = false }
+sha2 = { version = "0.10.9", default-features = false }
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
