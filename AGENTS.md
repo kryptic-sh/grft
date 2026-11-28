@@ -86,9 +86,14 @@ through `PATH` or the working directory:
   `gitformat-*`, `gitprotocol-*`, the command pages) as the specification, and
   its source only to understand a behaviour. Never translate, transcribe or
   paste git's code, tests or comments into grft: write the implementation from
-  the documented format and the observed behaviour. The same goes for libgit2
-  (GPL-2.0 with a linking exception). gitoxide is MIT/Apache-2.0, and is prior
-  art to learn from; grft still uses none of its crates.
+  the documented format and the observed behaviour. Matching git's behaviour is
+  required; mirroring how git's code is organised (its function split, its
+  branch order, its state variables) is not, and counts as translating. When a
+  part keeps turning out that way, a spec of the behaviour is written first and
+  the code is written from the spec by someone who has not read git's version of
+  it. The same goes for libgit2 (GPL-2.0 with a linking exception). gitoxide is
+  MIT/Apache-2.0, and is prior art to learn from; grft still uses none of its
+  crates.
 
 ## Code
 

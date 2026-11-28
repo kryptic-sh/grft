@@ -53,7 +53,31 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   line and "other" wordings in `grft_config::Origin` come from reading git's
   source only; no command run reached them.
 
+- **git aborts on a compat object format equal to the object format.**
+  `extensions.compatObjectFormat` naming the repository's own format makes git
+  2.56.1 die with `BUG: ... hash_algo and compat_hash_algo match` (exit 134).
+  grft does not imitate the abort and the corpus has no case for it; decide what
+  grft should do when git fixes it.
+- **Discovery reads only the repository's own config.** A `core.bare` in
+  `~/.gitconfig` changes git's `--is-bare-repository`; `safe.directory` and
+  `safe.bareRepository` would refuse repositories git refuses. Slice 5 brings
+  the protected scopes in.
+- **Discovery details not matched yet:** git's `'$GIT_DIR' too big` check,
+  case-insensitive path comparison under `core.ignorecase`, Unicode
+  precomposition of the prefix on macOS (`core.precomposeUnicode`), a warning
+  about an unreadable config lost when setup then fails, and `-C` into a
+  directory without execute permission succeeding.
+- **Environment booleans parse through a one-line config.**
+  `GIT_DISCOVERY_ACROSS_FILESYSTEM` and `GIT_IMPLICIT_WORK_TREE` are read by
+  wrapping the value in a config entry, because `grft-config` exports no bare
+  boolean parser; export one and use it.
+
 ## Coverage gaps
+
+- **Discovery's corpus leaves out** the filesystem-boundary message (checked by
+  a probe only; the oracle's sandbox is one filesystem) and the empty-entry rule
+  for `GIT_CEILING_DIRECTORIES`. An empty `commondir`'s message ends with an
+  errno text pinned from Linux.
 
 - **The config size cap is checked against git's source, not git.** Past
   `INT_MAX` characters git reads NULs; grft's `READ_LIMIT` behaviour is tested
