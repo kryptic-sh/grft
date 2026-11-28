@@ -35,6 +35,20 @@ through `PATH` or the working directory:
 - In your own runs, call git and grft by absolute path, after checking which
   binary and which version it is.
 
+## Deleting files
+
+- **Delete by naming files:** `rm path/a path/b`. Never build a delete out of a
+  variable, a glob or command output (`rm -rf "$DIR"`, `rm -rf "$DIR"/*`,
+  `rm -rf $(...)`, `find ... -delete`, `... | xargs rm`): an unset variable or a
+  glob that matches more than you checked deletes the wrong thing.
+- **One command never both chooses what to delete and deletes it.** List the
+  targets first (`ls`, `find` without `-delete`), read the list, then delete
+  them by name in a separate command.
+- This covers cleaning up after yourself too: the trash directories git's `t/`
+  scripts leave in `ref/git/t`, build output, temporary files.
+- A delete or other destructive command that is denied is not retried or worked
+  around with an equivalent: report it and what you needed it for.
+
 ## How work is run
 
 - The main agent orchestrates. Each slice goes through a coder agent, then a
