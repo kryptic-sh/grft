@@ -5,8 +5,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Owed
 
-- **The oracle on macOS and Windows** (decided: all three, each against git
-  2.56.1). The CI job runs on Linux only so far.
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
 

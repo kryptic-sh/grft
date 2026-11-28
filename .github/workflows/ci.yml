@@ -129,13 +129,25 @@ jobs:
       - run: cargo build --locked -p grft
       - run: cargo run --locked -p grft -- --version
 
+  # grft compared with git 2.56.1 on each platform. Linux and macOS build it
+  # from kernel.org's release tarball; Windows takes Git for Windows' own
+  # 2.56.1 build (MinGit), the git Windows users run.
   oracle:
-    name: git compatibility oracle
-    runs-on: ubuntu-latest
+    name: git compatibility oracle ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     env:
       GIT_VERSION: '2.56.1'
       # From kernel.org's sha256sums.asc for this release.
       GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
+      # From the release notes of git-for-windows v2.56.1.windows.1.
+      MINGIT_SHA256: 4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
@@ -144,28 +156,45 @@ jobs:
           cache: false
       - run: rustup update --no-self-update stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build git ${{ env.GIT_VERSION }}
+      - name: Install build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
+      - name: Build git ${{ env.GIT_VERSION }}
+        if: runner.os != 'Windows'
+        run: |
           url="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.gz"
           curl -fsSL -o "$RUNNER_TEMP/git.tar.gz" "$url"
-          echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.gz" | sha256sum -c -
+          echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/git.tar.gz" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/git-$GIT_VERSION"
-          make -j"$(nproc)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease install
+          make -j"$(getconf _NPROCESSORS_ONLN)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease install
+          echo "GIT_BIN=$RUNNER_TEMP/git/bin/git" >> "$GITHUB_ENV"
+          echo "GRFT_BIN=$GITHUB_WORKSPACE/target/debug/grft" >> "$GITHUB_ENV"
+      - name: Install Git for Windows ${{ env.GIT_VERSION }}
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$GIT_VERSION.windows.1" -R git-for-windows/git \
+            -p "MinGit-$GIT_VERSION-64-bit.zip" -O "$RUNNER_TEMP/mingit.zip"
+          echo "$MINGIT_SHA256  $RUNNER_TEMP/mingit.zip" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/git"
+          unzip -q "$RUNNER_TEMP/mingit.zip" -d "$RUNNER_TEMP/git"
+          echo "GIT_BIN=$(cygpath -w "$RUNNER_TEMP/git/cmd/git.exe")" >> "$GITHUB_ENV"
+          echo "GRFT_BIN=$(cygpath -w "$GITHUB_WORKSPACE/target/debug/grft.exe")" >> "$GITHUB_ENV"
       - name: Check it is that git
         run: |
-          "$RUNNER_TEMP/git/bin/git" --version
-          "$RUNNER_TEMP/git/bin/git" --version | grep -qx "git version $GIT_VERSION"
+          "$GIT_BIN" --version
+          "$GIT_BIN" --version | grep -Eqx "git version $GIT_VERSION(\.windows\.1)?"
       - run: cargo build --locked -p grft
       - name: Run the oracle
         run: |
-          export GIT_BIN="$RUNNER_TEMP/git/bin/git"
-          export GRFT_BIN="$GITHUB_WORKSPACE/target/debug/grft"
           export ORACLE_REQUIRE_GIT=1
           cargo test --locked -p grft-compat-oracle -- --nocapture
       - name: Command inventory
-        run: |
-          export GIT_BIN="$RUNNER_TEMP/git/bin/git"
-          cargo run --locked -p grft-compat-oracle --bin inventory >> "$GITHUB_STEP_SUMMARY"
+        if: runner.os == 'Linux'
+        run:
+          cargo run --locked -p grft-compat-oracle --bin inventory >>
+          "$GITHUB_STEP_SUMMARY"

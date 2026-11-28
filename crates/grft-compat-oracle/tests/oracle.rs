@@ -104,7 +104,8 @@ fn git_matches_itself() {
     assert!(passed > 0, "no case ran");
 }
 
-/// The git CI compares against is the release grft targets, so the corpus
+/// The git CI compares against is the release grft targets (on Windows, a
+/// Git for Windows build of it), so the corpus
 /// and `grft_core::GIT_VERSION` cannot drift apart unnoticed. Checked only
 /// with `ORACLE_REQUIRE_GIT`, as CI sets it: a local git may be another
 /// release.
@@ -119,8 +120,18 @@ fn the_required_git_is_the_targeted_release() {
         .arg("--version")
         .output()
         .unwrap();
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
-        format!("git version {}\n", grft_core::GIT_VERSION)
+    let line = String::from_utf8(out.stdout).unwrap();
+    let rest = line
+        .strip_prefix(&format!("git version {}", grft_core::GIT_VERSION))
+        .unwrap_or_else(|| panic!("not git {}: {line:?}", grft_core::GIT_VERSION));
+    // Git for Windows numbers its builds of a release: `2.56.1.windows.1`.
+    let windows_build = rest
+        .strip_prefix(".windows.")
+        .and_then(|n| n.strip_suffix('\n'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    assert!(
+        rest == "\n" || cfg!(windows) && windows_build,
+        "not git {}: {line:?}",
+        grft_core::GIT_VERSION
     );
 }

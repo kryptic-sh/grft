@@ -42,10 +42,11 @@ set its own variables on top.
 ## Running
 
 `GIT_BIN` names the git to compare against and `GRFT_BIN` the grft under test;
-`ORACLE_REQUIRE_GIT` makes a missing git fail. CI builds git 2.56.1 from its
-release tarball, checked against its published SHA-256, and runs the oracle on
-Linux. A self-check runs every case with git on both sides and must pass, so a
-difference the oracle reports is grft's.
+`ORACLE_REQUIRE_GIT` makes a missing git fail. CI runs the oracle on Linux,
+macOS and Windows: the first two build git 2.56.1 from its release tarball,
+Windows takes Git for Windows' 2.56.1 build (MinGit), each checked against its
+published SHA-256. A self-check runs every case with git on both sides and must
+pass, so a difference the oracle reports is grft's.
 
 ## Known divergences
 
@@ -88,6 +89,6 @@ compatibility.
 
 ## Done when
 
-The oracle runs in CI against git 2.56.1 on Linux, with a corpus covering
-`grft --version` and the error git prints for an unknown command, and the `t/`
-runner reports its numbers.
+The oracle runs in CI against git 2.56.1 on all three platforms, with a corpus
+covering `grft --version` and the error git prints for an unknown command, and
+the `t/` runner reports its numbers.

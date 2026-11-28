@@ -23,7 +23,8 @@ alone against the values cases pin, and skips the rest. The corpus is measured
 against git 2.56.1: another version differs for its own reasons. `GRFT_BIN`
 names the grft under test (default: the workspace's debug build). With
 `ORACLE_REQUIRE_GIT` set, as CI sets it, a missing git fails instead of
-skipping.
+skipping. CI runs it on Linux, macOS and Windows; on Windows the git is Git for
+Windows' build of 2.56.1, which reports `2.56.1.windows.1`.
 
 `git_matches_itself` runs every case with git on both sides, and must pass: a
 difference there is the oracle's own (a leaking environment, output that is not
