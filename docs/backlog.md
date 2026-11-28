@@ -34,6 +34,20 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   which grft does not answer, so the CI job sets `GIT_TEST_DEFAULT_HASH=sha1`;
   drop that once `--build-options` matches git.
 
+- **git accepts some over-long object IDs.** git 2.56.1 resolves a 41- or
+  42-digit SHA-1 ID whose extra digits are zeros (`ce01…464a0` names the same
+  blob), and refuses other extra digits. Seen with `cat-file -t`; likely the
+  short-ID lookup comparing against a zero-padded ID. `ObjectId::from_hex` stays
+  strict, as git's full-ID parser is; the revision slice (04, slice 7) must
+  match the lookup's behaviour.
+- **`grft-hash` waits on `sha1-checked` 0.11.** Its 0.11 is a release candidate
+  only; 0.10.0 uses `digest` 0.10, so `sha2` stays on 0.10.x to share one
+  `digest`. Move both when `sha1-checked` 0.11 is stable.
+- **`grft-hash` API left for the slices that need it:** `io::Write` for `Hasher`
+  (streaming a file or a loose object), a short-ID form for abbreviation, and an
+  object type for `hash_object`, which takes the type as bytes for now. The
+  crate is unpublished, so changing these costs nothing yet.
+
 ## Coverage gaps
 
 - **A successful `--exec-path` run is unit-tested on Unix only.** The tests that

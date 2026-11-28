@@ -82,9 +82,11 @@ through `PATH` or the working directory:
 - **Untrusted input.** Every format read from disk or the wire is parsed with
   bounds checked and sizes capped; malformed input is an error, never a panic, a
   hang or unbounded memory. A new parser of external input gets a fuzz target.
-- **Errors** are typed enums per crate, derived with `thiserror`, whose
-  `Display` is git's own message, so the CLI prints them unchanged and callers
-  can match on variants.
+- **Errors** are typed enums per crate, derived with `thiserror`. Where git
+  prints a message of its own for the failure, `Display` is that message, so the
+  CLI prints it unchanged; where git reports it only at the command level (a bad
+  object ID becomes "Not a valid object name ..."), the error says what is wrong
+  and the caller maps it to git's message. Callers match on variants either way.
 - **Crates split along seams** as code lands (`docs/plan/02-architecture.md`),
   never ahead of it; `grft-core` re-exports them.
 - Fix every site with the same defect: grep for the pattern before committing.
