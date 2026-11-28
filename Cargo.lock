@@ -99,6 +99,14 @@ dependencies = [
 name = "grft"
 version = "0.1.0"
 dependencies = [
+ "grft-command",
+ "grft-core",
+]
+
+[[package]]
+name = "grft-command"
+version = "0.1.0"
+dependencies = [
  "grft-core",
 ]
 

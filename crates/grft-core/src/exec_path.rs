@@ -52,7 +52,13 @@ pub enum ExecPathError {
 /// when it is set and not empty, as git reads it, else what the git named
 /// by [`GRFT_GIT`] prints for `--exec-path`.
 pub fn exec_path() -> Result<Vec<u8>, ExecPathError> {
-    resolve(&|name| std::env::var_os(name), std::env::current_exe)
+    exec_path_in(&|name| std::env::var_os(name))
+}
+
+/// [`exec_path`] reading the variables from `var` rather than the process
+/// environment, for a caller that holds an environment of its own.
+pub fn exec_path_in(var: &dyn Fn(&str) -> Option<OsString>) -> Result<Vec<u8>, ExecPathError> {
+    resolve(var, std::env::current_exe)
 }
 
 /// [`exec_path`] over the variables `var` gives and grft's own path from

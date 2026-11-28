@@ -12,6 +12,9 @@ keywords = ["git", "vcs", "version-control", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+grft-command.workspace = true
+
+[dev-dependencies]
 grft-core.workspace = true
 
 [lints]

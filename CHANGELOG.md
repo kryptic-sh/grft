@@ -56,6 +56,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   variable names `GIT_EXEC_PATH`, `GRFT_GIT` and `GRFT_FINDING_EXEC_PATH`. grft
   sets the last on the git it runs and fails when it finds it set, so a
   `GRFT_GIT` naming a copy of grft fails instead of recursing.
+  `exec_path_in(var)` does the same over a caller's variables instead of the
+  process environment.
+- The `grft-command` crate: git's command line as a library.
+  `grft_command::run(args, &env, stdout, stderr)` takes the whole argv as
+  `OsString`s, an `Environment` (`new(vars, cwd)`, `from_process()`, `var`,
+  `cwd`) and the two output writers, and returns the exit code. The `grft`
+  binary is only that call over the process's argv, environment and streams.
+
+### Fixed
+
+- `grft` no longer panics on an argument that is not valid Unicode; git takes
+  argv as bytes.
+- `grft --version` no longer panics when stdout cannot take the line (a full
+  disk, a closed pipe); as git does, it exits 0 without a word.
 
 ## [0.1.0] - 2026-11-28
 

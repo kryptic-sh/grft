@@ -38,6 +38,44 @@ fn anything_else_is_refused() {
     }
 }
 
+/// git exits 0 and says nothing when it cannot write the line.
+#[cfg(target_os = "linux")]
+#[test]
+fn version_to_a_full_disk_still_succeeds() {
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--version")
+        .stdout(full)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(
+        out.stderr.is_empty(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// An argument git takes as bytes is no panic.
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_unicode_is_refused_not_a_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg(std::ffi::OsStr::from_bytes(b"\xffx"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "grft: no git commands are implemented yet\n"
+    );
+}
+
 #[test]
 fn exec_path_prints_git_exec_path() {
     let out = Command::new(env!("CARGO_BIN_EXE_grft"))

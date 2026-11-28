@@ -46,6 +46,7 @@ workspace is `edition = "2024"`, `resolver = "3"`.
 apps/
 └── grft/           # bin: `grft`
 crates/
+├── grft-command/       # lib: git's commands, argv in and an exit code out
 ├── grft-core/          # lib: the git library, re-exporting the split crates
 ├── grft-config/        # lib: config file syntax, lookups and value types
 ├── grft-hash/          # lib: object IDs, SHA-1 and SHA-256

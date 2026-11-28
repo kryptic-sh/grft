@@ -1,0 +1,18 @@
+[package]
+name = "grft-command"
+description = "git's commands for grft: argv in, output and an exit code out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "version-control", "cli"]
+categories = ["development-tools", "command-line-interface"]
+
+[dependencies]
+grft-core.workspace = true
+
+[lints]
+workspace = true
