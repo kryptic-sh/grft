@@ -12,6 +12,31 @@
   The binary is `grft`; started under the name `git` (a symlink or a copy), it
   must be a drop-in replacement.
 
+## Why
+
+grft replaces gitoxide (and libgit2) in the kryptic-sh projects, which need git
+features those libraries lack. The library is the product; the CLI is how its
+compatibility with git is proven.
+
+## First consumers
+
+What the projects using a git library today need from grft, so the phases can
+put it first:
+
+- **krypt** (`krypt-core`, on `gix` 0.84): open and init; clone and fetch over
+  HTTPS (rustls) and `file://`; fast-forward pull; checkout of the main work
+  tree; dirty-status checks; merge-base; reading trees and building them.
+  **Stash** is the feature it lost: it came from a `gix` fork whose upstream PR
+  was declined, and returns once a library ships it. Its `file://` clones also
+  fail where `git-upload-pack` is not on `PATH`, because gix spawns it; grft
+  serves local transports in-process.
+- **hjkl** (`hjkl-app`, on `git2`/libgit2): repository discovery, status with
+  index and work-tree flags, tree-to-tree and index-to-work-tree diffs, blame,
+  stash apply, branches and remotes, checkout.
+
+A feature either one needs is not done until that project can drop its old
+dependency for it.
+
 ## Compatibility target
 
 **git 2.56.1**, the latest release when the project started. The comparison
@@ -20,11 +45,9 @@ exact version, built from its release tag in CI, so a difference is grft's and
 not a difference between gits. Moving to a newer git is its own change: bump the
 pinned version, re-run the corpus, and fix or record what moved.
 
-## Proposed decisions
+## Decisions
 
-These are the starting assumptions the phases are written against. Each is open
-to the owner's call; [docs/backlog.md](../backlog.md) tracks the ones not yet
-confirmed.
+Confirmed by the owner on 2026-11-28; the phases are written against them.
 
 - **Compatibility is proven two ways.** A differential oracle over a corpus of
   cases runs every case in grft and in real git and compares the results
@@ -35,10 +58,10 @@ confirmed.
   algorithm, and every format reader takes it from the repository, so SHA-256
   repositories work without a second code path. SHA-1 is implemented and tested
   first; SHA-256 follows in the same phase as each format.
-- **Built in-house.** No gitoxide crates: a library meant to be the full git
-  implementation cannot have another one at its core. General-purpose crates
-  (zlib, SHA-1/SHA-256, a TOML parser for the corpus) are fine, each one a
-  decision recorded when it is added. gitoxide is read as prior art.
+- **Built in-house.** No gitoxide crates: grft exists to replace gitoxide, so it
+  cannot have gitoxide at its core. General-purpose crates (zlib, SHA-1/SHA-256,
+  a TOML parser for the corpus) are fine, each one a decision recorded when it
+  is added. gitoxide is read as prior art.
 - **Read path first.** Every command stands on reading a repository, so the
   first command slice is read-only ([04](04-read-path.md)).
 

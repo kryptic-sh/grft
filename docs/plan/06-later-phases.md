@@ -1,7 +1,10 @@
 # 06 — Later phases
 
-Outlined, not yet planned in detail. Each gets its own file, numbered from 06,
-when the one before it is under way; this file is deleted once all of them have.
+Outlined, not yet planned in detail. The order follows the first consumers
+([01](01-overview.md)): what krypt and hjkl need (network clone and fetch,
+checkout, status, diff, blame, stash) comes before the rest. Each gets its own
+file, numbered from 06, when the one before it is under way; this file is
+deleted once all of them have.
 
 - **Diff:** tree and blob diffs (Myers, patience, histogram), rename and copy
   detection, every output format, `diff`, `diff-tree`, `diff-index`,
