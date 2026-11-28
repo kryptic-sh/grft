@@ -134,7 +134,12 @@ impl Sandbox {
         if let Some(git) = &self.git {
             command.env("GRFT_GIT", git);
         }
-        command.envs(&self.case_env);
+        let work = self.work().display().to_string();
+        command.envs(
+            self.case_env
+                .iter()
+                .map(|(k, v)| (k, v.replace("{work}", &work))),
+        );
         command
     }
 }

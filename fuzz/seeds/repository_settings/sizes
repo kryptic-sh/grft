@@ -1,0 +1,5 @@
+[pack]
+	packsizelimit = -1
+[index]
+	maxpathlen = 2147483648
+	version = x

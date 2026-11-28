@@ -18,11 +18,6 @@ run = "frobnicate"
 checks = ["stdout", "stderr", "status"]
 expect_status = 1
 
-[[cases]]
-name = "outside_a_repository_rev_parse_fails"
-note = "rev-parse is not implemented"
-run = "rev-parse HEAD"
-
 # Reading a repository.
 
 [[cases]]

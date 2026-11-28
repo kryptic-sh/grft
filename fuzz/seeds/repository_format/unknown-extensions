@@ -1,0 +1,5 @@
+[core]
+	repositoryformatversion = 1
+[extensions]
+	foo = bar
+	Zap

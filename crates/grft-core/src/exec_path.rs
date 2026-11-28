@@ -6,10 +6,11 @@
 //! by its absolute path in [`GRFT_GIT`], never looked up on `PATH`: grft is
 //! often on `PATH` as `git` itself.
 
-use std::ffi::OsString;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+
+use crate::environment::Environment;
 
 /// Overrides the exec path, as it does for git.
 pub const GIT_EXEC_PATH: &str = "GIT_EXEC_PATH";
@@ -50,31 +51,41 @@ pub enum ExecPathError {
 
 /// What `git --exec-path` prints, without its newline: `GIT_EXEC_PATH`
 /// when it is set and not empty, as git reads it, else what the git named
-/// by [`GRFT_GIT`] prints for `--exec-path`.
+/// by [`GRFT_GIT`] prints for `--exec-path`. Reads the process
+/// environment; what that git writes to stderr goes to grft's.
 pub fn exec_path() -> Result<Vec<u8>, ExecPathError> {
-    exec_path_in(&|name| std::env::var_os(name))
+    exec_path_in(&Environment::from_process(), &mut io::stderr())
 }
 
-/// [`exec_path`] reading the variables from `var` rather than the process
-/// environment, for a caller that holds an environment of its own.
-pub fn exec_path_in(var: &dyn Fn(&str) -> Option<OsString>) -> Result<Vec<u8>, ExecPathError> {
-    resolve(var, std::env::current_exe)
+/// [`exec_path`] in `env` rather than the process environment: the
+/// variables are read from it, the git it runs gets exactly its variables
+/// and nothing else, and what that git writes to stderr goes to `stderr`.
+/// That git runs in `env`'s working directory, or, when that cannot be
+/// read, in the directory it is installed in.
+///
+/// On Windows a process needs some variables to start at all (`SystemRoot`
+/// above all; `PATH` and `TEMP` for much of what it does), and the git run
+/// gets only what `env` holds: a caller building a small environment by
+/// hand must put those in. [`Environment::from_process`] has them.
+pub fn exec_path_in(env: &Environment, stderr: &mut dyn Write) -> Result<Vec<u8>, ExecPathError> {
+    resolve(env, std::env::current_exe, stderr)
 }
 
-/// [`exec_path`] over the variables `var` gives and grft's own path from
-/// `own_path`, so tests need not change the process environment.
+/// [`exec_path_in`] with grft's own path from `own_path`, so tests can
+/// name one.
 fn resolve(
-    var: &dyn Fn(&str) -> Option<OsString>,
+    env: &Environment,
     own_path: impl FnOnce() -> io::Result<PathBuf>,
+    stderr: &mut dyn Write,
 ) -> Result<Vec<u8>, ExecPathError> {
     // git treats an empty GIT_EXEC_PATH as unset.
-    if let Some(dir) = var(GIT_EXEC_PATH).filter(|dir| !dir.is_empty()) {
-        return Ok(dir.into_encoded_bytes());
+    if let Some(dir) = env.var(GIT_EXEC_PATH).filter(|dir| !dir.is_empty()) {
+        return Ok(dir.as_encoded_bytes().to_vec());
     }
-    if var(GRFT_FINDING_EXEC_PATH).is_some() {
+    if env.var(GRFT_FINDING_EXEC_PATH).is_some() {
         return Err(ExecPathError::Recursion);
     }
-    let git = PathBuf::from(var(GRFT_GIT).ok_or(ExecPathError::GitNotSet)?);
+    let git = PathBuf::from(env.var(GRFT_GIT).ok_or(ExecPathError::GitNotSet)?);
     if !git.is_absolute() {
         return Err(ExecPathError::GitNotAbsolute(git));
     }
@@ -87,21 +98,37 @@ fn resolve(
     {
         return Err(ExecPathError::GitIsGrft(git));
     }
-    run_git(&git)
+    run_git(&git, env, stderr)
 }
 
-/// Run `git --exec-path` and return its line.
-fn run_git(git: &Path) -> Result<Vec<u8>, ExecPathError> {
-    let output = Command::new(git)
+/// Run `git --exec-path` in `env` and return its line.
+fn run_git(
+    git: &Path,
+    env: &Environment,
+    stderr: &mut dyn Write,
+) -> Result<Vec<u8>, ExecPathError> {
+    let mut command = Command::new(git);
+    command
         .arg("--exec-path")
+        .env_clear()
+        .envs(env.vars())
         .env(GRFT_FINDING_EXEC_PATH, "1")
         .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|source| ExecPathError::Run {
-            path: git.to_owned(),
-            source,
-        })?;
+        .stderr(Stdio::piped());
+    // `git --exec-path` reads no directory, but a child runs somewhere,
+    // and never in grft's own process directory by default: in `env`'s,
+    // else (when it cannot be read) in the one git is installed in.
+    match env.cwd() {
+        Ok(cwd) => command.current_dir(cwd),
+        Err(_) => command.current_dir(git.parent().unwrap_or(git)),
+    };
+    let output = command.output().map_err(|source| ExecPathError::Run {
+        path: git.to_owned(),
+        source,
+    })?;
+    // git's own complaint comes before grft's; a stderr that cannot take
+    // it changes nothing, as for any of git's messages.
+    let _ = stderr.write_all(&output.stderr);
     if !output.status.success() {
         return Err(ExecPathError::Failed {
             path: git.to_owned(),
@@ -119,15 +146,16 @@ fn run_git(git: &Path) -> Result<Vec<u8>, ExecPathError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::ffi::OsString;
     use std::fs;
 
+    fn env_of(vars: &[(&str, &OsString)]) -> Environment {
+        let vars = vars.iter().map(|(k, v)| ((*k).into(), (*v).clone()));
+        Environment::new(vars, std::env::current_dir())
+    }
+
     fn resolve_with(vars: &[(&str, &OsString)], own: &Path) -> Result<Vec<u8>, ExecPathError> {
-        let vars: HashMap<String, OsString> = vars
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).clone()))
-            .collect();
-        resolve(&|name| vars.get(name).cloned(), || Ok(own.to_owned()))
+        resolve(&env_of(vars), || Ok(own.to_owned()), &mut io::sink())
     }
 
     /// A file standing in for the grft binary.
@@ -268,10 +296,11 @@ mod tests {
     fn an_unknown_own_path_is_no_error() {
         let dir = tempfile::tempdir().unwrap();
         let git = script(dir.path(), "echo /usr/libexec/git-core");
-        let vars: HashMap<&str, OsString> = HashMap::from([(GRFT_GIT, git.into())]);
-        let got = resolve(&|name| vars.get(name).cloned(), || {
-            Err(io::Error::other("no own path"))
-        })
+        let got = resolve(
+            &env_of(&[(GRFT_GIT, &git.into())]),
+            || Err(io::Error::other("no own path")),
+            &mut io::sink(),
+        )
         .unwrap();
         assert_eq!(got, b"/usr/libexec/git-core");
     }
@@ -286,6 +315,37 @@ mod tests {
         let git = script(dir.path(), r"printf '/a\r\n'");
         let got = resolve_with(&[(GRFT_GIT, &git.into())], &grft).unwrap();
         assert_eq!(got, b"/a\r");
+    }
+
+    /// The git run sees the caller's variables, not the process's, and
+    /// its stderr reaches the caller's writer.
+    #[cfg(unix)]
+    #[test]
+    fn git_runs_in_the_given_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let git = script(
+            dir.path(),
+            r#"echo "said $GRFT_TEST_ONLY_IN_ENV" >&2; echo "/in/$GRFT_TEST_ONLY_IN_ENV""#,
+        );
+        let only = OsString::from("given");
+        let mut err = Vec::new();
+        let env = env_of(&[(GRFT_GIT, &git.into()), ("GRFT_TEST_ONLY_IN_ENV", &only)]);
+        let got = resolve(&env, || Ok(grft), &mut err).unwrap();
+        assert_eq!(got, b"/in/given");
+        assert_eq!(err, b"said given\n");
+    }
+
+    /// Nothing but the given variables reaches git: not even `HOME`.
+    #[cfg(unix)]
+    #[test]
+    fn git_gets_no_variable_the_caller_did_not_give() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let git = script(dir.path(), r#"echo "/home=${HOME-unset}""#);
+        let env = env_of(&[(GRFT_GIT, &git.into())]);
+        let got = resolve(&env, || Ok(grft), &mut io::sink()).unwrap();
+        assert_eq!(got, b"/home=unset");
     }
 
     #[test]

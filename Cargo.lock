@@ -133,6 +133,7 @@ version = "0.1.0"
 dependencies = [
  "grft-config",
  "grft-hash",
+ "grft-repo",
  "tempfile",
  "thiserror",
 ]
@@ -143,6 +144,16 @@ version = "0.1.0"
 dependencies = [
  "sha1-checked",
  "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "grft-repo"
+version = "0.1.0"
+dependencies = [
+ "grft-config",
+ "grft-hash",
+ "tempfile",
  "thiserror",
 ]
 

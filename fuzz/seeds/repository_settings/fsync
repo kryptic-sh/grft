@@ -1,0 +1,4 @@
+[core]
+	fsync = "x, -y,pa,none,z,index,-"
+	fsyncMethod = Batch
+	fsyncObjectFiles = maybe

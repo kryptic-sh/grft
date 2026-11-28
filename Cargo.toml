@@ -19,6 +19,7 @@ grft-command = { version = "0.1.0", path = "crates/grft-command" }
 grft-core = { version = "0.1.0", path = "crates/grft-core" }
 grft-config = { version = "0.1.0", path = "crates/grft-config" }
 grft-hash = { version = "0.1.0", path = "crates/grft-hash" }
+grft-repo = { version = "0.1.0", path = "crates/grft-repo" }
 
 [workspace.lints.clippy]
 or_fun_call = "deny"

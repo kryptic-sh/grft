@@ -1,0 +1,23 @@
+[package]
+name = "grft-repo"
+description = "Finding and opening a git repository for grft: discovery and the repository format."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "repository"]
+categories = ["development-tools"]
+
+[dependencies]
+grft-config.workspace = true
+grft-hash.workspace = true
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

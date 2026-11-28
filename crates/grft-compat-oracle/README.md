@@ -60,8 +60,10 @@ setup = [                         # real git, in the work directory
   "commit -q -m first",
 ]
 run = "cat-file -p HEAD"          # or several: ["rev-parse HEAD", "log"]
+cwd = "dir/sub"                   # where `run` runs, relative to the work
+                                  # directory; default: the work directory
 stdin = ""                        # default: closed
-env = { GIT_TRACE = "0" }         # over the oracle's own
+env = { GIT_TRACE = "0" }         # over the oracle's own, for setup too
 checks = ["stdout", "stderr", "status", "repo"] # default: all four
 expect_status = 0                 # pinned for the last command, both sides
 expect_stdout = "..."
@@ -69,7 +71,10 @@ expect_stderr = ""
 ```
 
 Command lines split as a shell would split them, quotes and backslashes
-included, with nothing expanded.
+included, with nothing expanded. Setup always runs in the work directory; `cwd`
+moves only the commands under test, and must exist once setup is done. In `env`
+values, `{work}` stands for the work directory's absolute path, which differs
+from run to run (`GIT_CEILING_DIRECTORIES = "{work}/a"`).
 
 ## Command inventory
 

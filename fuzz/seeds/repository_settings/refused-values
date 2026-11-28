@@ -1,0 +1,6 @@
+[core]
+	abbrev = 3
+	compression = 10
+	createObject = Rename
+[push]
+	default = Current

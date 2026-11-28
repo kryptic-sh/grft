@@ -10,6 +10,9 @@ use std::path::Path;
 
 use grft_config::{ConfigFile, ParseError, Parser};
 use grft_hash::{ObjectFormat, ObjectId, ObjectIdError};
+use grft_repo::gitfile::{GitfileSyntax, parse_commondir, parse_gitfile};
+use grft_repo::settings::check_config;
+use grft_repo::{Discovery, Format, report_line};
 
 /// A target's body: the fuzzer's bytes in.
 pub type Target = fn(&[u8]);
@@ -18,6 +21,9 @@ pub type Target = fn(&[u8]);
 pub const TARGETS: &[(&str, Target)] = &[
     ("config_file", config_file),
     ("object_id_hex", object_id_hex),
+    ("gitfile", gitfile),
+    ("repository_format", repository_format),
+    ("repository_settings", repository_settings),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -117,4 +123,92 @@ pub fn object_id_hex(data: &[u8]) {
             Err(err) => assert_ne!(data.len(), format.raw_len(), "{err}"),
         }
     }
+}
+
+/// A gitfile's and a `commondir` file's contents: the path either names is
+/// part of the input, after `gitdir: ` for a gitfile, holds no NUL (git
+/// reads it as a C string) and keeps no line ending at its end unless a
+/// NUL came after it; a gitfile is refused only for its prefix or for
+/// naming nothing.
+pub fn gitfile(data: &[u8]) {
+    match parse_gitfile(data) {
+        Ok(path) => {
+            let rest = &data[b"gitdir: ".len()..];
+            assert!(rest.starts_with(path), "{path:?}");
+            assert!(!path.contains(&0));
+            if !data.contains(&0) {
+                assert!(!path.ends_with(b"\n") && !path.ends_with(b"\r"), "{path:?}");
+            }
+        }
+        Err(GitfileSyntax::InvalidFormat) => assert!(!data.starts_with(b"gitdir: ")),
+        Err(GitfileSyntax::NoPath) => {
+            let rest = &data[b"gitdir: ".len()..];
+            assert!(rest.iter().all(|&b| b == b'\n' || b == b'\r'), "{rest:?}");
+        }
+        Err(err) => panic!("a refusal the target does not know: {err}"),
+    }
+    let path = parse_commondir(data);
+    assert!(data.starts_with(path));
+    assert!(!path.contains(&0));
+    if !data.contains(&0) {
+        assert!(!path.ends_with(b"\n") && !path.ends_with(b"\r"));
+    }
+}
+
+/// A repository's config read for its format: any bytes give a format or
+/// an error with a message, and a format is consistent: no version means
+/// nothing else was kept, every extension is either known or unknown, and
+/// checking it gives an answer.
+pub fn repository_format(data: &[u8]) {
+    match Format::read(data, Path::new(".git/config")) {
+        Ok(format) => {
+            if format.version.is_none() {
+                assert_eq!(format, Format::default());
+            }
+            for ext in &format.unknown_extensions {
+                assert!(!format.v1_only_extensions.contains(ext), "{ext:?}");
+            }
+            if let Err(err) = format.verify() {
+                let _ = err.to_string();
+            }
+        }
+        Err(err) => {
+            let _ = err.to_string();
+        }
+    }
+}
+
+/// A repository's config checked as git checks it after setup: any bytes
+/// give warnings and at most one refusal, each with a message; the check
+/// for a command that uses the repository reads the same file and adds
+/// only to it, so it gives the same warnings first and fails wherever the
+/// shorter check does, with the same message.
+pub fn repository_settings(data: &[u8]) {
+    let (warnings, result) = check_config(data, b".git/config", false);
+    let (more_warnings, more_result) = check_config(data, b".git/config", true);
+    assert!(
+        more_warnings.starts_with(&warnings),
+        "{warnings:?} {more_warnings:?}"
+    );
+    if let Err(err) = &result {
+        let more = more_result.as_ref().expect_err("the longer check passed");
+        assert_eq!(err.to_string(), more.to_string());
+        assert_eq!(more_warnings, warnings);
+    }
+    // Every line git prints ends with a newline, and none holds a control
+    // character but a tab.
+    let printed = match more_result {
+        Err(err) => Discovery {
+            warnings: more_warnings,
+            result: Err(err),
+        }
+        .report(),
+        Ok(()) => more_warnings
+            .iter()
+            .flat_map(|warning| report_line("warning", warning.to_string().as_bytes()))
+            .collect(),
+    };
+    assert!(printed.is_empty() || printed.ends_with(b"\n"));
+    let plain = |b: u8| (b >= 0x20 && b != 0x7f) || b == b'\t' || b == b'\n';
+    assert!(printed.iter().all(|&b| plain(b)), "{printed:?}");
 }

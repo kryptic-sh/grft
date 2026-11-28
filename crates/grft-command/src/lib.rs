@@ -3,68 +3,43 @@
 //! code. The `grft` binary only collects those from the process and calls it;
 //! another program can run a command the same way, without spawning anything.
 //!
-//! No git command is implemented yet: `--version` prints the version,
-//! `--exec-path` the exec path, and everything else exits with an error
-//! saying so.
+//! Implemented: `--version` (and `version`), `--exec-path`, the global
+//! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
+//! `--bare`), and `rev-parse`'s questions about the repository. Anything
+//! else exits 1 with an error saying it is not implemented.
+
+mod rev_parse;
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+pub use grft_core::environment::Environment;
+use grft_core::repo::{path, report_line, vars};
 
 /// git's exit code for a fatal error.
 const FATAL: u8 = 128;
 
-/// The environment a command runs in: its variables and working directory,
-/// given by the caller rather than read from the process.
-#[derive(Debug)]
-pub struct Environment {
-    vars: Vec<(OsString, OsString)>,
-    cwd: io::Result<PathBuf>,
-}
+/// git's exit code for a usage error.
+const USAGE: u8 = 129;
 
-impl Environment {
-    /// An environment with these variables and working directory. The
-    /// directory is the result of reading it, since git reports a failure
-    /// to read it only when a command needs it. Of two variables with the
-    /// same name, the later one counts.
-    pub fn new(
-        vars: impl IntoIterator<Item = (OsString, OsString)>,
-        cwd: io::Result<PathBuf>,
-    ) -> Self {
-        Self {
-            vars: vars.into_iter().collect(),
-            cwd,
-        }
-    }
+/// What git prints after a usage error in its global options.
+const GIT_USAGE: &str = "\
+usage: git [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
+           [--exec-path[=<path>]] [--html-path] [--man-path] [--info-path]
+           [-p | --paginate | -P | --no-pager] [--no-replace-objects] [--no-lazy-fetch]
+           [--no-optional-locks] [--no-advice] [--bare] [--git-dir=<path>]
+           [--work-tree=<path>] [--namespace=<name>] [--config-env=<name>=<envvar>]
+           <command> [<args>]
+";
 
-    /// The process's own variables and working directory.
-    pub fn from_process() -> Self {
-        Self::new(std::env::vars_os(), std::env::current_dir())
-    }
-
-    /// The variable `name`, if it is set.
-    pub fn var(&self, name: &str) -> Option<&OsStr> {
-        self.vars
-            .iter()
-            .rev()
-            .find(|(key, _)| same_name(key, name))
-            .map(|(_, value)| value.as_os_str())
-    }
-
-    /// The working directory, or why it could not be read.
-    pub fn cwd(&self) -> Result<&Path, &io::Error> {
-        self.cwd.as_deref()
-    }
-}
-
-/// Whether `key` names the variable `name`: Windows matches variable names
-/// without regard to ASCII case, as its own lookups do; Unix matches bytes.
-fn same_name(key: &OsStr, name: &str) -> bool {
-    if cfg!(windows) {
-        key.eq_ignore_ascii_case(name)
-    } else {
-        key == name
-    }
+/// What a command needs from the global options before it: the
+/// environment they leave (variables set, directory changed), and
+/// `--bare`, which is not a variable.
+pub(crate) struct Context {
+    pub env: Environment,
+    pub force_bare: bool,
 }
 
 /// Run the command `args` names, as git would, and return its exit code.
@@ -78,13 +53,72 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> u8 {
-    let mut args = args.into_iter();
     // The program name chooses nothing yet: run as `grft` or as `git`, it
     // behaves the same.
-    let _program = args.next();
-    let first = args.next();
-    let first = first.as_deref().map(OsStr::as_encoded_bytes);
-    match first {
+    let args: Vec<OsString> = args.into_iter().skip(1).collect();
+    let mut cx = Context {
+        env: env.clone(),
+        force_bare: false,
+    };
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        let arg = arg.as_encoded_bytes();
+        if !arg.starts_with(b"-") || matches!(arg, b"--help" | b"-h" | b"--version" | b"-v") {
+            break;
+        }
+        // The value of an option given as a separate argument.
+        let mut value = |name: &str| match args.get(i + 1) {
+            Some(value) => {
+                i += 1;
+                Ok(value.clone())
+            }
+            None => {
+                let _ = write!(
+                    stderr,
+                    "no directory given for '{name}' option\n{GIT_USAGE}"
+                );
+                Err(USAGE)
+            }
+        };
+        let step = match arg {
+            b"--git-dir" => value("--git-dir").map(|v| cx.env.set_var(vars::GIT_DIR, v)),
+            b"--work-tree" => value("--work-tree").map(|v| cx.env.set_var(vars::GIT_WORK_TREE, v)),
+            b"-C" => value("-C").and_then(|dir| change_dir(&mut cx.env, &dir, stderr)),
+            b"--bare" => bare(&mut cx, stderr),
+            _ => {
+                if let Some(dir) = arg.strip_prefix(b"--git-dir=") {
+                    cx.env.set_var(vars::GIT_DIR, os(dir));
+                } else if let Some(dir) = arg.strip_prefix(b"--work-tree=") {
+                    cx.env.set_var(vars::GIT_WORK_TREE, os(dir));
+                } else if let Some(rest) = arg.strip_prefix(b"--exec-path") {
+                    // git reads any `--exec-path` not followed by `=` as the
+                    // query, so `--exec-pathfoo` prints the exec path too.
+                    // `--exec-path=<dir>` sets it for a command, which grft
+                    // does not run yet.
+                    if rest.starts_with(b"=") {
+                        return not_implemented(stderr);
+                    }
+                    return exec_path(&cx.env, stdout, stderr);
+                } else if is_known_global_option(arg) {
+                    return not_implemented(stderr);
+                } else {
+                    let _ = write!(
+                        stderr,
+                        "unknown option: {}\n{GIT_USAGE}",
+                        String::from_utf8_lossy(arg)
+                    );
+                    return USAGE;
+                }
+                Ok(())
+            }
+        };
+        if let Err(code) = step {
+            return code;
+        }
+        i += 1;
+    }
+    let command = args.get(i).map(|a| a.as_encoded_bytes());
+    match command {
         Some(b"--version" | b"-v" | b"version") => {
             // git exits 0 without a word when stdout cannot take the line
             // (a full disk, a closed pipe), so the write's result decides
@@ -92,38 +126,152 @@ pub fn run(
             let _ = writeln!(stdout, "{}", grft_core::version_line());
             0
         }
-        // git reads any `--exec-path` not followed by `=` as the query, so
-        // `--exec-pathfoo` prints the exec path too. `--exec-path=<dir>` sets
-        // it for a command, which grft does not run yet.
-        Some(arg)
-            if arg
-                .strip_prefix(b"--exec-path")
-                .is_some_and(|rest| !rest.starts_with(b"=")) =>
-        {
-            match grft_core::exec_path::exec_path_in(&|name| env.var(name).map(OsStr::to_owned)) {
-                Ok(mut dir) => {
-                    dir.push(b'\n');
-                    // As for `--version`, a line stdout cannot take is no
-                    // error.
-                    let _ = stdout.write_all(&dir);
-                    0
-                }
-                Err(e) => {
-                    let _ = writeln!(stderr, "fatal: {e}");
-                    FATAL
-                }
-            }
+        Some(b"rev-parse") => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
+        _ => not_implemented(stderr),
+    }
+}
+
+/// The value after an option's `=`, as an OS string: exactly its bytes on
+/// Unix. On Windows a value that is not Unicode loses its unpaired
+/// surrogates, which no path git can use has.
+fn os(value: &[u8]) -> OsString {
+    path::to_os(value).map_or_else(
+        |_| String::from_utf8_lossy(value).into_owned().into(),
+        |p| p.as_os_str().to_owned(),
+    )
+}
+
+/// The global options git 2.56.1 knows besides those grft handles: any of
+/// these is "not implemented"; anything else is git's unknown option.
+fn is_known_global_option(arg: &[u8]) -> bool {
+    const EXACT: &[&[u8]] = &[
+        b"--html-path",
+        b"--man-path",
+        b"--info-path",
+        b"-p",
+        b"--paginate",
+        b"-P",
+        b"--no-pager",
+        b"--no-lazy-fetch",
+        b"--no-replace-objects",
+        b"--namespace",
+        b"-c",
+        b"--config-env",
+        b"--literal-pathspecs",
+        b"--no-literal-pathspecs",
+        b"--glob-pathspecs",
+        b"--noglob-pathspecs",
+        b"--icase-pathspecs",
+        b"--no-optional-locks",
+        b"--shallow-file",
+        b"--attr-source",
+        b"--no-advice",
+    ];
+    const PREFIXES: &[&[u8]] = &[
+        b"--namespace=",
+        b"--config-env=",
+        b"--list-cmds=",
+        b"--attr-source=",
+    ];
+    EXACT.contains(&arg) || PREFIXES.iter().any(|p| arg.starts_with(p))
+}
+
+/// `git --exec-path`.
+fn exec_path(env: &Environment, stdout: &mut dyn Write, stderr: &mut dyn Write) -> u8 {
+    match grft_core::exec_path::exec_path_in(env, stderr) {
+        Ok(mut dir) => {
+            dir.push(b'\n');
+            // As for `--version`, a line stdout cannot take is no error.
+            let _ = stdout.write_all(&dir);
+            0
         }
-        _ => {
-            let _ = writeln!(stderr, "grft: no git commands are implemented yet");
-            1
+        Err(e) => {
+            let _ = stderr.write_all(&report_line("fatal", e.to_string().as_bytes()));
+            FATAL
         }
     }
+}
+
+/// `-C <dir>`: move to `dir`, relative to where the options so far moved.
+/// An empty `dir` stays put, as in git.
+fn change_dir(env: &mut Environment, dir: &OsStr, stderr: &mut dyn Write) -> Result<(), u8> {
+    if dir.is_empty() {
+        return Ok(());
+    }
+    // Never against the process's own directory: with no working
+    // directory to start from, only an absolute path can be entered, and a
+    // relative one fails as git's `chdir` does from a directory that is
+    // gone.
+    let target = match env.cwd() {
+        Ok(cwd) => Ok(cwd.join(dir)),
+        Err(_) if Path::new(dir).is_absolute() => Ok(Path::new(dir).to_owned()),
+        Err(_) => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    };
+    let entered = target.and_then(fs::canonicalize).and_then(|real| {
+        if real.is_dir() {
+            Ok(real)
+        } else {
+            Err(std::io::ErrorKind::NotADirectory.into())
+        }
+    });
+    match entered {
+        Ok(real) => {
+            env.set_cwd(git_form(&real));
+            Ok(())
+        }
+        Err(e) => {
+            let message = [
+                b"cannot change to '",
+                dir.as_encoded_bytes(),
+                b"': ",
+                path::os_error_message(&e).as_bytes(),
+            ]
+            .concat();
+            let _ = stderr.write_all(&report_line("fatal", &message));
+            Err(FATAL)
+        }
+    }
+}
+
+/// `--bare`: the working directory is the git dir unless `GIT_DIR` says
+/// otherwise, and there is no work tree.
+fn bare(cx: &mut Context, stderr: &mut dyn Write) -> Result<(), u8> {
+    if cx.env.var(vars::GIT_DIR).is_none() {
+        let cwd = match cx.env.cwd() {
+            Ok(cwd) => git_form(cwd),
+            Err(e) => {
+                let message = format!(
+                    "unable to get current working directory: {}",
+                    path::os_error_message(e)
+                );
+                let _ = stderr.write_all(&report_line("fatal", message.as_bytes()));
+                return Err(FATAL);
+            }
+        };
+        cx.env.set_var(vars::GIT_DIR, cwd.into_os_string());
+    }
+    cx.force_bare = true;
+    cx.env.set_var(vars::GIT_IMPLICIT_WORK_TREE, "0");
+    Ok(())
+}
+
+/// A directory the OS gave, as git names it (on Windows, without the
+/// `\\?\` prefix `canonicalize` adds).
+fn git_form(dir: &Path) -> std::path::PathBuf {
+    let bytes = path::from_os(dir);
+    path::to_os(&bytes).map_or_else(|_| dir.to_owned(), std::borrow::Cow::into_owned)
+}
+
+fn not_implemented(stderr: &mut dyn Write) -> u8 {
+    let _ = writeln!(stderr, "grft: no git commands are implemented yet");
+    1
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
+    use std::path::PathBuf;
 
     fn env(vars: &[(&str, &str)]) -> Environment {
         Environment::new(
@@ -225,6 +373,22 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// git 2.56.1 run from a directory that was removed says this.
+    #[test]
+    fn a_working_directory_that_cannot_be_read_is_fatal() {
+        let env = Environment::new([], Err(io::ErrorKind::NotFound.into()));
+        let got = run_with(&["rev-parse", "--git-dir"], &env);
+        assert_eq!(
+            got,
+            (
+                128,
+                String::new(),
+                "fatal: Unable to read current working directory: No such file or directory\n"
+                    .into()
+            )
+        );
     }
 
     #[cfg(unix)]

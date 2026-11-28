@@ -50,10 +50,15 @@ pub struct Case {
     pub setup: Vec<SetupStep>,
     /// The commands under test, each the arguments after `git`.
     pub run: Commands,
+    /// Where the commands run, relative to the work directory (setup runs
+    /// in the work directory itself); default: the work directory.
+    #[serde(default)]
+    pub cwd: Option<String>,
     /// What the commands read on stdin; none, stdin is closed.
     #[serde(default)]
     pub stdin: Option<String>,
     /// Variables set for setup and every command, over the oracle's own.
+    /// `{work}` in a value stands for the work directory's absolute path.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     #[serde(default = "every_check")]
@@ -426,8 +431,11 @@ fn run_side(
     };
     for argv in argvs {
         let stdin = case.stdin.as_deref().map(str::as_bytes);
-        run.outputs
-            .push(process::run(&mut sandbox.command(program, argv), stdin)?);
+        let mut command = sandbox.command(program, argv);
+        if let Some(dir) = &case.cwd {
+            command.current_dir(sandbox.work().join(dir));
+        }
+        run.outputs.push(process::run(&mut command, stdin)?);
         run.states.push(
             snapshot
                 .map(|git| snapshot::take(sandbox, git))
@@ -544,6 +552,63 @@ mod tests {
         assert_eq!(case.checks, every_check());
         assert!(matches!(case.setup[1], SetupStep::Write(_)));
         assert_eq!(case.run.argvs().unwrap(), [["status"]]);
+    }
+
+    #[test]
+    fn a_case_runs_its_commands_in_its_cwd() {
+        let corpus: Corpus = toml::from_str(
+            r#"
+            [[cases]]
+            name = "c"
+            setup = ["init -q", { write = "a/b/f", content = "" }]
+            run = "rev-parse --show-prefix"
+            cwd = "a/b"
+            "#,
+        )
+        .unwrap();
+        let case = &corpus.cases[0];
+        assert_eq!(case.cwd.as_deref(), Some("a/b"));
+        // The commands run there, as the shell's own `pwd` reports.
+        let sandbox = Sandbox::new(ObjectFormat::Sha1, &case.env, None).unwrap();
+        fs::create_dir_all(sandbox.work().join("a/b")).unwrap();
+        sandbox.seal().unwrap();
+        let pwd = PathBuf::from(if cfg!(windows) {
+            "C:/Windows/System32/cmd.exe"
+        } else {
+            "/bin/sh"
+        });
+        let mut probe = case.clone();
+        probe.run = Commands::One(if cfg!(windows) {
+            "/c cd".into()
+        } else {
+            "-c pwd".into()
+        });
+        let run = run_side(&sandbox, &probe, &probe.run.argvs().unwrap(), &pwd, None).unwrap();
+        let got = String::from_utf8(run.outputs[0].stdout.clone()).unwrap();
+        let want = fs::canonicalize(sandbox.work().join("a/b")).unwrap();
+        assert_eq!(fs::canonicalize(got.trim_end()).unwrap(), want);
+        // Without `cwd`, the work directory.
+        probe.cwd = None;
+        let run = run_side(&sandbox, &probe, &probe.run.argvs().unwrap(), &pwd, None).unwrap();
+        let got = String::from_utf8(run.outputs[0].stdout.clone()).unwrap();
+        assert_eq!(
+            fs::canonicalize(got.trim_end()).unwrap(),
+            fs::canonicalize(sandbox.work()).unwrap()
+        );
+    }
+
+    #[test]
+    fn work_in_a_variable_is_the_work_directory() {
+        let env = BTreeMap::from([("X".to_owned(), "{work}/a:{work}".to_owned())]);
+        let sandbox = Sandbox::new(ObjectFormat::Sha1, &env, None).unwrap();
+        let work = sandbox.work().display().to_string();
+        let command = sandbox.command(Path::new("/x"), &[]);
+        let got = command
+            .get_envs()
+            .find(|(k, _)| *k == "X")
+            .and_then(|(_, v)| v)
+            .unwrap();
+        assert_eq!(got.to_str().unwrap(), format!("{work}/a:{work}"));
     }
 
     #[test]

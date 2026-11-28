@@ -2,12 +2,16 @@
 //! is the workspace's home for the object store, refs, index and the commands
 //! built on them. See `docs/plan/` for what goes here and in what order.
 
+/// The variables and working directory a command runs in.
+pub use grft_repo::environment;
 pub mod exec_path;
 
 /// Config file syntax, lookups and value types: the [`grft_config`] crate.
 pub use grft_config as config;
 /// Object IDs and hashing: the [`grft_hash`] crate.
 pub use grft_hash as hash;
+/// Finding and opening a repository: the [`grft_repo`] crate.
+pub use grft_repo as repo;
 
 /// The git release grft is compatible with, and is tested against.
 pub const GIT_VERSION: &str = "2.56.1";

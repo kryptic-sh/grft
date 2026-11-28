@@ -1,0 +1,6 @@
+[core]
+	multipackindex = maybe
+	commitgraph = maybe
+	multipackindex = true
+[fetch]
+	negotiationAlgorithm = foo

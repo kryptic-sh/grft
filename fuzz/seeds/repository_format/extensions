@@ -1,0 +1,8 @@
+[core]
+	repositoryformatversion = 1
+[extensions]
+	objectformat = md5
+	refstorage = reftable://x
+	compatobjectformat = sha256
+	compatobjectformat = sha1
+	worktreeconfig

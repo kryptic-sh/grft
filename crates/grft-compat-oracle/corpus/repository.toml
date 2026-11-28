@@ -1,0 +1,863 @@
+# Finding the repository, and rev-parse's questions about it.
+#
+# Most cases ask every question rev-parse answers about the repository,
+# grouped so that one that dies (`--show-toplevel` with no work tree) does
+# not hide the others' answers.
+
+[[cases]]
+name = "at_the_top_of_the_work_tree"
+setup = ["init -q"]
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository",
+  "rev-parse --show-object-format --show-object-format=storage --show-object-format=input --show-object-format=output --show-object-format=compat --show-ref-format",
+  "rev-parse",
+]
+
+[[cases]]
+name = "in_a_subdirectory"
+setup = ["init -q", { write = "a/b/f", content = "" }]
+cwd = "a/b"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository",
+  "rev-parse --show-object-format --show-ref-format",
+]
+
+[[cases]]
+name = "inside_dot_git"
+setup = ["init -q"]
+cwd = ".git"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel",
+  "rev-parse --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository",
+  "rev-parse --show-object-format --show-ref-format",
+]
+
+[[cases]]
+name = "inside_dot_git_objects"
+setup = ["init -q"]
+cwd = ".git/objects"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel",
+  "rev-parse --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository",
+]
+
+[[cases]]
+name = "a_bare_repository"
+setup = ["init -q --bare b.git"]
+cwd = "b.git"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel",
+  "rev-parse --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository",
+  "rev-parse --show-object-format --show-ref-format",
+]
+
+[[cases]]
+name = "inside_a_bare_repository_s_refs"
+setup = ["init -q --bare b.git"]
+cwd = "b.git/refs"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+# `init --separate-git-dir` leaves `.git` a gitfile naming the repository.
+[[cases]]
+name = "a_gitfile"
+setup = ["init -q --separate-git-dir=sep.git w", { write = "w/sub/f", content = "" }]
+cwd = "w/sub"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+[[cases]]
+name = "a_gitfile_naming_no_repository"
+setup = [{ write = "w/.git", content = "gitdir: nowhere\n" }]
+cwd = "w"
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "a_gitfile_that_is_not_one"
+setup = [{ write = "w/.git", content = "nowhere\n" }]
+cwd = "w"
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "a_gitfile_with_no_path"
+setup = [{ write = "w/.git", content = "gitdir: \n" }]
+cwd = "w"
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "git_dir_variable_at_the_top"
+setup = ["init -q"]
+env = { GIT_DIR = ".git" }
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+[[cases]]
+name = "git_dir_and_work_tree_variables_from_a_subdirectory"
+setup = ["init -q", { write = "a/f", content = "" }]
+env = { GIT_DIR = "{work}/.git", GIT_WORK_TREE = "{work}" }
+cwd = "a"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+# Without GIT_WORK_TREE, a GIT_DIR's work tree is where the command runs.
+[[cases]]
+name = "git_dir_variable_from_a_subdirectory"
+setup = ["init -q", { write = "a/f", content = "" }]
+env = { GIT_DIR = "{work}/.git" }
+cwd = "a"
+run = [
+  "rev-parse --git-dir --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-work-tree --is-bare-repository",
+]
+
+[[cases]]
+name = "git_dir_variable_naming_no_repository"
+setup = ["init -q", { write = "a/f", content = "" }]
+env = { GIT_DIR = "nope" }
+run = ["rev-parse --git-dir", "rev-parse"]
+
+[[cases]]
+name = "core_worktree_names_the_work_tree"
+setup = [
+  "init -q",
+  "config core.worktree ../tree",
+  { write = "tree/x/f", content = "" },
+]
+cwd = "tree/x"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+# Run from the repository's own directory, which is outside the work tree
+# core.worktree names.
+[[cases]]
+name = "core_worktree_from_outside_it"
+setup = [
+  "init -q",
+  "config core.worktree ../tree",
+  { write = "tree/f", content = "" },
+]
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+[[cases]]
+name = "core_bare_and_core_worktree_together_warn"
+setup = ["init -q", "config core.bare true", "config core.worktree ."]
+run = [
+  "rev-parse --git-dir --show-toplevel",
+  "rev-parse --is-bare-repository",
+]
+
+[[cases]]
+name = "a_linked_worktree"
+setup = [
+  "init -q",
+  "commit -q --allow-empty -m one",
+  "worktree add -q wt",
+  { write = "wt/d/f", content = "" },
+]
+cwd = "wt/d"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel --show-prefix --show-cdup",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository --is-shallow-repository",
+]
+
+[[cases]]
+name = "inside_a_linked_worktree_s_git_dir"
+setup = ["init -q", "commit -q --allow-empty -m one", "worktree add -q wt"]
+cwd = ".git/worktrees/wt"
+run = [
+  "rev-parse --git-dir --absolute-git-dir --git-common-dir",
+  "rev-parse --show-toplevel",
+  "rev-parse --is-inside-git-dir --is-inside-work-tree --is-bare-repository",
+]
+
+[[cases]]
+name = "dash_c_moves_before_the_command"
+setup = ["init -q", { write = "a/b/f", content = "" }]
+run = [
+  "-C a rev-parse --show-prefix",
+  "-C a -C b rev-parse --show-prefix --show-cdup --git-dir",
+  "-C '' rev-parse --show-prefix",
+  "-C a/b/f rev-parse",
+  "-C nope rev-parse",
+  "-C",
+]
+
+[[cases]]
+name = "git_dir_and_work_tree_options"
+setup = ["init -q", { write = "a/f", content = "" }]
+cwd = "a"
+run = [
+  "--git-dir=../.git rev-parse --git-dir --show-toplevel --show-prefix",
+  "--git-dir ../.git --work-tree .. rev-parse --git-dir --show-toplevel --show-prefix --show-cdup",
+  "--work-tree=.. rev-parse --git-dir --show-toplevel --show-prefix",
+  "--git-dir=nope rev-parse",
+  "--git-dir",
+  "--work-tree",
+]
+
+[[cases]]
+name = "bare_option"
+setup = ["init -q", "init -q --bare b.git"]
+run = [
+  "--bare rev-parse --git-dir",
+  "-C b.git --bare rev-parse --git-dir --is-bare-repository --is-inside-git-dir",
+  "-C b.git --bare rev-parse --show-toplevel",
+  "--git-dir=.git --bare rev-parse --is-bare-repository --git-dir",
+]
+
+# git looks for the repository before it reads a revision, so it fails
+# here before it would resolve HEAD.
+[[cases]]
+name = "outside_a_repository_rev_parse_fails"
+run = "rev-parse HEAD"
+
+[[cases]]
+name = "outside_any_repository"
+run = [
+  "rev-parse --git-dir",
+  "rev-parse --show-toplevel",
+  "rev-parse --is-bare-repository",
+  "rev-parse --frob",
+  "rev-parse",
+]
+
+# A ceiling directory is not searched, nor anything above it.
+[[cases]]
+name = "a_ceiling_stops_the_search"
+setup = ["init -q", { write = "a/b/f", content = "" }]
+env = { GIT_CEILING_DIRECTORIES = "{work}/a" }
+cwd = "a/b"
+run = ["rev-parse --git-dir", "rev-parse"]
+
+# A ceiling at the directory the search starts from is not above it.
+[[cases]]
+name = "a_ceiling_at_the_start_is_no_ceiling"
+setup = ["init -q", { write = "a/b/f", content = "" }]
+env = { GIT_CEILING_DIRECTORIES = "{work}/a/b" }
+cwd = "a/b"
+run = "rev-parse --show-prefix --git-dir"
+
+# An empty entry, then entries taken as written.
+[[cases]]
+name = "a_ceiling_after_an_empty_entry"
+setup = ["init -q", { write = "a/b/f", content = "" }]
+env = { GIT_CEILING_DIRECTORIES = "relative::{work}/a" }
+cwd = "a/b"
+run = "rev-parse --show-prefix"
+
+[[cases]]
+name = "a_bad_discovery_boolean"
+setup = ["init -q"]
+env = { GIT_DISCOVERY_ACROSS_FILESYSTEM = "maybe" }
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "several_questions_and_an_unknown_flag"
+setup = ["init -q", { write = "a/f", content = "" }]
+cwd = "a"
+run = [
+  "rev-parse --show-cdup --frob --show-prefix -x --is-bare-repository",
+  "rev-parse --show-object-format=nope",
+  "rev-parse --show-prefix --show-toplevel --show-object-format=nope --git-dir",
+]
+
+[[cases]]
+name = "a_shallow_repository_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = ".git/shallow", content = "0123456789012345678901234567890123456789\n" },
+]
+run = "rev-parse --is-shallow-repository"
+
+[[cases]]
+name = "a_shallow_repository_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  { write = ".git/shallow", content = "0123456789012345678901234567890123456789012345678901234567890123\n" },
+]
+run = "rev-parse --is-shallow-repository"
+
+[[cases]]
+name = "a_bad_shallow_file"
+setup = ["init -q", { write = ".git/shallow", content = "not an id\n" }]
+run = "rev-parse --is-shallow-repository"
+
+# The repository format.
+
+[[cases]]
+name = "an_unknown_extension"
+setup = [
+  "init -q",
+  "config core.repositoryformatversion 1",
+  "config extensions.foo bar",
+]
+cwd = ".git"
+run = ["rev-parse --git-dir", "rev-parse"]
+
+[[cases]]
+name = "two_unknown_extensions"
+setup = [
+  "init -q",
+  "config core.repositoryformatversion 1",
+  "config extensions.foo bar",
+  "config -f .git/config extensions.Zap 1",
+]
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "an_unknown_extension_in_version_0_is_ignored"
+formats = ["sha1"]
+setup = ["init -q", "config extensions.foo bar"]
+run = "rev-parse --git-dir --show-object-format"
+
+[[cases]]
+name = "version_1_extensions_in_version_0"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  "config extensions.objectformat sha1",
+  "config -f .git/config extensions.refstorage files",
+]
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "repositoryformatversion_2"
+setup = ["init -q", "config core.repositoryformatversion 2"]
+run = ["rev-parse --git-dir", "rev-parse"]
+
+[[cases]]
+name = "an_unknown_object_format"
+setup = [
+  "init -q",
+  "config core.repositoryformatversion 1",
+  "config extensions.objectformat md5",
+]
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "an_unknown_ref_storage"
+setup = [
+  "init -q",
+  "config core.repositoryformatversion 1",
+  "config extensions.refstorage nope",
+]
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "an_extension_without_a_value"
+setup = [
+  "init -q",
+  "config core.repositoryformatversion 1",
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectformat\n" },
+]
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "a_bad_core_bare"
+setup = ["init -q", "config core.bare maybe"]
+run = "rev-parse --git-dir"
+
+# git writes the config it is given; the line git cannot read is the sixth.
+[[cases]]
+name = "a_bad_config_line"
+setup = [
+  "init -q",
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[core\n" },
+]
+cwd = ".git"
+run = ["rev-parse --git-dir", "rev-parse"]
+
+# The first entry git refuses wins over a bad line after it.
+[[cases]]
+name = "a_bad_version_before_a_bad_line"
+setup = [
+  "init -q",
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = x\n[bad\n" },
+]
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "the_object_format_of_a_sha256_repository"
+formats = ["sha256"]
+setup = ["init -q"]
+run = "rev-parse --show-object-format --show-object-format=compat --show-ref-format"
+
+[[cases]]
+name = "reftable_ref_storage"
+setup = ["init -q --ref-format=reftable"]
+run = "rev-parse --show-ref-format --git-dir"
+
+# Paths git resolves component by component.
+
+# A work tree through a symbolic link to something missing is the link's
+# target, as git resolves it. `git apply` makes the link (a plain file
+# where the filesystem has no links).
+[[cases]]
+name = "a_work_tree_through_a_dangling_symlink"
+setup = [
+  "init -q",
+  { write = "link.diff", content = "diff --git a/dl b/dl\nnew file mode 120000\n--- /dev/null\n+++ b/dl\n@@ -0,0 +1 @@\n+target-missing\n\\ No newline at end of file\n" },
+  "apply link.diff",
+]
+run = "--work-tree=dl rev-parse --show-toplevel"
+
+# Only a last component may be missing, and a slash after one makes it
+# not the last.
+[[cases]]
+name = "a_missing_work_tree_with_and_without_a_slash"
+setup = ["init -q"]
+run = [
+  "--work-tree=missing rev-parse --show-toplevel",
+  "--work-tree=missing/ rev-parse --show-toplevel",
+]
+
+# `Invalid path` names the path up to the component that failed.
+[[cases]]
+name = "an_invalid_path_names_the_missing_component"
+setup = ["init -q", { write = "d/f", content = "" }]
+run = [
+  "--work-tree=nope/a/b rev-parse --show-toplevel",
+  "-C d --work-tree=nope/a rev-parse --show-toplevel",
+]
+
+[[cases]]
+name = "an_absolute_invalid_path"
+setup = ["init -q"]
+run = "--work-tree=/nope/a/b rev-parse --show-toplevel"
+
+[[cases]]
+name = "a_commondir_naming_nothing"
+setup = [
+  "init -q",
+  "commit -q --allow-empty -m one",
+  "worktree add -q wt",
+  { write = ".git/worktrees/wt/commondir", content = "/nope/x\n" },
+]
+cwd = "wt"
+run = "rev-parse --git-common-dir"
+
+[[cases]]
+name = "an_unknown_global_option"
+setup = ["init -q"]
+run = ["--frob", "--frob rev-parse", "-C . --frob rev-parse", "-"]
+
+# The config git reads once set up: it dies on a value of the wrong type
+# among the keys its default reader knows, even with nothing to answer.
+
+[[cases]]
+name = "a_bad_boolean_read_after_setup"
+setup = ["init -q", "config core.filemode maybe", { write = "a/f", content = "" }]
+run = ["rev-parse --git-dir", "rev-parse", "-C a rev-parse --show-prefix", "-C .git rev-parse"]
+
+[[cases]]
+name = "values_refused_after_setup"
+setup = [
+  "init -q",
+  "init -q b1",
+  "init -q b2",
+  "init -q b3",
+  "init -q b4",
+  "init -q b5",
+  "init -q b6",
+  "init -q b7",
+  "init -q b8",
+  "init -q b9",
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 0\n\teditor\n" },
+  { write = "b1/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = x\n" },
+  { write = "b2/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = 10\n" },
+  { write = "b3/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcreateobject = Rename\n" },
+  { write = "b4/.git/config", content = "[push]\n\tdefault = Current\n" },
+  { write = "b5/.git/config", content = "[core]\n\tabbrev = 3\n" },
+  { write = "b6/.git/config", content = "[core]\n\tcheckstat = maybe\n" },
+  { write = "b7/.git/config", content = "[index]\n\tmaxpathlen = 2147483648\n" },
+  { write = "b8/.git/config", content = "[advice]\n\tstatusHints = maybe\n\tnoSuchAdvice = maybe\n" },
+  { write = "b9/.git/config", content = "[core]\n\tabbrev = auto\n\tdisambiguate = Commit\n\tautocrlf = Input\n[branch]\n\tautosetupmerge = always\n[pack]\n\tpacksizelimit = 1g\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = [
+  "rev-parse",
+  "-C b1 rev-parse",
+  "-C b1/.git rev-parse",
+  "-C b2 rev-parse",
+  "-C b3 rev-parse",
+  "-C b4 rev-parse",
+  "-C b5 rev-parse",
+  "-C b6 rev-parse",
+  "-C b7 rev-parse",
+  "-C b8 rev-parse",
+  "-C b9 rev-parse --git-dir",
+]
+
+# Keys git warns about and goes on.
+[[cases]]
+name = "config_warnings_after_setup"
+setup = [
+  "init -q a",
+  "init -q b",
+  { write = "a/.git/config", content = "[core]\n\tfsync = x, -y,pa,none,-\n\tfsyncMethod = Batch\n\tfsyncObjectFiles = true\n" },
+  { write = "b/.git/config", content = "[core]\n\tfsyncObjectFiles = maybe\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = ["-C a rev-parse --git-dir", "-C b rev-parse"]
+
+# A warning git prints during setup is printed when setup then fails.
+[[cases]]
+name = "a_warning_before_a_failure"
+setup = [
+  "init -q",
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tworktree = .\n\tfilemode = maybe\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = "rev-parse --git-dir"
+
+# A config git cannot open: a warning while it reads the format, then it
+# dies reading it again. The config is a link to itself, made by `git
+# apply` (a plain file where the filesystem has no links); `b` is a git
+# dir made by hand around it.
+[[cases]]
+name = "a_config_that_cannot_be_opened"
+setup = [
+  "init -q",
+  { write = "b/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "b/objects/f", content = "" },
+  { write = "b/refs/f", content = "" },
+  { write = "loop.diff", content = "diff --git a/b/config b/b/config\nnew file mode 120000\n--- /dev/null\n+++ b/b/config\n@@ -0,0 +1 @@\n+config\n\\ No newline at end of file\n" },
+  "apply loop.diff",
+]
+cwd = "b"
+checks = ["stdout", "stderr", "status"]
+run = ["rev-parse --git-dir", "rev-parse"]
+
+# With GIT_WORK_TREE, git reads the config once more before taking the
+# work tree, so it warns twice.
+[[cases]]
+name = "a_config_that_cannot_be_opened_with_a_work_tree"
+setup = [
+  "init -q",
+  { write = "b/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "b/objects/f", content = "" },
+  { write = "b/refs/f", content = "" },
+  { write = "loop.diff", content = "diff --git a/b/config b/b/config\nnew file mode 120000\n--- /dev/null\n+++ b/b/config\n@@ -0,0 +1 @@\n+config\n\\ No newline at end of file\n" },
+  "apply loop.diff",
+]
+cwd = "b"
+checks = ["stdout", "stderr", "status"]
+run = ["--work-tree=.. rev-parse --git-dir", "--work-tree=. rev-parse --git-dir"]
+
+# A config that is a directory: warned about each time it is read, then
+# an error of its own.
+[[cases]]
+name = "a_config_that_is_a_directory"
+setup = [
+  { write = "r/.git/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "r/.git/objects/f", content = "" },
+  { write = "r/.git/refs/f", content = "" },
+  { write = "r/.git/config/f", content = "" },
+  { write = "r/sub/f", content = "" },
+]
+checks = ["stdout", "stderr", "status"]
+run = [
+  "-C r rev-parse",
+  "-C r/sub rev-parse",
+  "--git-dir=r/.git rev-parse",
+  "-C r --work-tree=. rev-parse",
+]
+
+# core.worktree is relative to the git dir; an empty one names nothing.
+[[cases]]
+name = "core_worktree_is_relative_to_the_git_dir"
+setup = ["init -q", "config core.worktree inner", { write = ".git/inner/z/f", content = "" }, { write = "inner/f", content = "" }]
+run = [
+  "rev-parse --show-toplevel --git-dir",
+  "-C .git/inner/z rev-parse --show-toplevel --show-prefix --git-dir --git-common-dir",
+  "-C inner rev-parse --is-inside-work-tree --show-prefix",
+]
+
+[[cases]]
+name = "core_worktree_missing_or_empty"
+setup = [
+  "init -q a",
+  "init -q b",
+  "init -q c",
+  { write = "a/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tworktree = nope\n" },
+  { write = "b/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tworktree =\n" },
+  { write = "c/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tworktree = ../f\n" },
+  { write = "c/f", content = "" },
+]
+checks = ["stdout", "stderr", "status"]
+run = [
+  "-C a rev-parse",
+  "-C b rev-parse --git-dir",
+  "-C b/.git rev-parse",
+  "-C b --work-tree=. rev-parse --show-toplevel",
+  "-C c rev-parse",
+]
+
+# A core.worktree from the config decides the work tree from anywhere,
+# and git names the git dir absolutely once it is not where git found it.
+[[cases]]
+name = "core_worktree_set_to_the_usual_place"
+setup = ["init -q", "config core.worktree ..", { write = "sub/f", content = "" }]
+run = [
+  "rev-parse --git-dir --git-common-dir --show-prefix",
+  "-C sub rev-parse --git-dir --git-common-dir --show-prefix",
+  "-C .git rev-parse --git-dir --show-toplevel --is-inside-work-tree",
+  "-C .git/objects rev-parse --git-dir --show-toplevel",
+]
+
+# core.bare as the config says it is what git reports, over --bare; and
+# --bare ignores core.worktree without a warning.
+[[cases]]
+name = "core_bare_is_reported_over_the_bare_option"
+setup = ["init -q", "config core.worktree ..", "init -q b", "-C b config core.bare true", "-C b config core.worktree ."]
+run = [
+  "-C .git --bare rev-parse --is-bare-repository --git-dir",
+  "-C .git --bare rev-parse --show-toplevel",
+  "-C b/.git --bare rev-parse --is-bare-repository",
+  "-C b rev-parse --is-bare-repository",
+  "-C b --work-tree=. rev-parse --is-bare-repository --show-toplevel",
+]
+
+# A linked worktree ignores the main repository's core.worktree and
+# core.bare.
+[[cases]]
+name = "a_linked_worktree_ignores_the_main_config"
+setup = [
+  "init -q",
+  "commit -q --allow-empty -m one",
+  "worktree add -q wt",
+  "config core.bare true",
+  "config core.worktree /nowhere",
+  { write = "wt/d/f", content = "" },
+]
+cwd = "wt/d"
+checks = ["stdout", "stderr", "status"]
+run = [
+  "rev-parse --show-toplevel --show-prefix --is-bare-repository --is-inside-work-tree",
+  "rev-parse",
+]
+
+# With extensions.worktreeConfig a linked worktree takes core.bare from
+# the main repository's config, and its own config.worktree over it.
+[[cases]]
+name = "a_linked_worktree_with_worktree_config"
+setup = [
+  "init -q",
+  "commit -q --allow-empty -m one",
+  "worktree add -q wt",
+  "worktree add -q wt2",
+  "config core.bare true",
+  "config core.repositoryformatversion 1",
+  "config extensions.worktreeConfig true",
+  { write = ".git/worktrees/wt2/config.worktree", content = "[core]\n\tbare = true\n" },
+  { write = "wt/d/f", content = "" },
+  { write = "wt2/d/f", content = "" },
+]
+cwd = "wt/d"
+checks = ["stdout", "stderr", "status"]
+run = [
+  "rev-parse --show-toplevel --show-prefix --is-bare-repository",
+  "-C ../../wt2/d rev-parse --git-dir --is-bare-repository --show-prefix",
+  "-C ../../wt2/d rev-parse --show-toplevel",
+]
+
+# Once rev-parse has an argument it goes on to use the repository, and git
+# checks more settings first, the last value of each only; with no
+# argument it does not.
+[[cases]]
+name = "settings_checked_for_a_command_using_the_repository"
+setup = [
+  "init -q a",
+  "init -q b",
+  "init -q c",
+  "init -q d",
+  "init -q e",
+  "init -q f",
+  { write = "a/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tmultipackindex = maybe\n" },
+  { write = "b/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tmultipackindex = maybe\n\tmultipackindex = true\n" },
+  { write = "c/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tmultipackindex = maybe\n\tcommitgraph = maybe\n[index]\n\tversion = x\n" },
+  { write = "d/.git/config", content = "[fetch]\n\tnegotiationAlgorithm = foo\n" },
+  { write = "e/.git/config", content = "[fetch]\n\tnegotiationAlgorithm\n" },
+  { write = "f/.git/config", content = "[core]\n\tpackedGitLimit = -1\n\tdeltaBaseCacheLimit = x\n\tmaxTreeDepth = 99999999999\n[feature]\n\texperimental = 1\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = [
+  "-C a rev-parse",
+  "-C a rev-parse --git-dir",
+  "-C a rev-parse --frob",
+  "-C a rev-parse --is-bare-repository --show-toplevel",
+  "-C b rev-parse --git-dir",
+  "-C c rev-parse --git-dir",
+  "-C d rev-parse --git-dir",
+  "-C e rev-parse --git-dir",
+  "-C f rev-parse --git-dir",
+  "-C f rev-parse",
+]
+
+# Boolean variables that are no boolean fail only where git reads them:
+# GIT_DISCOVERY_ACROSS_FILESYSTEM when it searches, GIT_IMPLICIT_WORK_TREE
+# for a GIT_DIR with no work tree set. The repositories are made by hand,
+# so no setup command reads the variables.
+[[cases]]
+name = "a_bad_discovery_boolean_is_read_only_by_the_search"
+setup = [
+  { write = "r/.git/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "r/.git/objects/f", content = "" },
+  { write = "r/.git/refs/f", content = "" },
+  { write = "r/.git/config", content = "[core]\n\trepositoryformatversion = 0\n" },
+]
+env = { GIT_DISCOVERY_ACROSS_FILESYSTEM = "maybe" }
+checks = ["stdout", "stderr", "status"]
+run = [
+  "-C r rev-parse --git-dir",
+  "-C r/.git rev-parse --git-dir",
+  "--git-dir=r/.git rev-parse --git-dir",
+  "-C r --git-dir=.git rev-parse --show-toplevel",
+]
+
+[[cases]]
+name = "a_bad_implicit_work_tree_boolean"
+setup = [
+  { write = "r/.git/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "r/.git/objects/f", content = "" },
+  { write = "r/.git/refs/f", content = "" },
+  { write = "r/.git/config", content = "[core]\n\trepositoryformatversion = 0\n" },
+  { write = "b/.git/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "b/.git/objects/f", content = "" },
+  { write = "b/.git/refs/f", content = "" },
+  { write = "b/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n" },
+]
+env = { GIT_IMPLICIT_WORK_TREE = "maybe" }
+checks = ["stdout", "stderr", "status"]
+run = [
+  "-C r rev-parse --git-dir --show-toplevel",
+  "-C r --git-dir=.git rev-parse --git-dir",
+  "-C r --git-dir=.git --work-tree=. rev-parse --show-toplevel",
+  "-C b --git-dir=.git rev-parse --git-dir --is-bare-repository",
+  "-C r/.git --bare rev-parse --git-dir",
+]
+
+# git writes control characters in its messages as `?`.
+[[cases]]
+name = "control_characters_in_messages"
+setup = [
+  "init -q a",
+  "init -q b",
+  { write = "a/.git/config", content = "[core]\n\tfsync = \"\u0001x,\u000bindex\"\n\tdisambiguate = \"a\\tb\u001bc\"\n" },
+  { write = "b/.git/shallow", content = "zz\u0001\u001b[31m\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = ["-C a rev-parse", "-C b rev-parse --is-shallow-repository"]
+
+# The shallow file is read in pieces: a line longer than a piece is
+# several, each of which must start with an ID.
+[[cases]]
+name = "a_long_shallow_line"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = ".git/shallow", content = "0123456789012345678901234567890123456789zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n" },
+]
+run = "rev-parse --is-shallow-repository"
+
+# core.untrackedCache is read as a string for a command that uses the
+# repository, after core.maxTreeDepth and before
+# fetch.negotiationAlgorithm.
+[[cases]]
+name = "untracked_cache_needs_a_value"
+setup = [
+  "init -q a",
+  "init -q b",
+  { write = "a/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tuntrackedCache\n" },
+  { write = "b/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tuntrackedCache\n\tmaxTreeDepth = x\n[fetch]\n\tnegotiationAlgorithm = foo\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = ["-C a rev-parse", "-C a rev-parse --git-dir", "-C b rev-parse --git-dir"]
+
+# Sizes are unsigned 64-bit numbers.
+[[cases]]
+name = "unsigned_sizes"
+setup = [
+  "init -q a",
+  "init -q b",
+  "init -q c",
+  { write = "a/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tpackedGitLimit = 18446744073709551615\n\tdeltaBaseCacheLimit = 8589934592g\n[pack]\n\tpackSizeLimit = 9223372036854775808\n" },
+  { write = "b/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tpackedGitWindowSize = 18446744073709551616\n" },
+  { write = "c/.git/config", content = "[core]\n\trepositoryformatversion = 0\n[index]\n\tmaxPathLen = 18446744073709551615\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = ["-C a rev-parse --git-dir", "-C b rev-parse --git-dir", "-C c rev-parse"]
+
+# A commondir that is a link to nothing fails to be read. `b` is a git dir
+# made by hand; `git apply` makes the link (a plain file where the
+# filesystem has no links).
+[[cases]]
+name = "a_commondir_link_to_nothing"
+setup = [
+  "init -q",
+  { write = "b/HEAD", content = "ref: refs/heads/main\n" },
+  { write = "b/objects/f", content = "" },
+  { write = "b/refs/f", content = "" },
+  { write = "link.diff", content = "diff --git a/b/commondir b/b/commondir\nnew file mode 120000\n--- /dev/null\n+++ b/b/commondir\n@@ -0,0 +1 @@\n+nowhere\n\\ No newline at end of file\n" },
+  "apply link.diff",
+]
+cwd = "b"
+checks = ["stdout", "stderr", "status"]
+run = "rev-parse --git-dir"
+
+# A shallow file that is a directory is no shallow file.
+[[cases]]
+name = "a_shallow_file_that_is_a_directory"
+setup = ["init -q", { write = ".git/shallow/f", content = "" }]
+run = [
+  "rev-parse --is-shallow-repository",
+]
+
+# A message line is cut at 4095 bytes and its newline.
+[[cases]]
+name = "a_long_message_is_cut"
+setup = ["init -q", { write = ".git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcreateObject = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n" }]
+checks = ["stdout", "stderr", "status"]
+run = "rev-parse"
+
+# git refuses a GIT_DIR longer than it holds, before it looks.
+[[cases]]
+name = "a_git_dir_too_long"
+env = { GIT_DIR = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "a_dash_c_directory_with_control_characters"
+run = "-C a\u0001b\u007fc rev-parse"
