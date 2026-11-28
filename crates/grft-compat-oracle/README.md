@@ -1,0 +1,68 @@
+# grft-compat-oracle
+
+Runs the same git commands with grft and with real git and compares what each
+does, for git-compatibility regression testing, as `tmxr-compat-oracle` does for
+tmxr against tmux. Workspace-only (`publish = false`).
+
+Each case builds a fixture with real git, then for each side puts a fresh copy
+of it at the same path and runs the case's commands. After each command it
+compares stdout, stderr and the exit status byte for byte, and the state left
+behind: refs, reflogs, every object by content, the index, the config file,
+`fsck --strict`, and the files outside `.git`. The state is read with real git
+on both sides, so grft is never trusted to describe its own output.
+
+## Running
+
+```sh
+cargo build -p grft
+GIT_BIN=$(command -v git) cargo test -p grft-compat-oracle -- --nocapture
+```
+
+`GIT_BIN` names the git to compare against; without it the oracle checks grft
+alone against the values cases pin, and skips the rest. The corpus is measured
+against git 2.56.1: another version differs for its own reasons. `GRFT_BIN`
+names the grft under test (default: the workspace's debug build). With
+`ORACLE_REQUIRE_GIT` set, as CI sets it, a missing git fails instead of
+skipping.
+
+`git_matches_itself` runs every case with git on both sides, and must pass: a
+difference there is the oracle's own (a leaking environment, output that is not
+deterministic), not grft's.
+
+Both sides run with `HOME` in the sandbox, no system config, discovery stopped
+at the sandbox, fixed author and committer names, emails and dates (so object
+IDs match), `TZ=UTC`, `LC_ALL=C`, `cat` as the pager, `:` as the editor, no
+terminal prompts, and every other `GIT_*` variable removed.
+
+## Adding a case
+
+Cases live in `corpus/*.toml`; every file but `known_divergences.toml` must
+match git.
+
+```toml
+[[cases]]
+name = "cat_file_pretty_prints_a_commit"
+formats = ["sha1", "sha256"]      # default: both, each from its own fixture
+setup = [                         # real git, in the work directory
+  "init -q",                      # arguments after `git`; must succeed
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m first",
+]
+run = "cat-file -p HEAD"          # or several: ["rev-parse HEAD", "log"]
+stdin = ""                        # default: closed
+env = { GIT_TRACE = "0" }         # over the oracle's own
+checks = ["stdout", "stderr", "status", "repo"] # default: all four
+expect_status = 0                 # pinned for the last command, both sides
+expect_stdout = "..."
+expect_stderr = ""
+```
+
+Command lines split as a shell would split them, quotes and backslashes
+included, with nothing expanded.
+
+## Known divergences
+
+`corpus/known_divergences.toml` holds cases grft does not match yet, each with a
+`note` saying why. They run and are reported, never failing; move one to its
+corpus file once it matches.

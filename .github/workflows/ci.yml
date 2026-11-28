@@ -1,7 +1,7 @@
 name: CI
 
 # fmt, clippy, tests and a smoke run on Linux, macOS and Windows, plus
-# dependency hygiene. The release build and publish jobs other kryptic-sh
+# dependency hygiene and the git compatibility oracle against a pinned git. The release build and publish jobs other kryptic-sh
 # projects run are not adopted yet; see docs/plan/.
 
 on:
@@ -128,3 +128,40 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p grft
       - run: cargo run --locked -p grft -- --version
+
+  oracle:
+    name: git compatibility oracle
+    runs-on: ubuntu-latest
+    env:
+      GIT_VERSION: '2.56.1'
+      # From kernel.org's sha256sums.asc for this release.
+      GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          cache: false
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build git ${{ env.GIT_VERSION }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
+          url="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/git.tar.gz" "$url"
+          echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/git.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/git-$GIT_VERSION"
+          make -j"$(nproc)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease install
+      - name: Check it is that git
+        run: |
+          "$RUNNER_TEMP/git/bin/git" --version
+          "$RUNNER_TEMP/git/bin/git" --version | grep -qx "git version $GIT_VERSION"
+      - run: cargo build --locked -p grft
+      - name: Run the oracle
+        run: |
+          export GIT_BIN="$RUNNER_TEMP/git/bin/git"
+          export GRFT_BIN="$GITHUB_WORKSPACE/target/debug/grft"
+          export ORACLE_REQUIRE_GIT=1
+          cargo test --locked -p grft-compat-oracle -- --nocapture

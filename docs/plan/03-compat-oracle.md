@@ -9,25 +9,10 @@ compared from the day it lands.
 
 ## A case
 
-```toml
-[[cases]]
-name = "cat_file_pretty_prints_a_commit"
-formats = ["sha1", "sha256"]       # run once per object format (default: both)
-# Built by real git, then copied once for each side, so both start from the
-# same bytes on disk.
-setup = [
-  "init -q",
-  "commit -q --allow-empty -m first",
-]
-run = ["cat-file", "-p", "HEAD"]   # the command under test, argv after `git`
-stdin = ""                         # optional
-checks = ["stdout", "stderr", "status", "repo"]  # default: all four
-# Optional pinned values, checked on both sides:
-expect_status = 0
-```
-
-A case may run several commands (`run = [[...], [...]]`) when the state between
-them matters, comparing after each one.
+A case builds a fixture with real git (`setup`: git command lines and files to
+write), runs its commands in each object format, and may pin the exit status,
+stdout or stderr its last command must give. The format is documented in
+`crates/grft-compat-oracle/README.md`.
 
 ## What is compared
 
@@ -56,12 +41,11 @@ set its own variables on top.
 
 ## Running
 
-`GIT_BIN` names the git to compare against and `GRFT_BIN` the grft under test
-(default: the workspace's debug build). Without `GIT_BIN` the oracle checks grft
-against the cases' pinned values only and skips the rest. With
-`ORACLE_REQUIRE_GIT` set, as CI sets it, a missing git fails instead of
-skipping. CI builds git 2.56.1 from its tag and checks `git --version` before
-running.
+`GIT_BIN` names the git to compare against and `GRFT_BIN` the grft under test;
+`ORACLE_REQUIRE_GIT` makes a missing git fail. CI builds git 2.56.1 from its
+release tarball, checked against its published SHA-256, and runs the oracle on
+Linux. A self-check runs every case with git on both sides and must pass, so a
+difference the oracle reports is grft's.
 
 ## Known divergences
 
@@ -90,6 +74,13 @@ compatibility.
   `git`, reporting pass counts per test script. Expected to be almost all red
   until [05](05-write-path.md); it is set up here so the number moves from the
   first commit that helps.
+
+## Progress
+
+- **Done:** the oracle crate, its corpus format, the git-against-itself
+  self-check, and the CI job. Every case diverges for now, since grft implements
+  no command; they sit in `known_divergences.toml`.
+- **Left:** the command inventory and the `t/` suite runner.
 
 ## Done when
 

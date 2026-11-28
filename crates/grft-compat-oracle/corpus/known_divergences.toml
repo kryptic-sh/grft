@@ -1,0 +1,85 @@
+# Cases grft does not match yet. They run and are reported, never failing;
+# move one to its corpus file once it matches. Each says why in `note`.
+
+# The command line, before any repository.
+
+[[cases]]
+name = "version_names_git_and_its_version"
+note = "grft prints its own name and version"
+formats = ["sha1"]
+run = "--version"
+checks = ["stdout", "stderr", "status"]
+
+[[cases]]
+name = "no_command_prints_the_usage"
+note = "no command is parsed yet"
+formats = ["sha1"]
+run = ""
+checks = ["stdout", "stderr", "status"]
+
+[[cases]]
+name = "an_unknown_command_is_refused"
+note = "no command is parsed yet"
+formats = ["sha1"]
+run = "frobnicate"
+checks = ["stdout", "stderr", "status"]
+expect_status = 1
+
+[[cases]]
+name = "outside_a_repository_rev_parse_fails"
+note = "rev-parse is not implemented"
+run = "rev-parse HEAD"
+
+# Reading a repository.
+
+[[cases]]
+name = "cat_file_pretty_prints_a_commit"
+note = "cat-file is not implemented"
+setup = [
+  "init -q",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m first",
+]
+run = "cat-file -p HEAD"
+
+[[cases]]
+name = "cat_file_reports_a_missing_object"
+note = "cat-file is not implemented"
+setup = ["init -q"]
+run = "cat-file -t 0123456789abcdef0123456789abcdef01234567"
+
+[[cases]]
+name = "rev_parse_resolves_head_then_its_tree"
+note = "rev-parse is not implemented"
+setup = [
+  "init -q",
+  { write = "dir/b.txt", content = "no newline" },
+  "add dir",
+  "commit -q -m 'with a dir'",
+]
+run = ["rev-parse HEAD", "rev-parse HEAD^{tree}", "rev-parse --show-toplevel"]
+
+[[cases]]
+name = "log_oneline_lists_history"
+note = "log is not implemented"
+setup = [
+  "init -q",
+  "commit -q --allow-empty -m one",
+  "commit -q --allow-empty -m two",
+]
+run = "log --oneline"
+
+# Writing to a repository.
+
+[[cases]]
+name = "an_annotated_tag_is_an_object_and_a_ref"
+note = "tag is not implemented"
+setup = ["init -q", "commit -q --allow-empty -m one"]
+run = ["tag -a v1 -m 'version one'", "cat-file -p v1"]
+
+[[cases]]
+name = "update_ref_writes_a_ref_and_its_reflog"
+note = "update-ref is not implemented"
+setup = ["init -q", "commit -q --allow-empty -m one"]
+run = "update-ref -m 'made by hand' refs/heads/other HEAD"

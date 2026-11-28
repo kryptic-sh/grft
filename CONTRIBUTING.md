@@ -45,7 +45,8 @@ workspace is `edition = "2024"`, `resolver = "3"`.
 apps/
 └── grft/           # bin: `grft`
 crates/
-└── grft-core/      # lib: the git library
+├── grft-core/          # lib: the git library
+└── grft-compat-oracle/ # test harness: grft compared with git (unpublished)
 ```
 
 The binary stays thin: every bit of git behaviour belongs in a library crate,
@@ -56,7 +57,8 @@ library is split into more `grft-*` crates as its seams appear.
 
 Behaviour that differs from git is a bug, unless it is listed as a known
 divergence. A change to a command's output, exit code or on-disk effect is
-checked against real git; the plan describes how.
+checked against real git with the compatibility oracle; see
+[its README](crates/grft-compat-oracle/README.md) to add a case.
 
 ## Issues + PRs
 

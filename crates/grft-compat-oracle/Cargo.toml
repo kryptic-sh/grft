@@ -1,0 +1,18 @@
+[package]
+name = "grft-compat-oracle"
+description = "Runs the same git commands with grft and with git and diffs the results, for git-compatibility regression testing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3.27.0"
+toml = "1.2.3"
+
+[lints]
+workspace = true

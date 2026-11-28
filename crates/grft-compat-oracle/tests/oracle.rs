@@ -1,0 +1,105 @@
+//! The corpus through the oracle. Every case must match git (and the values
+//! it pins), or skip where it cannot run. With `ORACLE_REQUIRE_GIT` set, as
+//! CI sets it, a missing git fails instead of skipping.
+
+use std::path::{Path, PathBuf};
+
+use grft_compat_oracle::{
+    CaseResult, KNOWN_DIVERGENCES, Status, corpus_dir, corpus_files, git_program, grft_program,
+    load_corpus, run_corpus,
+};
+
+fn git() -> Option<PathBuf> {
+    let git = git_program();
+    assert!(
+        git.is_some() || std::env::var_os("ORACLE_REQUIRE_GIT").is_none(),
+        "ORACLE_REQUIRE_GIT is set but GIT_BIN does not name a git that runs"
+    );
+    git
+}
+
+fn grft() -> PathBuf {
+    let grft = grft_program();
+    assert!(
+        grft.is_file(),
+        "no grft at {}: build it (cargo build -p grft) or set GRFT_BIN",
+        grft.display()
+    );
+    grft
+}
+
+fn run(file: &str, git: Option<&Path>, grft: &Path) -> Vec<CaseResult> {
+    let corpus = load_corpus(&corpus_dir().join(file)).unwrap();
+    let results = run_corpus(&corpus, git, grft);
+    for r in &results {
+        eprintln!("{file}: {}: {:?}", r.name, r.status);
+    }
+    results
+}
+
+fn failures(results: &[CaseResult]) -> Vec<&CaseResult> {
+    results
+        .iter()
+        .filter(|r| !matches!(r.status, Status::Pass | Status::Skipped(_)))
+        .collect()
+}
+
+/// Every corpus file but the known divergences matches git.
+#[test]
+fn the_corpus_matches_git() {
+    let files: Vec<_> = corpus_files()
+        .unwrap()
+        .into_iter()
+        .filter(|f| f != KNOWN_DIVERGENCES)
+        .collect();
+    if files.is_empty() {
+        eprintln!("no corpus file matches git yet; see {KNOWN_DIVERGENCES}");
+        return;
+    }
+    let (git, grft) = (git(), grft());
+    let mut failed = Vec::new();
+    for file in &files {
+        failed.extend(
+            failures(&run(file, git.as_deref(), &grft))
+                .into_iter()
+                .cloned(),
+        );
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Differences not fixed yet: reported, never failing.
+#[test]
+fn known_divergences_report() {
+    let results = run(KNOWN_DIVERGENCES, git().as_deref(), &grft());
+    assert!(!results.is_empty(), "{KNOWN_DIVERGENCES} has no cases");
+    for r in results {
+        if r.status == Status::Pass {
+            eprintln!(
+                "known divergence {} now matches git: move it to a corpus file",
+                r.name
+            );
+        }
+    }
+}
+
+/// git compared with itself matches on every case, divergences included:
+/// the oracle reports no difference that is not grft's (an environment
+/// that leaks in, a fixture the sides do not share, output that is not
+/// deterministic).
+#[test]
+fn git_matches_itself() {
+    let Some(git) = git() else {
+        eprintln!("skipped: GIT_BIN is not set");
+        return;
+    };
+    let mut passed = 0;
+    let mut failed = Vec::new();
+    for file in corpus_files().unwrap() {
+        let results = run(&file, Some(&git), &git);
+        passed += results.iter().filter(|r| r.status == Status::Pass).count();
+        failed.extend(failures(&results).into_iter().cloned());
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+    assert!(passed > 0, "no case ran");
+}
