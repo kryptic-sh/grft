@@ -57,10 +57,19 @@ through `PATH` or the working directory:
 
 ## How work is run
 
-- The main agent orchestrates. Each slice goes through a coder agent, then a
-  separate reviewer agent that reads the diff without being told what to
-  conclude; the orchestrator re-checks both reports against the tree, and
-  re-runs the gate, before committing.
+- The main agent orchestrates. Every code change (a feature, a fix, a test, a CI
+  workflow) goes through a coder agent, then a separate reviewer agent that
+  reads the diff without being told what to conclude. The coder fixes everything
+  the review found, **blockers and nits alike**, runs the gate, and the reviewer
+  reads the whole change again, checking each earlier finding and what the fixes
+  broke.
+- **A change is done only when a review finds no blockers and no nits.** Until
+  then it is not pushed and not reported as done. Each finding is confirmed on
+  the tree before it goes back; one that does not hold goes back to the reviewer
+  with the evidence. A finding about code the change did not write, alter or
+  depend on goes to the backlog instead.
+- A loop that stops converging (the same finding returning, or each round
+  turning up as much as the last) goes to the user.
 - While sub-agents work, the orchestrator plans what comes next: the next
   slice's brief, the plan under `docs/plan/`, findings in `docs/backlog.md`.
 - When the plan's slices and the backlog's actionable items run out, have a
