@@ -18,12 +18,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Found, not fixed
 
-- **`apps/grft` panics on a non-UTF-8 argument.** `main` reads
-  `std::env::args()`, which panics when argv is not valid Unicode; git takes any
-  bytes. Goes away with real argument parsing over `args_os`.
-- **`grft --version` panics when stdout cannot be written** (`println!`, e.g. to
-  `/dev/full`); git ignores the failed write and exits 0, as `--exec-path` now
-  does.
 - **`--exec-path=<dir>`**, git's global option that sets the exec path for the
   command that follows, is not implemented; it falls through to "not
   implemented".
