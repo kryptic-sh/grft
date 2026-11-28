@@ -15,13 +15,17 @@
 ## Why
 
 grft replaces gitoxide (and libgit2) in the kryptic-sh projects, which need git
-features those libraries lack. The library is the product; the CLI is how its
-compatibility with git is proven.
+features those libraries lack. The library is the product, and the grft CLI is
+its first user: everything the CLI does goes through the library, which is also
+how the library's compatibility with git is proven.
 
-## First consumers
+## Consumers
 
-What the projects using a git library today need from grft, so the phases can
-put it first:
+The library has three, and the phases put what they need first:
+
+- **The grft CLI** (`apps/grft`): all of git, through the library alone. It
+  holds no git logic, so every command it gains is library API that krypt and
+  hjkl can call too.
 
 - **krypt** (`krypt-core`, on `gix` 0.84): open and init; clone and fetch over
   HTTPS (rustls) and `file://`; fast-forward pull; checkout of the main work
@@ -34,21 +38,22 @@ put it first:
   index and work-tree flags, tree-to-tree and index-to-work-tree diffs, blame,
   stash apply, branches and remotes, checkout.
 
-A feature either one needs is not done until that project can drop its old
+A feature krypt or hjkl needs is not done until that project can drop its old
 dependency for it.
 
 ## Compatibility target
 
 **git 2.56.1**, the latest release when the project started. The comparison
 corpus ([03](03-compat-oracle.md)) and git's own test suite are run against that
-exact version, built from its release tag in CI, so a difference is grft's and
-not a difference between gits. Moving to a newer git is its own change: bump the
-pinned version, re-run the corpus, and fix or record what moved.
+exact version in CI (built from its release tarball, and Git for Windows' build
+of it on Windows), so a difference is grft's and not a difference between gits.
+Moving to a newer git is its own change: bump the pinned version, re-run the
+corpus, and fix or record what moved.
 
 ## Decisions
 
-Confirmed by the owner on 2026-11-28; the phases are written against them. krypt
-and hjkl are the only consumers so far.
+Confirmed by the owner on 2026-11-28; the phases are written against them. The
+library's consumers are the grft CLI, krypt and hjkl.
 
 - **Compatibility is proven two ways.** A differential oracle over a corpus of
   cases runs every case in grft and in real git and compares the results
