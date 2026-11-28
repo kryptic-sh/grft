@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+# git's reference checkout (`ref/git`) has a Cargo.toml of its own; building
+# it there must not find this workspace.
+exclude = ["ref"]
 
 [workspace.package]
 version = "0.1.0"

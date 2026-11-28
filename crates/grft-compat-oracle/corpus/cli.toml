@@ -10,3 +10,40 @@ run = ["--version", "-v", "version"]
 checks = ["stderr", "status"]
 expect_status = 0
 expect_stderr = ""
+
+# grft reports the exec path of the git named by GRFT_GIT, which the oracle
+# sets to the git under comparison. Without git there is no value to pin.
+[[cases]]
+name = "exec_path_prints_git_s"
+formats = ["sha1"]
+run = "--exec-path"
+checks = ["stdout", "stderr", "status"]
+
+[[cases]]
+name = "exec_path_prints_git_exec_path"
+formats = ["sha1"]
+run = "--exec-path"
+env = { GIT_EXEC_PATH = "/x" }
+checks = ["stdout", "stderr", "status"]
+expect_status = 0
+expect_stdout = "/x\n"
+expect_stderr = ""
+
+# git treats an empty GIT_EXEC_PATH as unset.
+[[cases]]
+name = "exec_path_ignores_an_empty_git_exec_path"
+formats = ["sha1"]
+run = "--exec-path"
+env = { GIT_EXEC_PATH = "" }
+checks = ["stdout", "stderr", "status"]
+
+# git takes any `--exec-path` not followed by `=` as the query.
+[[cases]]
+name = "exec_path_with_a_suffix_is_the_query"
+formats = ["sha1"]
+run = "--exec-pathfoo"
+env = { GIT_EXEC_PATH = "/x" }
+checks = ["stdout", "stderr", "status"]
+expect_status = 0
+expect_stdout = "/x\n"
+expect_stderr = ""

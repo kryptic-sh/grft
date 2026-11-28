@@ -2,6 +2,8 @@
 //! is the workspace's home for the object store, refs, index and the commands
 //! built on them. See `docs/plan/` for what goes here and in what order.
 
+pub mod exec_path;
+
 /// The git release grft is compatible with, and is tested against.
 pub const GIT_VERSION: &str = "2.56.1";
 

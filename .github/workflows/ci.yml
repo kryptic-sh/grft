@@ -228,3 +228,162 @@ jobs:
         run:
           cargo run --locked -p grft-compat-oracle --bin inventory >>
           "$GITHUB_STEP_SUMMARY"
+
+  # git's own test suite (t/) run against grft installed as `git`. Most
+  # scripts fail or die early until grft implements the commands they use
+  # (test-lib needs `git init` before a script's first test); the point is
+  # the numbers, which move from the first commit that helps. It is long,
+  # so it runs for main and by hand, never for pull requests.
+  t-suite:
+    name: git t/ suite against grft
+    if:
+      github.event_name == 'workflow_dispatch' || github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # The release and checksum the oracle job builds.
+      GIT_VERSION: '2.56.1'
+      GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
+      # How long one script may run before it is sent TERM, and how long
+      # after that before it is killed.
+      SCRIPT_TIMEOUT: 600
+      SCRIPT_KILL_AFTER: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          cache: false
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
+      # The suite runs from git's built source tree (test-lib takes
+      # t/helper/test-tool and the templates from it), and grft reports the
+      # exec path of the installed copy, so the tree is both built and
+      # installed.
+      - name: Build git ${{ env.GIT_VERSION }}
+        run: |
+          url="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/git.tar.gz" "$url"
+          echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/git.tar.gz" -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP/git-$GIT_VERSION" -j"$(nproc)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease all install
+          "$RUNNER_TEMP/git/bin/git" --version | grep -Fqx "git version $GIT_VERSION"
+          echo "GIT_SRC=$RUNNER_TEMP/git-$GIT_VERSION" >> "$GITHUB_ENV"
+      - run: cargo build --locked -p grft
+      # Every path is absolute, and grft is told which git to take its exec
+      # path from (GRFT_GIT) rather than finding one on PATH, which test-lib
+      # puts GIT_TEST_INSTALLED at the front of. test-lib clears
+      # GIT_EXEC_PATH and asks `git --exec-path` for it, so exporting it
+      # here would reach nothing. It also reads the default hash from `git
+      # version --build-options`, which grft does not answer yet, unless
+      # GIT_TEST_DEFAULT_HASH names it.
+      - name: Install grft as git
+        run: |
+          mkdir "$RUNNER_TEMP/grft-as-git"
+          ln -s "$GITHUB_WORKSPACE/target/debug/grft" "$RUNNER_TEMP/grft-as-git/git"
+          {
+            echo "GIT_TEST_INSTALLED=$RUNNER_TEMP/grft-as-git"
+            echo "GRFT_GIT=$RUNNER_TEMP/git/bin/git"
+            echo "GIT_TEST_DEFAULT_HASH=sha1"
+          } >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/grft-as-git/git" --version
+          GRFT_GIT="$RUNNER_TEMP/git/bin/git" "$RUNNER_TEMP/grft-as-git/git" --exec-path
+      # Each script runs on its own, its output and exit code kept, and a
+      # failing script does not stop the others: failures are the expected
+      # result for now. A script still running SCRIPT_KILL_AFTER seconds
+      # after its TERM is killed, so one ignoring TERM cannot hold its slot.
+      - name: Run the suite
+        run: |
+          cd "$GIT_SRC/t"
+          rm -rf test-results
+          mkdir -p "$RUNNER_TEMP/t-logs"
+          export RUNNER_TEMP SCRIPT_TIMEOUT SCRIPT_KILL_AFTER
+          ls t[0-9][0-9][0-9][0-9]-*.sh |
+            xargs -P "$(nproc)" -I{} sh -c '
+              timeout -k "$SCRIPT_KILL_AFTER" "$SCRIPT_TIMEOUT" sh "$1" </dev/null >"$RUNNER_TEMP/t-logs/$1.log" 2>&1
+              echo $? >"$RUNNER_TEMP/t-logs/$1.exit"
+            ' sh {}
+      # A failing test is grft's to fix, not this job's failure. The job
+      # fails only when the suite did not run:
+      # - no script left a log, so none was started;
+      # - test-lib refused grft before any test: it prints "there is no
+      #   working Git at" when `git version` fails, and "Cannot run git
+      #   from" when `git --exec-path` does;
+      # - no test ran. test-lib writes t/test-results/<script>.counts at the
+      #   end of every script that gets past its setup, a script that skips
+      #   all its tests included, so the check is on the tests counted as
+      #   passed, failed, broken or fixed, summed over every script.
+      - name: Summarize
+        if: always()
+        run: |
+          cd "$GIT_SRC/t"
+          shopt -s nullglob
+          logs=("$RUNNER_TEMP"/t-logs/*.log)
+          counts=(test-results/t*.counts)
+          if [ "${#logs[@]}" -eq 0 ]; then
+            echo "::error::no script left a log, so the suite did not run"
+            echo "No script left a log: the suite did not run." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          refused=$(grep -lE "there is no working Git at|Cannot run git from" "${logs[@]}" || true)
+          ran=0
+          if [ "${#counts[@]}" -gt 0 ]; then
+            ran=$(cat "${counts[@]}" | awk '
+              $1 == "success" || $1 == "failed" || $1 == "broken" || $1 == "fixed" { n += $2 }
+              END { print n + 0 }')
+          fi
+          scripts=$(ls t[0-9][0-9][0-9][0-9]-*.sh | wc -l)
+          {
+            echo "## git $GIT_VERSION t/ suite against grft"
+            echo
+            echo "$scripts scripts, ${#counts[@]} wrote counts, $ran tests ran."
+            echo
+            if [ "${#counts[@]}" -gt 0 ]; then
+              echo '```'
+              sh ./aggregate-results.sh test-results
+              echo '```'
+              echo
+              # Skipped tests count in total and in nothing else.
+              cat "${counts[@]}" | awk '
+                { n[$1] += $2 }
+                END { printf "Skipped: %d\n\n", n["total"] - n["success"] - n["fixed"] - n["broken"] - n["failed"] }'
+            fi
+            echo "| script | exit | total | passed | failed | broken | skipped |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            for t in t[0-9][0-9][0-9][0-9]-*.sh; do
+              name=${t%.sh}
+              code=$(cat "$RUNNER_TEMP/t-logs/$t.exit" 2>/dev/null || echo "not run")
+              case $code in
+                124) code="124 (timed out)" ;;
+                137) code="137 (killed after timing out)" ;;
+              esac
+              if [ -f "test-results/$name.counts" ]; then
+                awk -v t="$name" -v c="$code" '
+                  { n[$1] = $2 }
+                  END {
+                    s = n["total"] - n["success"] - n["fixed"] - n["broken"] - n["failed"]
+                    printf "| %s | %s | %d | %d | %d | %d | %d |\n", t, c, n["total"], n["success"], n["failed"], n["broken"], s
+                  }' "test-results/$name.counts"
+              else
+                echo "| $name | $code | no counts | | | | |"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$refused" ]; then
+            echo "::error::test-lib refused grft; see:"
+            echo "$refused"
+            head -n 20 "$(echo "$refused" | head -n 1)"
+            exit 1
+          fi
+          if [ "$ran" -eq 0 ]; then
+            echo "::error::no test ran, so the suite did not run"
+            exit 1
+          fi

@@ -10,7 +10,7 @@ use grft_compat_oracle::{
 };
 
 fn git() -> Option<PathBuf> {
-    let git = git_program();
+    let git = git_program().unwrap_or_else(|e| panic!("{e}"));
     assert!(
         git.is_some() || std::env::var_os("ORACLE_REQUIRE_GIT").is_none(),
         "ORACLE_REQUIRE_GIT is set but GIT_BIN does not name a git that runs"
@@ -19,7 +19,7 @@ fn git() -> Option<PathBuf> {
 }
 
 fn grft() -> PathBuf {
-    let grft = grft_program();
+    let grft = grft_program().unwrap_or_else(|e| panic!("{e}"));
     assert!(
         grft.is_file(),
         "no grft at {}: build it (cargo build -p grft) or set GRFT_BIN",

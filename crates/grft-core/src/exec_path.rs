@@ -1,0 +1,300 @@
+//! `git --exec-path`: the directory git's helper programs live in.
+//!
+//! grft has no helpers of its own yet, so it reports an installed git's
+//! exec path, and git's `t/` suite and other callers find `git-sh-setup`,
+//! the merge strategies and the transport helpers there. That git is named
+//! by its absolute path in [`GRFT_GIT`], never looked up on `PATH`: grft is
+//! often on `PATH` as `git` itself.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+
+/// Overrides the exec path, as it does for git.
+pub const GIT_EXEC_PATH: &str = "GIT_EXEC_PATH";
+
+/// The absolute path of the git whose exec path grft reports.
+pub const GRFT_GIT: &str = "GRFT_GIT";
+
+/// Set on the git grft runs to ask for its exec path. A grft that sees it
+/// set, to any value, fails instead of running git again: it was either run
+/// by another grft through a [`GRFT_GIT`] naming a copy of grft, or the
+/// variable was left in the environment.
+pub const GRFT_FINDING_EXEC_PATH: &str = "GRFT_FINDING_EXEC_PATH";
+
+/// Why the exec path could not be found.
+#[derive(Debug, thiserror::Error)]
+pub enum ExecPathError {
+    #[error(
+        "{GRFT_GIT} is not set: set it to git's absolute path for grft to report its exec path"
+    )]
+    GitNotSet,
+    #[error("{GRFT_GIT} must name git by its absolute path, not '{}'", .0.display())]
+    GitNotAbsolute(PathBuf),
+    #[error("{GRFT_GIT} names grft itself ('{}'), not git", .0.display())]
+    GitIsGrft(PathBuf),
+    #[error(
+        "{GRFT_FINDING_EXEC_PATH} is set, so grft will not run git again: either {GRFT_GIT} names a copy of grft, or the variable was left set"
+    )]
+    Recursion,
+    #[error("cannot run '{}': {source}", .path.display())]
+    Run {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("'{} --exec-path' failed ({status})", .path.display())]
+    Failed { path: PathBuf, status: ExitStatus },
+}
+
+/// What `git --exec-path` prints, without its newline: `GIT_EXEC_PATH`
+/// when it is set and not empty, as git reads it, else what the git named
+/// by [`GRFT_GIT`] prints for `--exec-path`.
+pub fn exec_path() -> Result<Vec<u8>, ExecPathError> {
+    resolve(&|name| std::env::var_os(name), std::env::current_exe)
+}
+
+/// [`exec_path`] over the variables `var` gives and grft's own path from
+/// `own_path`, so tests need not change the process environment.
+fn resolve(
+    var: &dyn Fn(&str) -> Option<OsString>,
+    own_path: impl FnOnce() -> io::Result<PathBuf>,
+) -> Result<Vec<u8>, ExecPathError> {
+    // git treats an empty GIT_EXEC_PATH as unset.
+    if let Some(dir) = var(GIT_EXEC_PATH).filter(|dir| !dir.is_empty()) {
+        return Ok(dir.into_encoded_bytes());
+    }
+    if var(GRFT_FINDING_EXEC_PATH).is_some() {
+        return Err(ExecPathError::Recursion);
+    }
+    let git = PathBuf::from(var(GRFT_GIT).ok_or(ExecPathError::GitNotSet)?);
+    if !git.is_absolute() {
+        return Err(ExecPathError::GitNotAbsolute(git));
+    }
+    // Comparing paths catches grft itself and links to it before running
+    // anything. When either path cannot be resolved, the guard set on the
+    // child still stops a copy of grft, and running a missing git reports it.
+    let own = own_path().and_then(|own| own.canonicalize());
+    if let (Ok(own), Ok(target)) = (own, git.canonicalize())
+        && own == target
+    {
+        return Err(ExecPathError::GitIsGrft(git));
+    }
+    run_git(&git)
+}
+
+/// Run `git --exec-path` and return its line.
+fn run_git(git: &Path) -> Result<Vec<u8>, ExecPathError> {
+    let output = Command::new(git)
+        .arg("--exec-path")
+        .env(GRFT_FINDING_EXEC_PATH, "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|source| ExecPathError::Run {
+            path: git.to_owned(),
+            source,
+        })?;
+    if !output.status.success() {
+        return Err(ExecPathError::Failed {
+            path: git.to_owned(),
+            status: output.status,
+        });
+    }
+    // git ends the line with one newline; everything before it is the path.
+    let mut line = output.stdout;
+    if line.last() == Some(&b'\n') {
+        line.pop();
+    }
+    Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::fs;
+
+    fn resolve_with(vars: &[(&str, &OsString)], own: &Path) -> Result<Vec<u8>, ExecPathError> {
+        let vars: HashMap<String, OsString> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).clone()))
+            .collect();
+        resolve(&|name| vars.get(name).cloned(), || Ok(own.to_owned()))
+    }
+
+    /// A file standing in for the grft binary.
+    fn fake_grft(dir: &Path) -> PathBuf {
+        let path = dir.join("grft");
+        fs::write(&path, "").unwrap();
+        path
+    }
+
+    #[test]
+    fn git_exec_path_is_the_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let got = resolve_with(&[(GIT_EXEC_PATH, &"/x".into())], &grft).unwrap();
+        assert_eq!(got, b"/x");
+    }
+
+    #[test]
+    fn an_empty_git_exec_path_is_unset() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let got = resolve_with(&[(GIT_EXEC_PATH, &"".into())], &grft);
+        assert!(matches!(got, Err(ExecPathError::GitNotSet)), "{got:?}");
+    }
+
+    #[test]
+    fn without_grft_git_there_is_no_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let got = resolve_with(&[], &fake_grft(dir.path()));
+        assert!(matches!(got, Err(ExecPathError::GitNotSet)), "{got:?}");
+    }
+
+    #[test]
+    fn a_relative_grft_git_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let got = resolve_with(&[(GRFT_GIT, &"bin/git".into())], &fake_grft(dir.path()));
+        assert!(
+            matches!(&got, Err(ExecPathError::GitNotAbsolute(p)) if p == Path::new("bin/git")),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn grft_git_naming_grft_itself_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let got = resolve_with(&[(GRFT_GIT, &grft.clone().into())], &grft);
+        assert!(matches!(got, Err(ExecPathError::GitIsGrft(_))), "{got:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_grft_is_grft_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let link = dir.path().join("git");
+        std::os::unix::fs::symlink(&grft, &link).unwrap();
+        let got = resolve_with(&[(GRFT_GIT, &link.into())], &grft);
+        assert!(matches!(got, Err(ExecPathError::GitIsGrft(_))), "{got:?}");
+    }
+
+    #[test]
+    fn run_by_grft_looking_for_git_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let got = resolve_with(
+            &[
+                (GRFT_GIT, &dir.path().join("git").into()),
+                (GRFT_FINDING_EXEC_PATH, &"1".into()),
+            ],
+            &grft,
+        );
+        assert!(matches!(got, Err(ExecPathError::Recursion)), "{got:?}");
+    }
+
+    #[test]
+    fn an_empty_guard_still_stops_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let got = resolve_with(
+            &[
+                (GRFT_GIT, &dir.path().join("git").into()),
+                (GRFT_FINDING_EXEC_PATH, &"".into()),
+            ],
+            &grft,
+        );
+        assert!(matches!(got, Err(ExecPathError::Recursion)), "{got:?}");
+    }
+
+    #[test]
+    fn a_missing_git_cannot_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let got = resolve_with(&[(GRFT_GIT, &dir.path().join("git").into())], &grft);
+        assert!(matches!(got, Err(ExecPathError::Run { .. })), "{got:?}");
+    }
+
+    /// An executable script at `dir/git` with `body`.
+    #[cfg(unix)]
+    fn script(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("git");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_s_line_is_the_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        // The script sees the guard, as a copy of grft would.
+        let git = script(
+            dir.path(),
+            r#"test "$1" = --exec-path && test -n "$GRFT_FINDING_EXEC_PATH" && echo /usr/libexec/git-core"#,
+        );
+        let got = resolve_with(&[(GRFT_GIT, &git.into())], &grft).unwrap();
+        assert_eq!(got, b"/usr/libexec/git-core");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_git_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let git = script(dir.path(), "echo /somewhere; exit 3");
+        let got = resolve_with(&[(GRFT_GIT, &git.into())], &grft);
+        assert!(
+            matches!(&got, Err(ExecPathError::Failed { status, .. }) if status.code() == Some(3)),
+            "{got:?}"
+        );
+    }
+
+    /// Without grft's own path the comparison is skipped and git still runs.
+    #[cfg(unix)]
+    #[test]
+    fn an_unknown_own_path_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = script(dir.path(), "echo /usr/libexec/git-core");
+        let vars: HashMap<&str, OsString> = HashMap::from([(GRFT_GIT, git.into())]);
+        let got = resolve(&|name| vars.get(name).cloned(), || {
+            Err(io::Error::other("no own path"))
+        })
+        .unwrap();
+        assert_eq!(got, b"/usr/libexec/git-core");
+    }
+
+    /// Only the final newline is git's line ending; a `\r` before it is part
+    /// of the path git printed.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_newline_is_stripped() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let git = script(dir.path(), r"printf '/a\r\n'");
+        let got = resolve_with(&[(GRFT_GIT, &git.into())], &grft).unwrap();
+        assert_eq!(got, b"/a\r");
+    }
+
+    #[test]
+    fn the_messages_say_what_to_do() {
+        assert_eq!(
+            ExecPathError::GitNotSet.to_string(),
+            "GRFT_GIT is not set: set it to git's absolute path for grft to report its exec path"
+        );
+        assert_eq!(
+            ExecPathError::GitNotAbsolute("git".into()).to_string(),
+            "GRFT_GIT must name git by its absolute path, not 'git'"
+        );
+        assert_eq!(
+            ExecPathError::Recursion.to_string(),
+            "GRFT_FINDING_EXEC_PATH is set, so grft will not run git again: either GRFT_GIT names a copy of grft, or the variable was left set"
+        );
+    }
+}

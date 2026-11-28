@@ -37,3 +37,120 @@ fn anything_else_is_refused() {
         );
     }
 }
+
+#[test]
+fn exec_path_prints_git_exec_path() {
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--exec-path")
+        .env("GIT_EXEC_PATH", "/x")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "/x\n");
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn exec_path_with_anything_but_an_equals_sign_after_it_is_the_query() {
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--exec-pathfoo")
+        .env("GIT_EXEC_PATH", "/x")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "/x\n");
+}
+
+#[test]
+fn exec_path_with_a_value_is_not_the_query() {
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--exec-path=/y")
+        .env("GIT_EXEC_PATH", "/x")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}
+
+/// git exits 0 and says nothing when it cannot write the line.
+#[cfg(target_os = "linux")]
+#[test]
+fn exec_path_to_a_full_disk_still_succeeds() {
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--exec-path")
+        .env("GIT_EXEC_PATH", "/x")
+        .stdout(full)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(
+        out.stderr.is_empty(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn exec_path_without_a_git_is_fatal() {
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--exec-path")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GRFT_GIT", "git")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(128));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "fatal: GRFT_GIT must name git by its absolute path, not 'git'\n"
+    );
+}
+
+#[test]
+fn exec_path_through_grft_itself_is_fatal() {
+    let grft = env!("CARGO_BIN_EXE_grft");
+    let out = Command::new(grft)
+        .arg("--exec-path")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GRFT_GIT", grft)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(128));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!("fatal: GRFT_GIT names grft itself ('{grft}'), not git\n")
+    );
+}
+
+/// A copy of grft named as git is not grft by its path, so the variable
+/// grft sets on the git it runs is what stops it running itself again.
+#[test]
+fn exec_path_through_a_copy_of_grft_is_fatal() {
+    let copy = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("grft-copy-as-git{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_grft"), &copy).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--exec-path")
+        .env_remove("GIT_EXEC_PATH")
+        .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GRFT_GIT", &copy)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(128));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.starts_with(
+            "fatal: GRFT_FINDING_EXEC_PATH is set, so grft will not run git again: either GRFT_GIT names a copy of grft, or the variable was left set\nfatal: '"
+        ),
+        "{stderr}"
+    );
+}

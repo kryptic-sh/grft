@@ -26,12 +26,19 @@ pub struct Sandbox {
     dir: TempDir,
     format: ObjectFormat,
     case_env: BTreeMap<String, String>,
+    /// The git under comparison, named to grft as `GRFT_GIT`.
+    git: Option<PathBuf>,
 }
 
 impl Sandbox {
     /// An empty sandbox: a home directory and an empty work directory, where
-    /// a case's setup builds its fixture.
-    pub fn new(format: ObjectFormat, case_env: &BTreeMap<String, String>) -> Result<Self, String> {
+    /// a case's setup builds its fixture. `git`, when given, is the git under
+    /// comparison, which grft is told to take its exec path from.
+    pub fn new(
+        format: ObjectFormat,
+        case_env: &BTreeMap<String, String>,
+        git: Option<&Path>,
+    ) -> Result<Self, String> {
         let dir = tempfile::Builder::new()
             .prefix("grft-oracle-")
             .tempdir()
@@ -40,6 +47,7 @@ impl Sandbox {
             dir,
             format,
             case_env: case_env.clone(),
+            git: git.map(Path::to_owned),
         };
         for path in [sandbox.home(), sandbox.work()] {
             fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -92,7 +100,10 @@ impl Sandbox {
         let mut command = Command::new(program);
         command.args(args).current_dir(self.work());
         for (key, _) in std::env::vars_os() {
-            if key.to_str().is_some_and(|key| key.starts_with("GIT_")) {
+            if key
+                .to_str()
+                .is_some_and(|key| key.starts_with("GIT_") || key.starts_with("GRFT_"))
+            {
                 command.env_remove(key);
             }
         }
@@ -116,8 +127,14 @@ impl Sandbox {
             .env("GIT_PAGER", "cat")
             .env("PAGER", "cat")
             .env("GIT_EDITOR", ":")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .envs(&self.case_env);
+            .env("GIT_TERMINAL_PROMPT", "0");
+        // grft finds real git by its absolute path, never on PATH, so each
+        // side reaches the git under comparison and nothing else. git
+        // ignores the variable.
+        if let Some(git) = &self.git {
+            command.env("GRFT_GIT", git);
+        }
+        command.envs(&self.case_env);
         command
     }
 }

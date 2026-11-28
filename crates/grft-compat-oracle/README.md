@@ -13,15 +13,21 @@ on both sides, so grft is never trusted to describe its own output.
 
 ## Running
 
+Name git by its absolute path, after checking it is the release the corpus is
+measured against (a `git` found on `PATH` may be grft installed as `git`):
+
 ```sh
+/usr/bin/git --version   # git version 2.56.1
 cargo build -p grft
-GIT_BIN=$(command -v git) cargo test -p grft-compat-oracle -- --nocapture
+GIT_BIN=/usr/bin/git cargo test -p grft-compat-oracle -- --nocapture
 ```
 
 `GIT_BIN` names the git to compare against; without it the oracle checks grft
 alone against the values cases pin, and skips the rest. The corpus is measured
 against git 2.56.1: another version differs for its own reasons. `GRFT_BIN`
-names the grft under test (default: the workspace's debug build). With
+names the grft under test (default: the workspace's debug build). Both must be
+absolute paths, and a relative one is refused, so neither `PATH` nor the
+directory a command runs in decides which program runs. With
 `ORACLE_REQUIRE_GIT` set, as CI sets it, a missing git fails instead of
 skipping. CI runs it on Linux, macOS and Windows; on Windows the git is Git for
 Windows' build of 2.56.1, which reports `2.56.1.windows.1`.
@@ -33,7 +39,10 @@ deterministic), not grft's.
 Both sides run with `HOME` in the sandbox, no system config, discovery stopped
 at the sandbox, fixed author and committer names, emails and dates (so object
 IDs match), `TZ=UTC`, `LC_ALL=C`, `cat` as the pager, `:` as the editor, no
-terminal prompts, and every other `GIT_*` variable removed.
+terminal prompts, and every other `GIT_*` and `GRFT_*` variable removed. With a
+git given, both sides also get `GRFT_GIT` set to its absolute path: grft takes
+the exec path it reports (`--exec-path`) from that git, never from one found on
+`PATH`, and git ignores the variable.
 
 ## Adding a case
 
@@ -65,7 +74,7 @@ included, with nothing expanded.
 ## Command inventory
 
 ```sh
-GIT_BIN=$(command -v git) cargo run -p grft-compat-oracle --bin inventory
+GIT_BIN=/usr/bin/git cargo run -p grft-compat-oracle --bin inventory
 ```
 
 prints, as Markdown, every command git lists (`git --list-cmds=main`) with its

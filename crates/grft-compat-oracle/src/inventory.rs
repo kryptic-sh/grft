@@ -70,7 +70,7 @@ pub struct Inventory {
 
 /// Build the inventory from `git` and the corpus.
 pub fn build(git: &Path) -> Result<Inventory, String> {
-    let sandbox = Sandbox::new(ObjectFormat::Sha1, &BTreeMap::new())?;
+    let sandbox = Sandbox::new(ObjectFormat::Sha1, &BTreeMap::new(), Some(git))?;
     let list = |what: &str| -> Result<Vec<String>, String> {
         let out = process::run(
             &mut sandbox.command(git, &[format!("--list-cmds={what}")]),

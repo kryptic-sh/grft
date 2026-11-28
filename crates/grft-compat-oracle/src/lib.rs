@@ -232,31 +232,49 @@ pub fn corpus_files() -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The git to compare against: `$GIT_BIN`, if it runs. Never just any git on
-/// `PATH`: the corpus is measured against one version (CI pins it), and
-/// another would differ for its own reasons.
-pub fn git_program() -> Option<PathBuf> {
-    let program = PathBuf::from(std::env::var_os("GIT_BIN")?);
-    std::process::Command::new(&program)
+/// The git to compare against: `$GIT_BIN`, if it runs; `None` when it is
+/// unset or does not run. Never just any git on `PATH`: the corpus is
+/// measured against one version (CI pins it), and another would differ for
+/// its own reasons. A relative `GIT_BIN` is refused, as `PATH` or the
+/// directory a command runs in would decide which git it is.
+pub fn git_program() -> Result<Option<PathBuf>, String> {
+    let Some(program) = absolute_var("GIT_BIN")? else {
+        return Ok(None);
+    };
+    Ok(std::process::Command::new(&program)
         .arg("--version")
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|_| program)
+        .map(|_| program))
 }
 
-/// The grft under test: `$GRFT_BIN`, else the workspace's debug build, which
-/// a workspace test run builds for `apps/grft`'s own integration tests.
-pub fn grft_program() -> PathBuf {
-    std::env::var_os("GRFT_BIN").map_or_else(
-        || {
-            let exe = format!("grft{}", std::env::consts::EXE_SUFFIX);
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/debug")
-                .join(exe)
-        },
-        PathBuf::from,
-    )
+/// The grft under test: `$GRFT_BIN`, which must be absolute, else the
+/// workspace's debug build, which a workspace test run builds for
+/// `apps/grft`'s own integration tests.
+pub fn grft_program() -> Result<PathBuf, String> {
+    Ok(absolute_var("GRFT_BIN")?.unwrap_or_else(|| {
+        let exe = format!("grft{}", std::env::consts::EXE_SUFFIX);
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/debug")
+            .join(exe)
+    }))
+}
+
+/// The path in the variable `name`, refused unless it is absolute.
+fn absolute_var(name: &str) -> Result<Option<PathBuf>, String> {
+    let Some(value) = std::env::var_os(name) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(value);
+    if path.is_absolute() {
+        Ok(Some(path))
+    } else {
+        Err(format!(
+            "{name} must be an absolute path, not {}",
+            path.display()
+        ))
+    }
 }
 
 /// Run every case of `corpus`: against git and grft when git is given,
@@ -307,7 +325,7 @@ fn compare_sides(
     git: &Path,
     grft: &Path,
 ) -> Result<Status, String> {
-    let sandbox = Sandbox::new(format, &case.env)?;
+    let sandbox = Sandbox::new(format, &case.env, Some(git))?;
     setup(&sandbox, case, git)?;
     sandbox.seal()?;
     let git_run = run_side(&sandbox, case, argvs, git, Some(git))?;
@@ -358,7 +376,7 @@ fn grft_alone(
             "pins no value to check grft alone against".into(),
         ));
     }
-    let sandbox = Sandbox::new(format, &case.env)?;
+    let sandbox = Sandbox::new(format, &case.env, None)?;
     sandbox.seal()?;
     let run = run_side(&sandbox, case, argvs, grft, None)?;
     Ok(judge_pins(case, format, Side::Grft, &run).unwrap_or(Status::Pass))
