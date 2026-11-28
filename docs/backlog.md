@@ -48,7 +48,23 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   object type for `hash_object`, which takes the type as bytes for now. The
   crate is unpublished, so changing these costs nothing yet.
 
+- **`git config --get` needs lookup-key validation made public.** grft-config
+  turns a key git refuses into "no match"; `config --get` must print git's
+  `key does not contain a section: ...` or `invalid key: ...` (exit 1). Due with
+  the `config` command (04, slice 11).
+- **Config error messages are not byte-exact yet.** They render non-UTF-8 bytes
+  in a path, name or value as replacement characters, where git prints the raw
+  bytes; the CLI needs a byte-exact writer for errors.
+- **Config origins never seen from git:** the `submodule-blob`, named command
+  line and "other" wordings in `grft_config::Origin` come from reading git's
+  source only; no command run reached them.
+
 ## Coverage gaps
+
+- **The config size cap is checked against git's source, not git.** Past
+  `INT_MAX` characters git reads NULs; grft's `READ_LIMIT` behaviour is tested
+  with a lowered limit, and its expected results come from reading `config.c`,
+  not from running git on a 2 GiB file.
 
 - **A successful `--exec-path` run is unit-tested on Unix only.** The tests that
   run a stand-in git are shell scripts (`#[cfg(unix)]`); on Windows only the
