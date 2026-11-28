@@ -44,11 +44,11 @@ dependency for it.
 ## Compatibility target
 
 **git 2.56.1**, the latest release when the project started. The comparison
-corpus ([the oracle](../../crates/grft-compat-oracle/README.md)) and git's own test suite are run against that
-exact version in CI (built from its release tarball, and Git for Windows' build
-of it on Windows), so a difference is grft's and not a difference between gits.
-Moving to a newer git is its own change: bump the pinned version, re-run the
-corpus, and fix or record what moved.
+corpus ([the oracle](../../crates/grft-compat-oracle/README.md)) and git's own
+test suite are run against that exact version in CI (built from its release
+tarball, and Git for Windows' build of it on Windows), so a difference is grft's
+and not a difference between gits. Moving to a newer git is its own change: bump
+the pinned version, re-run the corpus, and fix or record what moved.
 
 ## Decisions
 
@@ -57,9 +57,10 @@ library's consumers are the grft CLI, krypt and hjkl.
 
 - **Compatibility is proven two ways.** A differential oracle over a corpus of
   cases runs every case in grft and in real git and compares the results
-  ([the oracle](../../crates/grft-compat-oracle/README.md)); it gives feedback from the first command. git's
-  own `t/` suite, run with grft installed as `git`, is the end measure, useful
-  once enough of the write path exists to set up its fixtures.
+  ([the oracle](../../crates/grft-compat-oracle/README.md)); it gives feedback
+  from the first command. git's own `t/` suite, run with grft installed as
+  `git`, is the end measure, useful once enough of the write path exists to set
+  up its fixtures.
 - **SHA-1 and SHA-256 from the design up.** The object ID type carries its hash
   algorithm, and every format reader takes it from the repository, so SHA-256
   repositories work without a second code path. SHA-1 is implemented and tested
@@ -83,6 +84,9 @@ library's consumers are the grft CLI, krypt and hjkl.
   backend, `sha1-checked` (SHA-1 with collision detection, as git uses) and
   `sha2`. No C toolchain is needed on any platform.
 - **The oracle runs on Linux, macOS and Windows**, each against git 2.56.1.
+- **OS access goes through `libc` (Unix) and `windows-sys` (Windows)** where std
+  has no API: the current user for git's ownership check (`safe.directory`) and
+  an exact execute-permission check.
 - **Errors are `thiserror` enums per crate**, as tmxr, krypt and hjkl do, until
   an org-wide error crate is decided (see `docs/backlog.md`).
 - **git's source is a reference, never a source of code.** A checkout at
