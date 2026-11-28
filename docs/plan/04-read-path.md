@@ -62,12 +62,13 @@ cases matching git in both object formats:
    subdirectories.
 5. **`safe.directory` and protected config**: git's ownership check before using
    a repository, on Unix (with `SUDO_UID` for root) and Windows (the owner's
-   SID), its `safe.directory` list (`*`, `/*` suffixes, `~/` and `%(prefix)/`
-   interpolation, an empty value resetting the list) and `safe.bareRepository`,
-   with git's errors. Both settings are read only from protected configuration
-   (system, global, `-c` and `GIT_CONFIG_PARAMETERS`), so this slice brings
-   those scopes in ahead of slice 11. The ownership check needs a second user to
-   test, which only CI has (tmxr's socket checks do the same).
+   SID), its `safe.directory` list and `safe.bareRepository`, with git's errors.
+   Both settings are read only from protected configuration (system, global,
+   `-c`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`), so this slice brings
+   those scopes in, and `include` and `includeIf` with them: git follows
+   includes in protected configuration, so without them a `safe.*` setting in an
+   included file would be ignored. The ownership check needs a second user to
+   test, which only CI has.
 6. **Objects and loose storage** (`grft-object`, `grft-odb`): parsing blobs,
    trees, commits and tags strictly; reading loose objects (`flate2` on
    `zlib-rs`). Command: `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`), with fuzz
@@ -81,8 +82,8 @@ cases matching git in both object formats:
    `<rev>:<path>`, ranges), with `rev-parse` covering it, and `ls-tree`.
 10. **History**: walking with its orderings, then `rev-list`, `log` and its
     formats, `show`, `merge-base`, `name-rev`, `describe`.
-11. **The rest of reading**: the full config (scopes, `include`, `includeIf`,
-    value types) and `config --get` / `--list`; reftable; multi-pack-index;
+11. **The rest of reading**: the rest of the config (the typed value helpers
+    `config` needs) and `config --get` / `--list`; reftable; multi-pack-index;
     alternates; the commit-graph.
 
 ## Commands

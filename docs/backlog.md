@@ -13,6 +13,12 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Owed
 
+- **Reviews owed under the coder-reviewer rule (2026-11-28).** These went to
+  `main` without a review that came back clean: the fixes after slice 4's final
+  review (in `c751a8a`), the macOS fix `548ed39` and the Windows fix `4b2d53b`,
+  and, for slices 1 to 3, the last fix round of each. Each needs a reviewer pass
+  over the code as it is now, looped until it finds no blockers and no nits.
+
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
 
@@ -129,7 +135,40 @@ whose inputs changed, judged from the PR's changed files. Not started.
   and any release job's `needs` must tolerate it; one summary job to require is
   the usual answer.
 
+- **Every command spawns `git var` when `GRFT_GIT` is set** and no variable
+  decides the system config file: grft has no install prefix of its own, so it
+  asks the real git for `GIT_CONFIG_SYSTEM` (and `%(prefix)`). A bad `GRFT_GIT`
+  therefore fails every command, `--version` included, and a broken system file
+  prints git's fatal line plus grft's. Goes away when grft has a prefix.
+- **Protected config gaps on Windows:** grft does not derive `HOME` when it is
+  unset as Git for Windows does, refuses every `~user`, and compares
+  `safe.directory` entries case-sensitively; the administrator and `HOME`
+  ownership exceptions are unverified until the `ownership` CI job runs.
+- **`-c` and unknown commands, `--config-env`:** git reads `-c` for an unknown
+  command too (to look up aliases); grft does not yet, and `--config-env` is not
+  implemented.
+- **`safe.bareRepository` with no value** makes git 2.56.1 segfault; grft
+  refuses it with git's parse error instead.
+
+- **`includeIf` details not pinned:** how Git for Windows matches `gitdir` paths
+  (separators, case), `onbranch` in a reftable repository (grft: never true),
+  `%(prefix)` in include paths, whether git repeats warnings during the
+  `hasconfig` first pass (grft prints them once), and `hasconfig` with a URL key
+  that has no value (git segfaults; grft ignores the entry).
+- **A leftover `GRFT_FINDING_EXEC_PATH` skips the system config** for every
+  command but `--exec-path` (grft then does not ask git for the system file).
+  Anyone who can set it can set `GIT_CONFIG_NOSYSTEM` too; decide whether it
+  should fail instead.
+- **grft needs git 2.42 or later as `GRFT_GIT`** for
+  `git var GIT_CONFIG_SYSTEM`; an older git fails every command with a message
+  saying so. Checked only against a script standing in for an old git.
+
 ## Coverage gaps
+
+- **Miri cannot run the real foreign calls** in `grft-repo` (`geteuid`,
+  `access`, `getpwnam_r`, the Windows token and SID calls): its job runs the
+  logic around them with the call replaced, and 40 tests that touch the real
+  filesystem or make the real call are skipped under it.
 
 - **Discovery on Windows is unrun:** the execute-permission check and the stat
   of the working directory have Windows sides that no test exercises, and the
