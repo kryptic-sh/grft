@@ -5,6 +5,15 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Decisions for the owner
 
+- **An exact execute-permission check needs `libc` (or `rustix`).** git checks a
+  repository's `objects` and `refs` with `access(X_OK)`. std exposes no uid or
+  gids, so grft's `enterable` is exact for directories (it looks up `dir/.`) and
+  for root, but treats a non-directory executable only by group or other as
+  enterable where git, for a user outside that class, does not. Exact behaviour
+  means adding `libc` as a direct dependency of `grft-repo` (it is already in
+  `Cargo.lock` through `tempfile`). The case is contrived: `refs` or `objects`
+  replaced by an executable file.
+
 - **An org-wide error crate.** grft uses `thiserror` for now, as tmxr, krypt and
   hjkl do; hjkl and hrdr also use `anyhow`. The owner wants every kryptic-sh
   project reviewed for how it builds, renders and matches errors, to decide
@@ -67,12 +76,41 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   precomposition of the prefix on macOS (`core.precomposeUnicode`), a warning
   about an unreadable config lost when setup then fails, and `-C` into a
   directory without execute permission succeeding.
+- **`grft-repo` holds a second copy of grft-config's integer rules.**
+  `settings::parse_unsigned` reads unsigned sizes (`core.packedgitlimit` and the
+  like, which git reads as unsigned long) by repeating grft-config's signed
+  reader for the unsigned range, because grft-config has no unsigned reading.
+  Move it into grft-config beside `int64`, so a fix lands once.
 - **Environment booleans parse through a one-line config.**
   `GIT_DISCOVERY_ACROSS_FILESYSTEM` and `GIT_IMPLICIT_WORK_TREE` are read by
   wrapping the value in a config entry, because `grft-config` exports no bare
   boolean parser; export one and use it.
 
+- **Config values checked after setup, not yet pinned:** `pack.packsizelimit`
+  and `index.maxpathlen` values between `i64::MAX` and `u64::MAX` are refused as
+  out of range; git reads them as unsigned long and may accept them (not
+  probed). Undocumented `advice.*` names beyond those probing found may be
+  missing. Only the repository's own config is checked so far.
+- **A config that is a directory, on Windows,** probably fails with a fatal
+  access error where Linux warns and then fails with "unknown error occurred
+  while reading the configuration files". Unverified.
+
+- **grft reads at most 64 MiB of a config file** (`settings::CONFIG_READ_MAX`),
+  a deliberate cap against hostile files; git reads up to 2^31-1 characters, so
+  a valid config larger than 64 MiB reads as cut off in grft.
+- **Repository settings checked by `rev-parse <args>`** (`REPOSITORY_KEYS`) and
+  the `advice.*` names are what probing found; git may check keys nobody tried.
+- **Error messages are built as UTF-8**, so a byte at or above 0x80 in a config
+  value prints as U+FFFD where git prints the byte. Everything else in git's
+  sanitising (control characters as `?`) is matched.
+- **`rev-parse --local-env-vars`, `--sq-quote` and `--parseopt`** are not
+  implemented; they fall through to "not implemented" before setup.
+
 ## Coverage gaps
+
+- **Discovery on Windows is unrun:** the execute-permission check and the stat
+  of the working directory have Windows sides that no test exercises, and the
+  `enterable` unit test skips its assertion when run as root.
 
 - **Discovery's corpus leaves out** the filesystem-boundary message (checked by
   a probe only; the oracle's sandbox is one filesystem) and the empty-entry rule
