@@ -16,3 +16,6 @@ toml = "1.2.3"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+grft-core.workspace = true

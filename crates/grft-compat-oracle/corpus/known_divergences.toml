@@ -4,13 +4,6 @@
 # The command line, before any repository.
 
 [[cases]]
-name = "version_names_git_and_its_version"
-note = "grft prints its own name and version"
-formats = ["sha1"]
-run = "--version"
-checks = ["stdout", "stderr", "status"]
-
-[[cases]]
 name = "no_command_prints_the_usage"
 note = "no command is parsed yet"
 formats = ["sha1"]

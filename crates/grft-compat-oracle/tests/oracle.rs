@@ -103,3 +103,24 @@ fn git_matches_itself() {
     assert!(failed.is_empty(), "{failed:#?}");
     assert!(passed > 0, "no case ran");
 }
+
+/// The git CI compares against is the release grft targets, so the corpus
+/// and `grft_core::GIT_VERSION` cannot drift apart unnoticed. Checked only
+/// with `ORACLE_REQUIRE_GIT`, as CI sets it: a local git may be another
+/// release.
+#[test]
+fn the_required_git_is_the_targeted_release() {
+    if std::env::var_os("ORACLE_REQUIRE_GIT").is_none() {
+        eprintln!("skipped: ORACLE_REQUIRE_GIT is not set");
+        return;
+    }
+    let git = git().expect("ORACLE_REQUIRE_GIT is set");
+    let out = std::process::Command::new(git)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("git version {}\n", grft_core::GIT_VERSION)
+    );
+}

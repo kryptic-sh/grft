@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
-        Some("--version" | "version") => {
-            println!("grft version {}", env!("CARGO_PKG_VERSION"));
+        Some("--version" | "-v" | "version") => {
+            println!("{}", grft_core::version_line());
             ExitCode::SUCCESS
         }
         _ => {

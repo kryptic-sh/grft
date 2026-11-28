@@ -62,6 +62,11 @@ Confirmed by the owner on 2026-11-28; the phases are written against them.
   cannot have gitoxide at its core. General-purpose crates (zlib, SHA-1/SHA-256,
   a TOML parser for the corpus) are fine, each one a decision recorded when it
   is added. gitoxide is read as prior art.
+- **The version line is git's, with grft's after it:**
+  `git version 2.56.1 (grft 0.1.0)`. Tools that read git's version number get
+  the release grft matches, and the binary still says what it is. It is the one
+  output that differs from git by design; the oracle compares the rest of
+  `--version` with git, and `apps/grft`'s tests pin the line.
 - **Read path first.** Every command stands on reading a repository, so the
   first command slice is read-only ([04](04-read-path.md)).
 

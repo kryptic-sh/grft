@@ -1,3 +1,26 @@
-//! The git library behind grft. Nothing is implemented yet: this crate is the
-//! workspace's placeholder for the object store, refs, index and the commands
+//! The git library behind grft. Almost nothing is implemented yet: this crate
+//! is the workspace's home for the object store, refs, index and the commands
 //! built on them. See `docs/plan/` for what goes here and in what order.
+
+/// The git release grft is compatible with, and is tested against.
+pub const GIT_VERSION: &str = "2.56.1";
+
+/// What `git version` prints: git's line, so tools reading git's version
+/// number get the release grft matches, with grft's own version after it.
+pub fn version_line() -> String {
+    format!(
+        "git version {GIT_VERSION} (grft {})",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_version_line_leads_with_git_s() {
+        assert_eq!(
+            super::version_line(),
+            format!("git version 2.56.1 (grft {})", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}

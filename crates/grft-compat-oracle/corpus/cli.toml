@@ -1,0 +1,12 @@
+# The command line, before any repository.
+
+# grft prints git's version line with its own version after it, by design:
+# `git version 2.56.1 (grft 0.1.0)`. Its stdout is pinned by apps/grft's
+# tests, and this compares the rest with git.
+[[cases]]
+name = "version_succeeds_quietly"
+formats = ["sha1"]
+run = ["--version", "-v", "version"]
+checks = ["stderr", "status"]
+expect_status = 0
+expect_stderr = ""

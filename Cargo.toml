@@ -10,6 +10,9 @@ license = "MIT"
 repository = "https://github.com/kryptic-sh/grft"
 authors = ["mxaddict <mxaddict@kryptic.sh>"]
 
+[workspace.dependencies]
+grft-core = { version = "0.1.0", path = "crates/grft-core" }
+
 [workspace.lints.clippy]
 or_fun_call = "deny"
 unused_peekable = "deny"

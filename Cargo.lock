@@ -50,11 +50,15 @@ dependencies = [
 [[package]]
 name = "grft"
 version = "0.1.0"
+dependencies = [
+ "grft-core",
+]
 
 [[package]]
 name = "grft-compat-oracle"
 version = "0.1.0"
 dependencies = [
+ "grft-core",
  "serde",
  "tempfile",
  "toml",

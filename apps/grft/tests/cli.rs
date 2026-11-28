@@ -12,12 +12,16 @@ fn grft(args: &[&str]) -> std::process::Output {
 
 #[test]
 fn version_prints_the_version() {
-    for flag in ["--version", "version"] {
+    for flag in ["--version", "-v", "version"] {
         let out = grft(&[flag]);
         assert!(out.status.success());
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            format!("grft version {}\n", env!("CARGO_PKG_VERSION"))
+            format!(
+                "git version {} (grft {})\n",
+                grft_core::GIT_VERSION,
+                env!("CARGO_PKG_VERSION")
+            )
         );
     }
 }
