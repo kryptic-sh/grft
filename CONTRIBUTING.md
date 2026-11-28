@@ -1,0 +1,69 @@
+# Contributing
+
+Thanks for taking a look. The project is in early development; the plan in
+[docs/plan/](docs/plan/00-index.md) shows the build order and where help fits.
+
+## Commit style
+
+This repo follows
+**[Conventional Commits](https://www.conventionalcommits.org/)**.
+
+```
+type(scope): short summary
+
+Longer body explaining the WHY, not the WHAT.
+
+Closes #123
+```
+
+Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, `perf`,
+`ci`, `build`. Scope is optional; use the crate without its prefix
+(`feat(core): …`), or the git command for CLI work (`fix(cat-file): …`).
+
+Breaking changes: append `!` after type (`feat(core)!: ...`) and explain in the
+body.
+
+## Development
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+CI runs the same on Linux, macOS and Windows, plus `cargo nextest`,
+`cargo deny`, `cargo audit` and `cargo machete`. Platform-gated code
+(`#[cfg(windows)]`, `#[cfg(unix)]`) is only compiled on its platform, so a green
+local run does not cover the others — CI does.
+
+MSRV is **Rust 1.95** (`rust-version` in the workspace `Cargo.toml`). The
+workspace is `edition = "2024"`, `resolver = "3"`.
+
+## Repo layout
+
+```
+apps/
+└── grft/           # bin: `grft`
+crates/
+└── grft-core/      # lib: the git library
+```
+
+The binary stays thin: every bit of git behaviour belongs in a library crate,
+where other programs can use it and it can be tested without the CLI. The
+library is split into more `grft-*` crates as its seams appear.
+
+## Compatibility with git
+
+Behaviour that differs from git is a bug, unless it is listed as a known
+divergence. A change to a command's output, exit code or on-disk effect is
+checked against real git; the plan describes how.
+
+## Issues + PRs
+
+- Pick an open issue, comment that you're starting.
+- Branch off `main`, name like `feat/cat-file` or `fix/pack-index`.
+- Squash on merge unless commits are individually meaningful.
+
+## License
+
+By contributing, you agree your changes are MIT-licensed.

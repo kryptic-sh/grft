@@ -20,6 +20,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Not set up yet
 
-- **No remote.** The repo exists only locally; `kryptic-sh/grft` has not been
-  created on GitHub.
-- **No CI**, no README, no changelog: each waits for the first real change.
+- **No release pipeline.** CI checks, but nothing builds release binaries or
+  publishes to crates.io and the package channels (AUR, Homebrew tap, Scoop
+  bucket, Alpine) the way tmxr and hrdr do. It waits for a release worth
+  shipping.

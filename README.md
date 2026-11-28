@@ -1,0 +1,44 @@
+# grft
+
+A git implementation in Rust: a library with git's whole feature set, and a
+command line that is 100% compatible with git's.
+
+[![CI](https://github.com/kryptic-sh/grft/actions/workflows/ci.yml/badge.svg)](https://github.com/kryptic-sh/grft/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Part of the [kryptic.sh](https://kryptic.sh) suite.
+
+## Status
+
+**Not usable yet.** The workspace is scaffolded and no git command is
+implemented: `grft --version` is all the binary does. The build order is in
+[the plan](docs/plan/00-index.md), and open questions are in
+[docs/backlog.md](docs/backlog.md).
+
+## What it is for
+
+- **A library** (`grft-*` crates) that other programs use to work with git
+  repositories directly from Rust: objects, packs, refs, the index, merges,
+  config, hooks and the network protocols.
+- **A CLI** (`grft`) that is only an interface over the library. It parses git's
+  command line and calls the library; it holds no git logic of its own. Started
+  under the name `git` (a symlink or a copy), it is meant to be a drop-in
+  replacement, with the same output, exit codes and on-disk formats.
+
+## Building
+
+```sh
+cargo build --release
+./target/release/grft --version
+```
+
+MSRV is Rust 1.95.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go by email, as
+[SECURITY.md](SECURITY.md) describes.
+
+## License
+
+MIT; see [LICENSE](LICENSE).
