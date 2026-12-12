@@ -21,16 +21,13 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
 
-- **Finish phase 07 slice 1's CI alignment.** The selector, `ci-result`, SHA
-  pins and `permissions` have not run on a real runner; `actionlint` was not
-  installed, so only a YAML parse and the selector script's own path lists were
-  checked locally.
-  - **Verify on the first runs:** a push to `main` runs every group and
-    `ci-result` passes with `t-suite` included; a docs-only pull request runs
-    only `changes` and `ci-result`; a crate-only pull request skips `deny` and
-    `audit`; `HEAD^1` in `changes` is the base on a pull request checkout with
-    `fetch-depth: 2`. Then make `CI result` the required check in the branch
-    protection rules (a repo setting, not a file).
+- **Finish phase 07 slice 1's CI alignment.** A push to `main` (`5d5575e`) ran
+  every group and `CI result` passed with `t-suite` included; the weekly cron
+  with `cargo-audit` passed by hand; a docs-only pull request (#6) ran only
+  `select jobs` and `CI result`.
+  - **Still to see:** a crate-only pull request skipping `deny` and `audit`.
+    Then make `CI result` the required check in the branch protection rules (a
+    repo setting, not a file).
   - **Coarse crate groups:** a change under any `crates/*` or `apps/*` selects
     `rust`, `fuzz` and `oracle` alike; they are not narrowed to the crates they
     depend on. Per-crate reverse-dependency selection would need
