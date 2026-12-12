@@ -106,78 +106,78 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and `GIT_SHALLOW_FILE` in git's precedence; it stops below
   `GIT_CEILING_DIRECTORIES` entries (absolute and resolved, as written after an
   empty entry) and, unless `GIT_DISCOVERY_ACROSS_FILESYSTEM` is set, at a
-  filesystem boundary on Unix (Git for Windows, and grft there, never sees one).
-  A linked worktree's `commondir` gives a common dir apart from its git dir. The
-  `Repository` gives `git_dir`, `git_dir_var`, `common_dir`, `work_tree`,
-  `prefix`, `cwd` (where git ends up), `is_bare`, `bare_config`,
-  `object_format`, `compat_object_format`, `ref_storage` (`RefStorage::Files` or
-  `Reftable`), `format`, `is_inside_git_dir`, `is_inside_work_tree`,
-  `is_shallow`, and the git dir as rev-parse reports it (`reported_git_dir`,
-  `absolute_git_dir`), paths as bytes in git's form (`grft_repo::path`, with
-  `to_os` and `from_os` to and from the OS's paths, `root_len` with the pure
-  `unix_root_len` and `windows_root_len` (drives, UNC shares, `\\?\` paths), and
-  `realpath`, which resolves component by component as git does: through links,
-  to a dangling link's target, a missing component allowed only last, and
-  `RealpathError` naming the path up to the component that failed). The
-  repository format (`Format::read`, `verify`) reads
-  `core.repositoryformatversion` (0 or 1) and the extensions git 2.56.1 knows in
-  file order, so the first refused entry wins: `FormatError` is git's message
-  for a version that is too new, unknown extensions, version 1 extensions in a
-  version 0 repository, a value of the wrong type, and an entry git refuses
-  (`Entry`, whose `EntryProblem` is git's `error:` line before the bad config
-  line). `DiscoverError` is git's message for each way setup fails, and
-  `DiscoverError::errors` the `error:` lines git prints before it. A relative
-  `core.worktree` is entered from the git dir (`cannot chdir to '<value>'` when
-  it is not there, an empty one included); `core.bare` from the config is what
-  `is_bare` reports, over `--bare`; a linked worktree takes `core.bare` and
-  `core.worktree` from the main repository only with
-  `extensions.worktreeConfig`. Once set up, the config is read again as git's
-  default reader reads it (`grft_repo::settings`): a value of the wrong type for
-  a key it checks (`core.filemode = maybe`, a `core.editor` with no value, a bad
-  compression level, a known `advice.*` key, and the rest) is
+  filesystem boundary on Unix (grft on Windows treats every directory as one
+  device; what Git for Windows does was not probed). A linked worktree's
+  `commondir` gives a common dir apart from its git dir. The `Repository` gives
+  `git_dir`, `git_dir_var`, `common_dir`, `work_tree`, `prefix`, `cwd` (where
+  git ends up), `is_bare`, `bare_config`, `object_format`,
+  `compat_object_format`, `ref_storage` (`RefStorage::Files` or `Reftable`),
+  `format`, `is_inside_git_dir`, `is_inside_work_tree`, `is_shallow`, and the
+  git dir as rev-parse reports it (`reported_git_dir`, `absolute_git_dir`),
+  paths as bytes in git's form (`grft_repo::path`, with `to_os` and `from_os` to
+  and from the OS's paths, `root_len` with the pure `unix_root_len` and
+  `windows_root_len` (drives, UNC shares, `\\?\` paths), and `realpath`, which
+  resolves component by component as git does: through links, to a dangling
+  link's target, a missing component allowed only last, and `RealpathError`
+  naming the path up to the component that failed). The repository format
+  (`Format::read`, `verify`) reads `core.repositoryformatversion` (0 or 1) and
+  the extensions git 2.56.1 knows in file order, so the first refused entry
+  wins: `FormatError` is git's message for a version that is too new, unknown
+  extensions, version 1 extensions in a version 0 repository, a value of the
+  wrong type, and an entry git refuses (`Entry`, whose `EntryProblem` is git's
+  `error:` line before the bad config line). `DiscoverError` is git's message
+  for each way setup fails, and `DiscoverError::errors` the `error:` lines git
+  prints before it. A relative `core.worktree` is entered from the git dir
+  (`cannot chdir to '<value>'` when it is not there, an empty one included);
+  `core.bare` from the config is what `is_bare` reports, over `--bare`; a linked
+  worktree takes `core.bare` and `core.worktree` from the main repository only
+  with `extensions.worktreeConfig`. Once set up, the config is read again as
+  git's default reader reads it (`grft_repo::settings`): a value of the wrong
+  type for a key it checks (`core.filemode = maybe`, a `core.editor` with no
+  value, a bad compression level, a known `advice.*` key, and the rest) is
   `DiscoverError::Setting` with git's message, a config that exists and cannot
   be opened is `unable to access`, after the warning git prints while reading
-  the format, and `core.fsync`, `core.fsyncMethod` and `core.fsyncObjectFiles`
-  are warned about as git warns. `Options::repository_settings` also checks, for
-  a command that goes on to use the repository as `rev-parse` with any argument
-  does, the last value of each setting git reads for that (`core.commitGraph`,
-  `core.multiPackIndex`, `index.version`, `core.packedGitLimit`,
-  `fetch.negotiationAlgorithm` and the rest), in git's order.
-  `discover_with_warnings` gives the warnings (`Discovery::warnings`) whether or
-  not setup then fails, and `Discovery::report` everything git prints for it:
-  the `warning:` lines and, for a failure, the `error:` lines and the `fatal:`
-  line, control characters written as `?` as git writes them (`report_line` for
-  one line); `discover` gives the result alone.
-  `GIT_DISCOVERY_ACROSS_FILESYSTEM` and `GIT_IMPLICIT_WORK_TREE` set to no
-  boolean fail only where git reads them (the search, and a `GIT_DIR` with no
-  work tree set): `Options::from_env` keeps them in `Options::bad_booleans`. A
-  directory above the working directory that cannot be looked at is git's
-  `failed to stat`. Files the repository controls are read within limits: a
-  config past `settings::CONFIG_READ_MAX` reads as cut there (a link to
-  `/dev/zero` is `bad config line 1`, as in git), a `commondir` past
-  `layout::COMMONDIR_MAX` is refused, and the shallow file is read in pieces of
-  `SHALLOW_PIECE_MAX` bytes as git reads it. A shallow file that is a directory
-  is none, a `commondir` that is a link to nothing fails to be read, a `refs` or
-  `objects` must be executable by the user, as `access(X_OK)` decides (on Unix
-  through `libc`; a file executable only by its group and others is not, for its
-  owner), a `GIT_DIR` longer than `GIT_DIR_MAX` is `'$GIT_DIR' too big`, sizes
-  such as `core.packedGitLimit` are read as C `unsigned long`s (64 bits, 32 on
-  Windows), and `report_line` cuts a line at git's `REPORT_LINE_MAX` bytes. The
-  error enums are `#[non_exhaustive]`.
-- On Windows, grft's real paths are what Git for Windows prints: the names
-  Windows has for the files (long ones, not `RUNNER~1`) with `/` between them,
-  for `GIT_DIR`, `GIT_CEILING_DIRECTORIES`, `--bare` and the rest; a name
-  Windows refuses, `-C` to a file and an empty `core.worktree` are
-  `Invalid argument`; a config file that is a directory is warned about as
-  `Permission denied` and fails as a directory does elsewhere; sizes such as
-  `core.packedGitLimit` are refused past 32 bits, as Git for Windows' C
-  `unsigned long` holds them; and `core.fsyncObjectFiles` is not warned about,
-  as Git for Windows does not warn. `grft-compat-oracle` cases take `platforms`
-  (`unix`, `windows`) for a setup only some platforms can make.
+  the format, and `core.fsync` and `core.fsyncMethod` are warned about as git
+  warns, `core.fsyncObjectFiles` once however many entries name it (on Unix; on
+  Windows it is not warned about, as Git for Windows was seen not to).
+  `Options::repository_settings` also checks, for a command that goes on to use
+  the repository as `rev-parse` with any argument does, the last value of each
+  setting git reads for that (`core.commitGraph`, `core.multiPackIndex`,
+  `index.version`, `core.packedGitLimit`, `fetch.negotiationAlgorithm` and the
+  rest), in git's order. `discover_with_warnings` gives the warnings
+  (`Discovery::warnings`) whether or not setup then fails, and
+  `Discovery::report` everything git prints for it: the `warning:` lines and,
+  for a failure, the `error:` lines and the `fatal:` line, control characters
+  written as `?` as git writes them (`report_line` for one line); `discover`
+  gives the result alone. `GIT_DISCOVERY_ACROSS_FILESYSTEM` and
+  `GIT_IMPLICIT_WORK_TREE` set to no boolean fail only where git reads them (the
+  search, and a `GIT_DIR` with no work tree set): `Options::from_env` keeps them
+  in `Options::bad_booleans`. A directory above the working directory that
+  cannot be looked at is git's `failed to stat`. Files the repository controls
+  are read within limits: a config past `settings::CONFIG_READ_MAX` reads as cut
+  there (a link to `/dev/zero` is `bad config line 1`, as in git), a `commondir`
+  past `layout::COMMONDIR_MAX` is refused, and the shallow file is read in
+  pieces of `SHALLOW_PIECE_MAX` bytes as git reads it. A shallow file that is a
+  directory is none, a `commondir` that is a link to nothing fails to be read, a
+  `refs` or `objects` must be executable by the user, as `access(X_OK)` decides
+  (on Unix through `libc`; a file executable only by its group and others is
+  not, for its owner), a `GIT_DIR` longer than `GIT_DIR_MAX` is
+  `'$GIT_DIR' too big`, sizes such as `core.packedGitLimit` are read as C
+  `unsigned long`s: 64 bits on Unix, 32 on Windows, where a larger value is
+  refused as Git for Windows' C `unsigned long` refuses it, and `report_line`
+  cuts a line at git's `REPORT_LINE_MAX` bytes. On Windows, grft's real paths
+  are what Git for Windows prints: the names Windows has for the files (long
+  ones, not `RUNNER~1`) with `/` between them, for `GIT_DIR`,
+  `GIT_CEILING_DIRECTORIES`, `--bare` and the rest; a name Windows refuses, `-C`
+  to a file, an empty `core.worktree` and a `core.worktree` naming a file are
+  `Invalid argument`; and a config file that is a directory is warned about as
+  `Permission denied` and fails as a directory does elsewhere. The error enums
+  are `#[non_exhaustive]`.
 - Fuzz targets `gitfile` (`grft_repo::gitfile::parse_gitfile` and
   `parse_commondir`), `repository_format` (`Format::read`) and
   `repository_settings` (`grft_repo::settings::check_config`), with seeds.
-- `grft-compat-oracle` cases take `cwd`, the directory their commands run in,
+- `grft-compat-oracle` cases take `platforms` (`unix`, `windows`) for a setup
+  only some platforms can make, `cwd`, the directory their commands run in,
   relative to the work directory; `run_env`, variables for the commands under
   test only (not setup, nor the git that reads the state back); and `{work}`,
   naming the work directory, in `env` and `run_env` values and in the words of

@@ -727,6 +727,13 @@ pub fn discover(opts: &Options) -> Result<Repository, DiscoverError> {
 pub fn discover_with_warnings(opts: &Options) -> Discovery {
     let mut warnings = Vec::new();
     let result = set_up(opts, &mut warnings);
+    // git warns about a deprecated key once per process, however many
+    // entries (and reads of the config) name it.
+    let mut deprecated_seen = false;
+    warnings.retain(|warning| {
+        *warning != Warning::FsyncObjectFilesDeprecated
+            || !std::mem::replace(&mut deprecated_seen, true)
+    });
     Discovery { warnings, result }
 }
 
@@ -1344,6 +1351,26 @@ mod tests {
             err.to_string(),
             "bad boolean config value 'maybe' for 'core.filemode'"
         );
+    }
+
+    /// `core.fsyncObjectFiles` twice in the config warns once, as git
+    /// does: `printf '[core]\n\tfsyncObjectFiles\n\tfsyncObjectFiles =
+    /// true\n' >>.git/config && git rev-parse --git-dir` prints one warning.
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
+    fn a_deprecated_key_is_warned_about_once() {
+        let (_d, root) = hand_made("[core]\n\tfsyncObjectFiles\n\tfsyncObjectFiles = true\n");
+        let found = discover_with_warnings(&options(&root));
+        // Git for Windows does not warn at all (see `settings`).
+        let once: &[Warning] = if cfg!(windows) {
+            &[]
+        } else {
+            &[Warning::FsyncObjectFilesDeprecated]
+        };
+        assert_eq!(found.warnings, once);
     }
 
     /// A warning while git reads the format, then death when it reads the

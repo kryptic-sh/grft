@@ -132,6 +132,31 @@ run = [
   "rev-parse --is-inside-work-tree --is-bare-repository",
 ]
 
+# An absolute GIT_DIR through a link is held by its real path once git has
+# moved to the top of the work tree, and as given from the top itself.
+# Unix only: the case relies on a symbolic link, which `git apply` makes
+# there and which Windows cannot make without privileges.
+[[cases]]
+name = "git_dir_variable_through_a_link"
+platforms = ["unix"]
+setup = [
+  "init -q",
+  { write = "a/f", content = "" },
+  { write = "link.diff", content = "diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+.\n\\ No newline at end of file\n" },
+  "apply link.diff",
+]
+run_env = { GIT_DIR = "{work}/link/.git", GIT_WORK_TREE = "{work}/link" }
+checks = ["stdout", "stderr", "status"]
+run = ["-C link/a rev-parse --git-dir", "-C link rev-parse --git-dir"]
+
+# `..` in a GIT_DIR is resolved once git has moved.
+[[cases]]
+name = "git_dir_variable_with_dot_dot"
+setup = ["init -q", { write = "a/f", content = "" }]
+run_env = { GIT_DIR = "{work}/a/../.git", GIT_WORK_TREE = "{work}" }
+checks = ["stdout", "stderr", "status"]
+run = ["-C a rev-parse --git-dir", "rev-parse --git-dir"]
+
 [[cases]]
 name = "git_dir_variable_naming_no_repository"
 setup = ["init -q", { write = "a/f", content = "" }]
@@ -532,6 +557,19 @@ setup = [
 checks = ["stdout", "stderr", "status"]
 run = ["-C a rev-parse --git-dir", "-C b rev-parse"]
 
+# git warns that core.fsyncObjectFiles is deprecated once per process, not
+# once per entry: twice in one file, and in -c and then in the config.
+[[cases]]
+name = "fsync_object_files_is_warned_about_once"
+setup = [
+  "init -q a",
+  { write = "a/.git/config", content = "[core]\n\tfsyncObjectFiles = true\n\tfsyncObjectFiles = false\n" },
+  "init -q b",
+  { write = "b/.git/config", content = "[core]\n\tfsyncObjectFiles = true\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = ["-C a rev-parse --git-dir", "-c core.fsyncObjectFiles=1 -C b rev-parse --git-dir"]
+
 # A warning git prints during setup is printed when setup then fails.
 [[cases]]
 name = "a_warning_before_a_failure"
@@ -810,7 +848,7 @@ setup = [
 checks = ["stdout", "stderr", "status"]
 run = ["-C a rev-parse", "-C a rev-parse --git-dir", "-C b rev-parse --git-dir"]
 
-# Sizes are unsigned 64-bit numbers.
+# Sizes are C unsigned longs: 64 bits, 32 on Windows.
 [[cases]]
 name = "unsigned_sizes"
 setup = [

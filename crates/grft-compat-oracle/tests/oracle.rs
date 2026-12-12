@@ -40,7 +40,12 @@ fn run(file: &str, git: Option<&Path>, grft: &Path) -> Vec<CaseResult> {
 fn failures(results: &[CaseResult]) -> Vec<&CaseResult> {
     results
         .iter()
-        .filter(|r| !matches!(r.status, Status::Pass | Status::Skipped(_)))
+        .filter(|r| {
+            !matches!(
+                r.status,
+                Status::Pass | Status::Skipped(_) | Status::SkippedPlatform(_)
+            )
+        })
         .collect()
 }
 
@@ -58,14 +63,42 @@ fn the_corpus_matches_git() {
     }
     let (git, grft) = (git(), grft());
     let mut failed = Vec::new();
+    let mut skipped = Vec::new();
+    let mut passed = 0;
+    let mut other_platform = Vec::new();
     for file in &files {
-        failed.extend(
-            failures(&run(file, git.as_deref(), &grft))
-                .into_iter()
-                .cloned(),
-        );
+        let results = run(file, git.as_deref(), &grft);
+        passed += results.iter().filter(|r| r.status == Status::Pass).count();
+        for r in &results {
+            match &r.status {
+                Status::Skipped(why) => skipped.push(format!("{file}: {}: {why}", r.name)),
+                Status::SkippedPlatform(platforms) => {
+                    other_platform.push(format!("{file}: {}: only on {platforms:?}", r.name));
+                }
+                _ => {}
+            }
+        }
+        failed.extend(failures(&results).into_iter().cloned());
     }
     assert!(failed.is_empty(), "{failed:#?}");
+    // A skip is not a pass: say what was skipped, and with git on hand
+    // only a platform may be the reason (without it, the cases that need
+    // git skip).
+    eprintln!(
+        "{passed} passed, {} for other platforms, {} skipped:",
+        other_platform.len(),
+        skipped.len()
+    );
+    for line in &other_platform {
+        eprintln!("  other platform: {line}");
+    }
+    for line in &skipped {
+        eprintln!("  skipped {line}");
+    }
+    assert!(passed > 0, "no case ran");
+    if git.is_some() {
+        assert!(skipped.is_empty(), "skipped with git: {skipped:#?}");
+    }
 }
 
 /// Differences not fixed yet: reported, never failing.

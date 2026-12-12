@@ -228,6 +228,9 @@ pub enum Status {
         expected: String,
         got: String,
     },
+    /// The case is for other platforms than this one.
+    SkippedPlatform(Vec<Platform>),
+    /// The case cannot run for another reason.
     Skipped(String),
     Error(String),
 }
@@ -330,7 +333,7 @@ fn run_case(case: &Case, git: Option<&Path>, grft: &Path) -> Status {
     if let Some(platforms) = &case.platforms
         && !platforms.contains(&Platform::current())
     {
-        return Status::Skipped(format!("runs only on {platforms:?}"));
+        return Status::SkippedPlatform(platforms.clone());
     }
     let argvs = match case.run.argvs() {
         Ok(argvs) => argvs,
@@ -699,36 +702,43 @@ mod tests {
 
     #[test]
     fn a_case_for_other_platforms_is_skipped() {
-        let corpus: Corpus = toml::from_str(
+        let (here, other) = if cfg!(windows) {
+            ("windows", "unix")
+        } else {
+            ("unix", "windows")
+        };
+        let corpus: Corpus = toml::from_str(&format!(
             r#"
             [[cases]]
-            name = "c"
+            name = "both"
             run = "--version"
             platforms = ["unix", "windows"]
 
             [[cases]]
+            name = "here"
+            run = "--version"
+            platforms = ["{here}"]
+
+            [[cases]]
             name = "elsewhere"
             run = "--version"
-            platforms = ["windows"]
-            "#,
-        )
+            platforms = ["{other}"]
+            "#
+        ))
         .unwrap();
         assert_eq!(
             corpus.cases[0].platforms,
             Some(vec![Platform::Unix, Platform::Windows])
         );
-        let other = if cfg!(windows) {
-            Platform::Unix
-        } else {
-            Platform::Windows
+        let skipped = |case: &Case| {
+            matches!(
+                run_case(case, None, Path::new("/nonexistent")),
+                Status::SkippedPlatform(_)
+            )
         };
-        let mut case = corpus.cases[1].clone();
-        case.platforms = Some(vec![other]);
-        let status = run_case(&case, None, Path::new("/nonexistent"));
-        assert!(
-            matches!(&status, Status::Skipped(why) if why.contains("runs only on")),
-            "{status:?}"
-        );
+        assert!(!skipped(&corpus.cases[0]), "a case for both ran");
+        assert!(!skipped(&corpus.cases[1]), "a case for here ran");
+        assert!(skipped(&corpus.cases[2]), "a case for elsewhere skipped");
     }
 
     #[test]

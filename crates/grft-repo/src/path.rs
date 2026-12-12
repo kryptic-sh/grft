@@ -509,9 +509,10 @@ fn long_form(path: Vec<u8>) -> Vec<u8> {
 /// `No such file or directory` rather than Rust's wording, and without the
 /// `(os error N)` Rust adds. On Windows the error is first taken to the C
 /// library's error number as Git for Windows takes it, seen in its
-/// messages: a name Windows refuses (`ERROR_INVALID_NAME`), a file where a
-/// directory should be (`ERROR_DIRECTORY`) and an empty path are all
-/// `Invalid argument`.
+/// messages: a name Windows refuses (`ERROR_INVALID_NAME`), a file entered
+/// as a directory (`ERROR_DIRECTORY`, as `chdir` or `-C` does; a file in
+/// the middle of a path is `ERROR_PATH_NOT_FOUND` instead) and an empty
+/// path are all `Invalid argument`.
 pub fn os_error_message(e: &io::Error) -> String {
     #[cfg(windows)]
     {

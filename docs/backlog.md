@@ -13,11 +13,10 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Owed
 
-- **Reviews owed under the coder-reviewer rule (2026-11-28).** These went to
-  `main` without a review that came back clean: the fixes after slice 4's final
-  review (in `c751a8a`), the macOS fix `548ed39` and the Windows fix `4b2d53b`,
-  and, for slices 1 to 3, the last fix round of each. Each needs a reviewer pass
-  over the code as it is now, looped until it finds no blockers and no nits.
+- **Reviews owed under the coder-reviewer rule (2026-11-28).** For slices 1 to
+  3, the last fix round of each went to `main` without a review that came back
+  clean. Each needs a reviewer pass over the code as it is now, looped until it
+  finds no blockers and no nits.
 
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
@@ -64,11 +63,10 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   2.56.1 die with `BUG: ... hash_algo and compat_hash_algo match` (exit 134).
   grft does not imitate the abort and the corpus has no case for it; decide what
   grft should do when git fixes it.
-- **Discovery details not matched yet:** git's `'$GIT_DIR' too big` check,
-  case-insensitive path comparison under `core.ignorecase`, Unicode
-  precomposition of the prefix on macOS (`core.precomposeUnicode`), a warning
-  about an unreadable config lost when setup then fails, and `-C` into a
-  directory without execute permission succeeding.
+- **Discovery details not matched yet:** case-insensitive path comparison under
+  `core.ignorecase`, Unicode precomposition of the prefix on macOS
+  (`core.precomposeUnicode`), and `-C` into a directory without execute
+  permission succeeding.
 - **`grft-repo` holds a second copy of grft-config's integer rules.**
   `settings::parse_unsigned` reads unsigned sizes (`core.packedgitlimit` and the
   like, which git reads as unsigned long) by repeating grft-config's signed
@@ -79,14 +77,8 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   wrapping the value in a config entry, because `grft-config` exports no bare
   boolean parser; export one and use it.
 
-- **Config values checked after setup, not yet pinned:** `pack.packsizelimit`
-  and `index.maxpathlen` values between `i64::MAX` and `u64::MAX` are refused as
-  out of range; git reads them as unsigned long and may accept them (not
-  probed). Undocumented `advice.*` names beyond those probing found may be
-  missing. Only the repository's own config is checked so far.
-- **A config that is a directory, on Windows,** probably fails with a fatal
-  access error where Linux warns and then fails with "unknown error occurred
-  while reading the configuration files". Unverified.
+- **Config values checked after setup, not yet pinned:** undocumented `advice.*`
+  names beyond those probing found may be missing.
 
 - **grft reads at most 64 MiB of a config file** (`settings::CONFIG_READ_MAX`),
   a deliberate cap against hostile files; git reads up to 2^31-1 characters, so
@@ -183,9 +175,13 @@ whose inputs changed, judged from the PR's changed files. Not started.
   logic around them with the call replaced, and the tests that touch the real
   filesystem or make the real call are skipped under it.
 
-- **Discovery on Windows is unrun:** the execute-permission check and the stat
-  of the working directory have Windows sides that no test exercises, and the
-  `enterable` unit test skips its assertion when run as root.
+- **Two Windows sides of discovery are not pinned against Git for Windows:**
+  `search::device` gives every directory one device, so the search never stops
+  at a filesystem boundary, and `user::may_execute` is always true, as Windows
+  has no execute permission. Neither was probed; the oracle's sandbox is one
+  filesystem and has no case where either would differ. The `enterable` unit
+  test (`a_directory_only_others_can_enter_is_not_enterable`) skips its
+  assertion when run as root.
 
 - **Discovery's corpus leaves out** the filesystem-boundary message (checked by
   a probe only; the oracle's sandbox is one filesystem) and the empty-entry rule
