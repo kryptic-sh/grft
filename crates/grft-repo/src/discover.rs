@@ -202,7 +202,7 @@ impl Options {
         let across_filesystem = boolean(vars::GIT_DISCOVERY_ACROSS_FILESYSTEM, false);
         let implicit_work_tree = boolean(vars::GIT_IMPLICIT_WORK_TREE, true);
         let assume_different_owner = boolean(vars::GIT_TEST_ASSUME_DIFFERENT_OWNER, false);
-        let home = bytes(vars::HOME);
+        let home = var(vars::HOME).map(|v| path::from_path_env(&v));
         Ok(Self {
             git_dir: bytes(vars::GIT_DIR),
             work_tree: bytes(vars::GIT_WORK_TREE),

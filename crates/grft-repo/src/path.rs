@@ -141,6 +141,57 @@ pub fn from_arg(value: &OsStr) -> Vec<u8> {
     value.as_encoded_bytes().to_vec()
 }
 
+/// A variable that names a path (`HOME`, `GIT_CONFIG_SYSTEM`) as git takes
+/// it: Git for Windows turns the backslashes of those into `/` when it
+/// starts (seen in the config file names its messages give), and elsewhere
+/// the bytes are unchanged. Other variables go through [`from_arg`].
+pub(crate) fn from_path_env(value: &OsStr) -> Vec<u8> {
+    let mut out = from_arg(value);
+    if cfg!(windows) {
+        for b in &mut out {
+            if *b == b'\\' {
+                *b = b'/';
+            }
+        }
+    }
+    out
+}
+
+/// `path` with its `.` and `..` components resolved by text alone, as
+/// Windows resolves them before it looks at the disk: the root stays, a
+/// `..` drops the component before it (a `..` with none left is kept
+/// when the path is relative, and dropped at a root), a trailing
+/// separator is kept, and separators are written as `/`.
+pub(crate) fn collapse_dots(path: &[u8]) -> Vec<u8> {
+    collapse_dots_in(path, root_len(path), is_dir_sep)
+}
+
+/// [`collapse_dots`] for a path whose root is `root` bytes long and whose
+/// separators are the bytes `is_sep` says, so that Windows paths can be
+/// collapsed (and tested) anywhere.
+fn collapse_dots_in(path: &[u8], root: usize, is_sep: impl Fn(u8) -> bool) -> Vec<u8> {
+    let mut out: Vec<u8> = path[..root]
+        .iter()
+        .map(|&b| if is_sep(b) { b'/' } else { b })
+        .collect();
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for part in path[root..].split(|&b| is_sep(b)) {
+        match part {
+            b"" | b"." => {}
+            b".." if parts.last().is_some_and(|&last| last != b"..") => {
+                parts.pop();
+            }
+            b".." if root > 0 => {}
+            part => parts.push(part),
+        }
+    }
+    out.extend_from_slice(&parts.join(&b'/'));
+    if path.last().is_some_and(|&b| is_sep(b)) && out.last() != Some(&b'/') {
+        out.push(b'/');
+    }
+    out
+}
+
 /// `path` resolved against the directory `cwd`, which must be absolute:
 /// `path` itself when it is absolute, else `cwd/path`.
 pub fn join(cwd: &[u8], path: &[u8]) -> Vec<u8> {
@@ -507,6 +558,54 @@ pub(crate) fn os_path(cwd: &[u8], path: &[u8]) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_variables_take_forward_slashes_on_windows() {
+        let got = from_path_env(OsStr::new("C:\\Users\\x/y"));
+        let want: &[u8] = if cfg!(windows) {
+            b"C:/Users/x/y"
+        } else {
+            b"C:\\Users\\x/y"
+        };
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn dots_collapse_by_text() {
+        let unix = |path: &str| {
+            collapse_dots_in(path.as_bytes(), unix_root_len(path.as_bytes()), |b| {
+                b == b'/'
+            })
+        };
+        for (path, want) in [
+            ("/a/b/../c", "/a/c"),
+            ("/a/./b/", "/a/b/"),
+            ("/a/nope/../*", "/a/*"),
+            ("/../a", "/a"),
+            ("/a/..", "/"),
+            ("a/../../b", "../b"),
+            ("a//b", "a/b"),
+            ("/", "/"),
+        ] {
+            assert_eq!(unix(path), want.as_bytes(), "{path}");
+        }
+        // Windows roots and separators, which are never left.
+        let windows = |path: &str| {
+            collapse_dots_in(path.as_bytes(), windows_root_len(path.as_bytes()), |b| {
+                b == b'/' || b == b'\\'
+            })
+        };
+        for (path, want) in [
+            ("C:/a/../b", "C:/b"),
+            ("C:/a/../../b", "C:/b"),
+            ("C:\\a\\nope\\..\\*", "C:/a/*"),
+            ("//server/share/a/../b", "//server/share/b"),
+            ("//server/share/..", "//server/share/"),
+            ("C:x/../y", "C:y"),
+        ] {
+            assert_eq!(windows(path), want.as_bytes(), "{path}");
+        }
+    }
 
     /// Pinned from what git 2.56.1 gives: `git rev-parse --git-common-dir`
     /// from `a/b/` of a work tree prints `../../.git`.

@@ -436,14 +436,23 @@ run = [
 [[cases]]
 name = "the_advice_quotes_the_path"
 formats = ["sha1"]
-setup = ["init -q 'a b'", "init -q \"it's\"", "init -q 'x!y'", "init -q 'p+,-.:=@_^q'"]
+setup = ["init -q 'a b'", "init -q \"it's\"", "init -q 'x!y'", "init -q 'p+,-.=@_^q'"]
 run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
 run = [
   "-C 'a b' rev-parse",
   "-C \"it's\" rev-parse",
   "-C 'x!y' rev-parse",
-  "-C 'p+,-.:=@_^q' rev-parse",
+  "-C 'p+,-.=@_^q' rev-parse",
 ]
+
+# `:` is the one character of the unquoted set Windows has no name with.
+[[cases]]
+name = "the_advice_leaves_a_colon_unquoted"
+formats = ["sha1"]
+platforms = ["unix"]
+setup = ["init -q 'p:q'"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = "-C 'p:q' rev-parse"
 
 [[cases]]
 name = "safe_directory_takes_someone_else_s_repository"
@@ -475,10 +484,24 @@ run = [
   "-c safe.directory={work}/r* -C r rev-parse --git-dir",
   "-c safe.directory={work}/*/ -C r rev-parse --git-dir",
   "-c safe.directory={work}/sub/../r -C r rev-parse --git-dir",
-  "-c safe.directory={work}/nope/../* -C r rev-parse --git-dir",
   "-c safe.directory=%(prefix)/x -C r rev-parse --git-dir",
   "-c safe.directory=~ -C r rev-parse --git-dir",
   "-c safe.directory -C r rev-parse --git-dir",
+]
+
+# A case of its own, so that a divergence earlier in the file shows this
+# one too: Git for Windows takes `sub/../r` for `r` whether or not `sub` is
+# there, and what it does with a `..` it cannot open (`*`, a missing last
+# part) is what these show.
+[[cases]]
+name = "safe_directory_through_a_missing_directory"
+formats = ["sha1"]
+setup = ["init -q r"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory={work}/nope/../* -C r rev-parse --git-dir",
+  "-c safe.directory={work}/nope/../missing -C r rev-parse --git-dir",
+  "-c safe.directory={work}/nope/../r -C r rev-parse --git-dir",
 ]
 
 [[cases]]

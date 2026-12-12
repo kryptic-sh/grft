@@ -259,7 +259,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   knob, is honoured as git honours it. Both checks come where git makes them:
   after a gitfile is read and before the repository's format is.
   `grft_repo::report` prints warnings and a failure as `Discovery::report` does,
-  and `Warning::level` says which warnings git prints as `error:`.
+  and `Warning::level` says which warnings git prints as `error:`. On Windows,
+  `HOME` and `GIT_CONFIG_SYSTEM` are taken with `/` for `\`, as Git for Windows
+  prints the config file names derived from them (`GIT_CONFIG_GLOBAL` and
+  `XDG_CONFIG_HOME` are kept as given), and a `safe.directory` value is taken
+  with its `..` collapsed by text when the collapsed path exists, as Windows
+  opens it; one that does not exist collapsed (a `*` at the end, a missing last
+  part) is resolved step by step, where a missing directory takes nothing.
 - `grft_core::install`: `system_config` and `runtime_prefix` ask the git
   `GRFT_GIT` names for its system config file (`git var GIT_CONFIG_SYSTEM`) and
   its runtime prefix, which grft has none of its own to take them from. Without

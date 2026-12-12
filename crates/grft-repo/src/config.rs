@@ -91,10 +91,11 @@ impl Locations {
         default_system: Option<&[u8]>,
     ) -> Result<Self, DiscoverError> {
         let var = |name: &str| env.var(name).map(path::from_arg);
+        let path_var = |name: &str| env.var(name).map(path::from_path_env);
         let system = if no_system(env)? {
             None
         } else {
-            match var(vars::GIT_CONFIG_SYSTEM) {
+            match path_var(vars::GIT_CONFIG_SYSTEM) {
                 Some(file) => (!file.is_empty()).then_some(file),
                 None => default_system.map(<[u8]>::to_vec),
             }
@@ -103,7 +104,7 @@ impl Locations {
             Some(file) if file.is_empty() => Vec::new(),
             Some(file) => vec![file],
             None => {
-                let home = var(vars::HOME);
+                let home = path_var(vars::HOME);
                 let xdg = match var(vars::XDG_CONFIG_HOME) {
                     Some(xdg) if !xdg.is_empty() => Some([&xdg[..], b"/git/config"].concat()),
                     _ => home
@@ -169,7 +170,7 @@ pub fn read_early(
             follow: true,
             cwd: cwd.clone().unwrap_or_default(),
             interpolation: Interpolation {
-                home: env.var(vars::HOME).map(path::from_arg),
+                home: env.var(vars::HOME).map(path::from_path_env),
                 runtime_prefix: runtime_prefix.map(<[u8]>::to_vec),
             },
             repo: None,

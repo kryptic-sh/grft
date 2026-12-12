@@ -269,6 +269,24 @@ fn exists(cwd: &[u8], value: &[u8]) -> bool {
 /// it, so a link named `*` is followed. A value whose path does not
 /// resolve takes nothing.
 pub fn matches_entry(dir: &[u8], cwd: &[u8], value: &[u8]) -> bool {
+    matches_entry_as(dir, cwd, value, cfg!(windows))
+}
+
+/// [`matches_entry`], on Windows (`windows`) or not. Windows resolves `..`
+/// by text when it can open the whole path, so there a value that exists
+/// once its dots are collapsed is taken as that (Git for Windows takes
+/// `<work>/sub/../r` for `<work>/r` when `sub` is not there, the oracle's
+/// `safe_directory_that_does_not_match`). A value that does not exist
+/// collapsed (a `*` at its end, a last part that is missing) is resolved
+/// as written, step by step, where a missing directory in the middle
+/// takes nothing: the ownership check is never more permissive than git.
+fn matches_entry_as(dir: &[u8], cwd: &[u8], value: &[u8], windows: bool) -> bool {
+    let collapsed = path::collapse_dots(value);
+    let value = if windows && exists(cwd, &collapsed) {
+        &collapsed[..]
+    } else {
+        value
+    };
     let Ok(real) = path::realpath(cwd, value, Missing::Last) else {
         return false;
     };

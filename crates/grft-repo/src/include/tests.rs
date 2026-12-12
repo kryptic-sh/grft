@@ -6,6 +6,14 @@ use std::fs;
 
 use super::*;
 
+/// What reading a directory as a config file says: Windows opens none,
+/// and Git for Windows says so.
+const IS_A_DIRECTORY: &str = if cfg!(windows) {
+    "Permission denied"
+} else {
+    "Is a directory"
+};
+
 /// A directory for config files, by its real path.
 fn dir() -> (tempfile::TempDir, Vec<u8>) {
     let dir = tempfile::tempdir().unwrap();
@@ -150,7 +158,7 @@ fn include_paths_as_git_takes_them() {
     assert_eq!(
         global("[include]\n\tpath =\n"),
         Err(format!(
-            "warning: unable to access '{r}/home/': Is a directory\nfatal: bad config line 2 in file {gc}"
+            "warning: unable to access '{r}/home/': {IS_A_DIRECTORY}\nfatal: bad config line 2 in file {gc}"
         ))
     );
     write(&root, "inc/bad", "[t\n");
@@ -285,7 +293,9 @@ fn conditions_as_git_decides_them() {
         ("gitdir:./../r/".into(), false),
         (format!("gitdir:{r}/*/.git"), true),
         ("gitdir:".into(), true),
-        ("gitdir:/".into(), true),
+        // A path that starts `/` does not take `C:/...`; not seen on Git
+        // for Windows.
+        ("gitdir:/".into(), cfg!(unix)),
         (format!("gitdir:{r}/r/.git/"), false),
         (format!("GITDIR:{r}/r/"), false),
         (format!("gitdir: {r}/r/"), false),
@@ -555,7 +565,7 @@ fn the_hasconfig_first_pass_prints_again() {
         .0
     };
     let directory = format!(
-        "warning: unable to access '{}/inc': Is a directory",
+        "warning: unable to access '{}/inc': {IS_A_DIRECTORY}",
         String::from_utf8_lossy(&root)
     );
     assert_eq!(with(&[]), vec![directory.clone(); 2]);
@@ -586,14 +596,19 @@ fn a_dot_prefix_is_taken_literally() {
         git_dir_real: Some(format!("{r}/{dir}/r1/.git").into_bytes()),
         ..RepoContext::default()
     };
-    for (home, condition, dir, holds) in [
+    let rows = [
         ("d[1]", "gitdir:./r1/", "d[1]", true),
         ("d[1]", "gitdir:./r1/", "d1", false),
         ("d*", "gitdir:./r1/", "dx", false),
         ("d*", "gitdir:./r1/", "d*", true),
         ("d*", "gitdir:./r?/", "d*", true),
         ("d?", "gitdir:./r1/", "dx", false),
-    ] {
+    ];
+    // Windows has no file named with `*` or `?`.
+    for (home, condition, dir, holds) in rows
+        .into_iter()
+        .filter(|(home, ..)| !(cfg!(windows) && home.contains(['*', '?'])))
+    {
         write(
             &root,
             &format!("{home}/.gitconfig"),
@@ -624,7 +639,8 @@ fn a_user_s_home_in_a_condition() {
     let Some(home) = user::home_of(b"root") else {
         return;
     };
-    let home = path::realpath(&root, &home, Missing::Last).unwrap_or(home);
+    // As the system gives it: `~root` is not resolved (on macOS it is
+    // `/var/root`, below the link `/var`).
     let home = String::from_utf8(home).unwrap();
     let repo = |base: &str| RepoContext {
         git_dir: format!("{base}/x/.git").into_bytes(),

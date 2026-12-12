@@ -524,3 +524,31 @@ fn options_from_the_environment_read_the_global_file() {
         crate::config::PLATFORM_SYSTEM_CONFIG
     );
 }
+
+/// A value stepping out of a directory that is not there: git 2.56.1 on
+/// Linux resolves it step by step and finds no `<tmp>/nope`, so it takes
+/// nothing; Git for Windows takes `<tmp>/nope/../r` for `<tmp>/r` (the
+/// oracle's `safe_directory_that_does_not_match`), but nothing for a value
+/// that cannot be opened collapsed (`<tmp>/nope/../*`, or one ending in a
+/// missing part). Run for both platforms' rules here.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+)]
+fn a_value_through_a_missing_directory() {
+    let (_d, tmp) = repo();
+    let dir = [&tmp[..], b"/r"].concat();
+    let at = |tail: &str| [&tmp[..], tail.as_bytes()].concat();
+    for windows in [false, true] {
+        let takes = |value: &[u8]| matches_entry_as(&dir, &tmp, value, windows);
+        assert_eq!(takes(&at("/nope/../r")), windows, "{windows}");
+        assert!(takes(&at("/r/sub/../../r")), "{windows}");
+        assert!(takes(&at("/r")), "{windows}");
+        // Never trusting more than the steps would.
+        assert!(!takes(&at("/nope/../*")), "{windows}");
+        assert!(!takes(&at("/nope/../missing")), "{windows}");
+        assert!(!takes(&at("/r/../missing")), "{windows}");
+        assert!(!takes(&at("/r/sub/../*")), "{windows}");
+    }
+}
