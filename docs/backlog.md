@@ -5,6 +5,12 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Decisions for the owner
 
+- **Make `CI result` a required check?** `main` has no branch protection, and
+  every slice is pushed to it directly (AGENTS.md). A required status check on
+  `main` would refuse those pushes until a run passes on the commit, which a
+  direct push cannot have. Options: keep `main` unprotected and watch CI after
+  each push (today's practice), or protect `main`, move delivery to pull
+  requests, and require `CI result`.
 - **An org-wide error crate.** grft uses `thiserror` for now, as tmxr, krypt and
   hjkl do; hjkl and hrdr also use `anyhow`. The owner wants every kryptic-sh
   project reviewed for how it builds, renders and matches errors, to decide
@@ -21,17 +27,13 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
 
-- **Finish phase 07 slice 1's CI alignment.** A push to `main` (`5d5575e`) ran
-  every group and `CI result` passed with `t-suite` included; the weekly cron
-  with `cargo-audit` passed by hand; a docs-only pull request (#6) ran only
-  `select jobs` and `CI result`.
-  - **Still to see:** a crate-only pull request skipping `deny` and `audit`.
-    Then make `CI result` the required check in the branch protection rules (a
-    repo setting, not a file).
-  - **Coarse crate groups:** a change under any `crates/*` or `apps/*` selects
-    `rust`, `fuzz` and `oracle` alike; they are not narrowed to the crates they
-    depend on. Per-crate reverse-dependency selection would need
-    `cargo metadata`; not done, since every crate feeds `apps/grft`.
+- **A crate-only pull request has not run yet.** The `changes` selector was seen
+  on pushes to `main`, on a tag and on a docs-only pull request (#6); a pull
+  request touching only a crate should skip `deny` and `audit`.
+- **The CI selector's crate groups are coarse:** a change under any `crates/*`
+  or `apps/*` selects `rust`, `fuzz` and `oracle` alike; they are not narrowed
+  to the crates they depend on. Per-crate reverse-dependency selection would
+  need `cargo metadata`; not done, since every crate feeds `apps/grft`.
 
 ## Found, not fixed
 
@@ -204,28 +206,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Not set up yet
 
-- **The release pipeline has not run on a tag.** `build`, `smoke-cross` and
-  `package` already run on every push to main, so the archives, the cross smoke
-  runs and `cargo package --workspace --exclude grft-compat-oracle --locked` are
-  exercised before a tag. Only the secrets, the publish jobs, the channel pushes
-  (AUR, tap, bucket), the Alpine build and the crates.io upload wait for a tag
-  run. Checked locally: the YAML parses, every `needs` resolves,
-  `cargo publish --dry-run --workspace --locked` passes, the templates render
-  with no placeholder left, `makepkg --printsrcinfo` accepts the PKGBUILD, and
-  `publish-crates`' preflight reports a mismatch for `grft-core` and `grft` at
-  0.1.0 on today's tree and a match on the `v0.1.0` tree (the Cargo version that
-  packaged both was the one in use today; a different cargo's gzip could change
-  a checksum, which fails the preflight loudly rather than publishing). Before
-  the first tag:
-  - Cut a version above 0.1.0. `grft` and `grft-core` are on crates.io at 0.1.0
-    from the `v0.1.0` tree, which is other code, so a `v0.1.0` tag would fail
-    the preflight (nothing is uploaded) rather than half-publish. Prerelease and
-    build-metadata versions are refused by `build`.
-  - The `release` environment does not exist in the repository
-    (`gh api repos/kryptic-sh/grft/environments` lists none). Referencing it
-    from a job creates it with no protection rules; it should admit `v*` tags
-    only, as hrdr's does. The four secrets are org-level, so the environment
-    only adds that deployment rule.
 - **Release pipeline gaps, deliberate for now.** No `.deb` or `.rpm` (no channel
   consumes them), no Windows arm64 build (hrdr has none; gatr does), no
   completions or man page in the packages (grft has no `--completions` or

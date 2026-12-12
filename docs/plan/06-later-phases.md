@@ -21,4 +21,5 @@ it is under way; this file is deleted once all of them have.
   ([the oracle](../../crates/grft-compat-oracle/README.md)): submodules,
   worktrees, sparse checkout, notes, bisect, blame, grep, archive, filters and
   attributes, and the remaining plumbing.
-- **CI and release:** brought forward as [07](07-ci-and-release.md).
+- **CI and release:** done as phase 07: the release pipeline ships every `v*`
+  tag.
