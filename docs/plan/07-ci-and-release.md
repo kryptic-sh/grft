@@ -24,8 +24,10 @@ adapted to grft's crates and binary.
   rate-limit aware, failing on publish-list drift), `aur-bin`, `brew-tap`,
   `scoop-bucket`, `alpine`, and `tag-release-status`; the publishing jobs run in
   the `release` environment, whose secrets are set org-wide.
-- **Concurrency** cancels only a pull request's superseded run; the org cancels
-  every superseded run except a tag's.
+- **Concurrency** differs on purpose: the org cancels every superseded run
+  except a tag's, while grft cancels only a pull request's. Every push to `main`
+  runs to the end, so each pushed sha gets its own verdict, which the delivery
+  rules watch for. grft keeps its rule.
 - **The weekly cron** runs only `cargo-deny`; gatr's also runs `cargo-audit`.
 - **Workflows lack `permissions: contents: read`** at the top, which hrdr and
   hjkl set (the release jobs ask for `contents: write` themselves).
@@ -38,10 +40,10 @@ only takes the SHA pins and permissions.
 ## Slices
 
 1. **Alignment:** SHA-pin every action, Dependabot for `github-actions` only,
-   `permissions`, the org's concurrency rule, `cargo-audit` in the weekly cron,
-   and the `changes` selector with `scripts/ci-changes.sh` and `ci-result`
-   (closing the backlog's "Scope PR CI runs" entry). The oracle, `t-suite`,
-   `fuzz-replay` and Miri jobs join the groups the selector knows.
+   `permissions`, `cargo-audit` in the weekly cron, and the `changes` selector
+   with `scripts/ci-changes.sh` and `ci-result` (closing the backlog's "Scope PR
+   CI runs" entry). The oracle, `t-suite`, `fuzz-replay` and Miri jobs join the
+   groups the selector knows.
 2. **Release pipeline:** the jobs above, for the `grft` binary and every
    publishable crate, with each crate's manifest made publishable (description,
    license, repository, versions on internal path dependencies) and the test and
