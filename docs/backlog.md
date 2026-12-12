@@ -40,18 +40,11 @@ verified. Delete an entry when it ships; `git log` keeps the history.
      `include.rs`, the wildmatch module doc, an unasserted claim in
      `include/tests.rs`, the unchecked time bound and repeated test in the
      wildmatch fuzz target, and corpus cases for the blockers above.
-  4. Five Windows unit tests on `main` pin Linux values (see the next entry);
-     their fix can be made on `main` first.
+  4. Five Windows unit tests pinned Linux values; their fix is on `main`, so the
+     branch takes it with the merge.
   5. Then a full review loop until a round finds no blockers and no nits, the
      gate (fuzz crate and Miri included), and a merge of the branch into `main`
      (no force-push; rebase or merge as the owner prefers).
-- **Windows unit tests on `main` pin Linux values** (CI run for `4b2d53b`):
-  `discover::tests::core_worktree_is_relative_to_the_git_dir`,
-  `settings::tests::fsync_settings_warn_and_go_on`,
-  `a_directory_is_warned_about_and_fails_after`, `sizes_are_unsigned_64_bit` and
-  `values_git_accepts` expect Linux's message or limit where grft now follows
-  Git for Windows. Make each expect the platform's value. `main` is red on
-  `test windows-latest` until then.
 
 - **Reviews owed under the coder-reviewer rule (2026-11-28).** These went to
   `main` without a review that came back clean: the fixes after slice 4's final

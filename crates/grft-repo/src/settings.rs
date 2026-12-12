@@ -726,10 +726,10 @@ const fn is_fsync_blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
-/// The entry's value as git reads an unsigned size (`unsigned long`, 64
-/// bits where git was built for these probes): a number with an optional
-/// unit, refused when it has a `-` anywhere, and out of range past
-/// `u64::MAX`, the unit included.
+/// The entry's value as git reads an unsigned size (`unsigned long`): a
+/// number with an optional unit, refused when it has a `-` anywhere, and out
+/// of range when it, the unit included, overflows 64 bits or fails
+/// `fits_ulong`.
 fn size(entry: &Entry, name: &[u8]) -> Result<u64, ValueError> {
     let refuse = |reason| ValueError::Number {
         name: name.to_vec(),
@@ -917,13 +917,22 @@ mod tests {
 
     #[test]
     fn values_git_accepts() {
+        // Git for Windows reads sizes into a 32-bit `unsigned long`.
+        let pack_size = if cfg!(windows) {
+            "4294967295"
+        } else {
+            "99999999999"
+        };
+        let sizes = format!(
+            "[color]\n\tadvice = Auto\n[pack]\n\tpacksizelimit = {pack_size}\n[index]\n\tmaxpathlen = 1k\n"
+        );
         for config in [
             "[core]\n\tabbrev = auto\n\tabbrev = no\n\tabbrev =\n\tabbrev = 4\n",
             "[core]\n\tcheckstat = MINIMAL\n\tdisambiguate = Commit\n\tautocrlf = Input\n\tsafecrlf = WARN\n",
             "[core]\n\tcreateobject = link\n\tcommentchar = auto\n\tloosecompression = -1\n",
             "[core]\n\teol = maybe\n\tlogallrefupdates = maybe\n\tignorecase = -1\n",
             "[branch]\n\tautosetupmerge = inherit\n\tautosetuprebase = remote\n[push]\n\tdefault = tracking\n",
-            "[color]\n\tadvice = Auto\n[pack]\n\tpacksizelimit = 99999999999\n[index]\n\tmaxpathlen = 1k\n",
+            &sizes,
             "[advice]\n\tnoSuchAdvice = maybe\n\tstatusAheadBehind = maybe\n",
         ] {
             let (result, warnings) = read(config);
@@ -992,16 +1001,26 @@ mod tests {
             read("[core]\n\tfsyncmethod = Batch\n\tfsyncobjectfiles\n\tfsync = x\n");
         assert!(result.is_ok());
         let warnings: Vec<_> = warnings.iter().map(ToString::to_string).collect();
-        assert_eq!(
-            warnings,
-            [
-                "ignoring unknown core.fsyncMethod value 'Batch'",
+        // Git for Windows does not warn that core.fsyncObjectFiles is
+        // deprecated.
+        let mut expected = vec![
+            "ignoring unknown core.fsyncMethod value 'Batch'",
+            "ignoring unknown core.fsync component 'x'",
+        ];
+        if !cfg!(windows) {
+            expected.insert(
+                1,
                 "core.fsyncObjectFiles is deprecated; use core.fsync instead",
-                "ignoring unknown core.fsync component 'x'",
-            ]
-        );
+            );
+        }
+        assert_eq!(warnings, expected);
         let (result, warnings) = read("[core]\n\tfsyncobjectfiles = maybe\n");
-        assert_eq!(warnings, [Warning::FsyncObjectFilesDeprecated]);
+        let deprecated: &[Warning] = if cfg!(windows) {
+            &[]
+        } else {
+            &[Warning::FsyncObjectFilesDeprecated]
+        };
+        assert_eq!(warnings, deprecated);
         assert_eq!(
             result.unwrap_err().to_string(),
             "bad boolean config value 'maybe' for 'core.fsyncobjectfiles'"
@@ -1010,7 +1029,8 @@ mod tests {
 
     /// git 2.56.1, with `.git/config` a directory (`rm .git/config &&
     /// mkdir .git/config && git rev-parse`) or unreadable (`chmod 000
-    /// .git/config`).
+    /// .git/config`). Git for Windows, which cannot open a directory,
+    /// says `Permission denied` for it.
     #[test]
     fn a_directory_is_warned_about_and_fails_after() {
         let mut reader = Reader::default();
@@ -1018,9 +1038,14 @@ mod tests {
         reader
             .read(ConfigFile::Directory, b"config", &mut warnings)
             .unwrap();
+        let reason = if cfg!(windows) {
+            "Permission denied"
+        } else {
+            "Is a directory"
+        };
         assert_eq!(
             warnings[0].to_string(),
-            "unable to access 'config': Is a directory"
+            format!("unable to access 'config': {reason}")
         );
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         let err = Reader::default()
@@ -1085,40 +1110,49 @@ mod tests {
         );
     }
 
-    /// git takes sizes as unsigned 64-bit numbers. After
+    /// git takes sizes as `unsigned long`. On Unix that is 64 bits: after
     ///
     /// ```text
     /// git init -q r && printf '[core]\n\tpackedGitLimit = 18446744073709551615\n' >>r/.git/config
     /// ```
     ///
     /// `git -C r rev-parse --git-dir` prints `.git`; one more is out of
-    /// range, and `8589934592g` (2^63) is taken.
+    /// range, and `8589934592g` (2^63) is taken. Git for Windows'
+    /// `unsigned long` is 32 bits, and grft follows it there (`fits_ulong`):
+    /// `4294967295` is taken and `4294967296` is out of range.
     #[test]
-    fn sizes_are_unsigned_64_bit() {
+    fn sizes_are_unsigned_longs() {
+        let (taken, too_big): (&[&str], &[&str]) = if cfg!(windows) {
+            (
+                &["4294967295", "0xffffffff", "3g", "0x10k"],
+                &["4294967296", "4g", "18446744073709551616", "17179869184g"],
+            )
+        } else {
+            (
+                &[
+                    "9223372036854775808",
+                    "18446744073709551615",
+                    "8589934592g",
+                    "0x10k",
+                ],
+                &["18446744073709551616", "17179869184g"],
+            )
+        };
         for key in ["core.packedGitLimit", "pack.packSizeLimit"] {
             let (section, name) = key.split_once('.').unwrap();
             let config = |value: &str| format!("[{section}]\n\t{name} = {value}\n");
-            for taken in [
-                "9223372036854775808",
-                "18446744073709551615",
-                "8589934592g",
-                "0x10k",
-            ] {
-                assert!(read(&config(taken)).0.is_ok(), "{key} = {taken}");
+            for value in taken {
+                assert!(read(&config(value)).0.is_ok(), "{key} = {value}");
             }
             let lower = key.to_ascii_lowercase();
-            assert_eq!(
-                refusal(&config("18446744073709551616")).1,
-                format!(
-                    "bad numeric config value '18446744073709551616' for '{lower}' in file .git/config: out of range"
-                )
-            );
-            assert_eq!(
-                refusal(&config("17179869184g")).1,
-                format!(
-                    "bad numeric config value '17179869184g' for '{lower}' in file .git/config: out of range"
-                )
-            );
+            for value in too_big {
+                assert_eq!(
+                    refusal(&config(value)).1,
+                    format!(
+                        "bad numeric config value '{value}' for '{lower}' in file .git/config: out of range"
+                    )
+                );
+            }
             assert_eq!(
                 refusal(&config("16777215t")).1,
                 format!(
@@ -1126,10 +1160,23 @@ mod tests {
                 )
             );
         }
-        assert_eq!(
-            refusal("[index]\n\tmaxpathlen = 18446744073709551615\n").0,
-            ["value for 'index.maxpathlen' exceeds maximum of 2147483647"]
-        );
+        // index.maxpathlen is a size too, so on Windows this is out of
+        // range before its own maximum is checked.
+        let max_path = "18446744073709551615";
+        let refused = refusal(&format!("[index]\n\tmaxpathlen = {max_path}\n"));
+        if cfg!(windows) {
+            assert_eq!(
+                refused.1,
+                format!(
+                    "bad numeric config value '{max_path}' for 'index.maxpathlen' in file .git/config: out of range"
+                )
+            );
+        } else {
+            assert_eq!(
+                refused.0,
+                ["value for 'index.maxpathlen' exceeds maximum of 2147483647"]
+            );
+        }
     }
 
     /// `git init -q r && printf '[core]\n\tuntrackedCache\n' >>r/.git/config

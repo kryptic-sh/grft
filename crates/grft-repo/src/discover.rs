@@ -1065,7 +1065,8 @@ mod tests {
     /// A relative core.worktree is entered from the git dir: `git init -q
     /// r && git -C r config core.worktree inner && git -C r rev-parse` dies
     /// with this until `r/.git/inner` exists; `printf '[core]\n\tworktree
-    /// =\n' >>r/.git/config` gives the empty one.
+    /// =\n' >>r/.git/config` gives the empty one, which Git for Windows
+    /// refuses as `Invalid argument`.
     #[test]
     fn core_worktree_is_relative_to_the_git_dir() {
         let (dir, root) = hand_made("[core]\n\trepositoryformatversion = 0\n\tworktree = inner\n");
@@ -1085,10 +1086,12 @@ mod tests {
 
         let (_d, root) = hand_made("[core]\n\trepositoryformatversion = 0\n\tworktree =\n");
         let err = discover(&options(&root)).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "cannot chdir to '': No such file or directory"
-        );
+        let reason = if cfg!(windows) {
+            "Invalid argument"
+        } else {
+            "No such file or directory"
+        };
+        assert_eq!(err.to_string(), format!("cannot chdir to '': {reason}"));
     }
 
     /// The precedence git 2.56.1 shows with `git rev-parse --show-toplevel
