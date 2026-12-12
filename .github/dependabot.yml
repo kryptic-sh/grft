@@ -1,34 +1,14 @@
+# Dependabot's `github-actions` ecosystem refreshes SHA-pinned `uses:`
+# references across `.github/workflows/*.yml`. Cargo dependencies are not
+# covered: they are brought up to date at release cuts instead.
 version: 2
 updates:
-  - package-ecosystem: cargo
-    directory: /
+  - package-ecosystem: 'github-actions'
+    directory: '/'
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 10
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:00'
+      timezone: 'UTC'
     commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - rust
-    groups:
-      patch:
-        update-types:
-          - patch
-      minor:
-        update-types:
-          - minor
-
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: ci
-      include: scope
-    labels:
-      - dependencies
-      - github-actions
+      prefix: 'ci'

@@ -1,8 +1,9 @@
 name: CI
 
 # fmt, clippy, tests and a smoke run on Linux, macOS and Windows, plus
-# dependency hygiene and the git compatibility oracle against a pinned git. The release build and publish jobs other kryptic-sh
-# projects run are not adopted yet; see docs/plan/.
+# dependency hygiene and the git compatibility oracle against a pinned git.
+# The release build and publish jobs other kryptic-sh projects run are not
+# adopted yet; see docs/plan/.
 
 on:
   pull_request:
@@ -10,6 +11,9 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,12 +29,70 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request runs only the job groups its changed files need
+  # (scripts/ci-changes.sh decides); every other event runs everything. A job
+  # this skips reports as skipped, so `ci-result` is the one check that says
+  # whether a run passed.
+  changes:
+    name: select jobs
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      deps: ${{ steps.select.outputs.deps }}
+      fuzz: ${{ steps.select.outputs.fuzz }}
+      oracle: ${{ steps.select.outputs.oracle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: select
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # A pull request checks out its merge commit, whose first parent
+            # is the base branch: the diff is exactly what the merge brings in.
+            # --no-renames lists a moved file's old path too, so moving one
+            # out of a crate still selects that crate's jobs. -z keeps a path
+            # with non-ASCII bytes unquoted.
+            git diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+            bash scripts/ci-changes.sh < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/selected"
+          else
+            : > "$RUNNER_TEMP/changed"
+            printf 'rust=true\ndeps=true\nfuzz=true\noracle=true\n' > "$RUNNER_TEMP/selected"
+          fi
+          cat "$RUNNER_TEMP/selected" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Job groups for this $GITHUB_EVENT_NAME run"
+            echo
+            echo '- `rust` (rustfmt, clippy, rustdoc, machete, miri, test, smoke):' \
+              "$(sed -n 's/^rust=//p' "$RUNNER_TEMP/selected")"
+            echo '- `deps` (cargo-deny, cargo-audit):' \
+              "$(sed -n 's/^deps=//p' "$RUNNER_TEMP/selected")"
+            echo '- `fuzz` (fuzz targets replay):' \
+              "$(sed -n 's/^fuzz=//p' "$RUNNER_TEMP/selected")"
+            echo '- `oracle` (git compatibility oracle, ownership check):' \
+              "$(sed -n 's/^oracle=//p' "$RUNNER_TEMP/selected")"
+            if [ -s "$RUNNER_TEMP/changed" ]; then
+              echo
+              echo 'Selected from these changed files:'
+              echo
+              tr '\0' '\n' < "$RUNNER_TEMP/changed" | sed 's/^/- `/; s/$/`/'
+            elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+              echo
+              echo 'Not a pull request, so every group runs.'
+            else
+              echo
+              echo 'The pull request changes no file, so no group runs.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
   fmt:
     name: rustfmt
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           components: rustfmt
@@ -40,65 +102,75 @@ jobs:
 
   clippy:
     name: clippy ${{ matrix.os }}
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           components: clippy
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run:
           cargo clippy --workspace --all-targets --all-features --locked -- -D
           warnings
 
   docs:
     name: rustdoc
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     env:
       RUSTDOCFLAGS: '-D warnings'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo doc --workspace --no-deps --all-features --locked
 
   machete:
     name: cargo-machete (unused deps)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-machete
       - run: cargo machete
 
   deny:
     name: cargo-deny
+    needs: [changes]
+    if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny
       - run: cargo deny --all-features check
 
   audit:
     name: cargo-audit
+    needs: [changes]
+    if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-audit
       # Plain `cargo audit` fails only on real vulnerabilities; unmaintained /
@@ -110,16 +182,18 @@ jobs:
   # so a crash a fuzzer found stays fixed. The fuzzing is fuzz.yml.
   fuzz-replay:
     name: fuzz targets replay
+    needs: [changes]
+    if: needs.changes.outputs.fuzz == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           components: clippy, rustfmt
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
@@ -134,34 +208,40 @@ jobs:
   # are ignored under Miri, each saying why.
   miri:
     name: miri grft-repo
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: nightly
           components: miri
           cache: false
       - run: rustup update --no-self-update nightly
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo +nightly miri test -p grft-repo
 
   test:
     name: test ${{ matrix.os }}
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@nextest
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: nextest
       - run:
           cargo nextest run --workspace --all-features --locked --no-fail-fast
           --no-tests=warn
@@ -169,19 +249,21 @@ jobs:
 
   smoke:
     name: build + smoke ${{ matrix.os }}
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked -p grft
       - run: cargo run --locked -p grft -- --version
 
@@ -190,6 +272,8 @@ jobs:
   # Windows' own 2.56.1 build (MinGit), the git Windows users run.
   oracle:
     name: git compatibility oracle ${{ matrix.os }}
+    needs: [changes]
+    if: needs.changes.outputs.oracle == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -205,13 +289,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -222,7 +306,7 @@ jobs:
       - name: Restore git ${{ env.GIT_VERSION }}
         id: git-cache
         if: runner.os != 'Windows'
-        uses: actions/cache@v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/git
           key:
@@ -279,6 +363,8 @@ jobs:
   # an elevated administrator's files are) must be taken.
   ownership:
     name: ownership check against git ${{ matrix.os }}
+    needs: [changes]
+    if: needs.changes.outputs.oracle == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -292,13 +378,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -309,7 +395,7 @@ jobs:
       - name: Restore git ${{ env.GIT_VERSION }}
         id: git-cache
         if: runner.os != 'Windows'
-        uses: actions/cache@v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/git
           key:
@@ -489,6 +575,7 @@ jobs:
   # so it runs for main and by hand, never for pull requests.
   t-suite:
     name: git t/ suite against grft
+    needs: [changes]
     if:
       github.event_name == 'workflow_dispatch' || github.event_name == 'push' &&
       github.ref == 'refs/heads/main'
@@ -506,13 +593,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
           cache: false
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -640,3 +727,39 @@ jobs:
             echo "::error::no test ran, so the suite did not run"
             exit 1
           fi
+
+  # The one check to require. A job the `changes` selector left out reports as
+  # skipped, which is not a failure, so a run passes when every job below
+  # succeeded or was skipped by design (t-suite is, on pull requests), and the
+  # selector itself succeeded (a selector failure skips everything).
+  ci-result:
+    name: CI result
+    needs:
+      [
+        changes,
+        fmt,
+        clippy,
+        docs,
+        machete,
+        deny,
+        audit,
+        fuzz-replay,
+        miri,
+        test,
+        smoke,
+        oracle,
+        ownership,
+        t-suite,
+      ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if ! echo "$NEEDS" | jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' >/dev/null; then
+            echo "A required check failed or was cancelled"
+            exit 1
+          fi
+          echo "Every selected check passed"

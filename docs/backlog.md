@@ -21,6 +21,21 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **`grft --exec-path` leans on an installed git** until grft has an exec dir of
   its own; see "Decisions" in `docs/plan/01-overview.md`.
 
+- **Finish phase 07 slice 1's CI alignment.** The selector, `ci-result`, SHA
+  pins and `permissions` have not run on a real runner; `actionlint` was not
+  installed, so only a YAML parse and the selector script's own path lists were
+  checked locally.
+  - **Verify on the first runs:** a push to `main` runs every group and
+    `ci-result` passes with `t-suite` included; a docs-only pull request runs
+    only `changes` and `ci-result`; a crate-only pull request skips `deny` and
+    `audit`; `HEAD^1` in `changes` is the base on a pull request checkout with
+    `fetch-depth: 2`. Then make `CI result` the required check in the branch
+    protection rules (a repo setting, not a file).
+  - **Coarse crate groups:** a change under any `crates/*` or `apps/*` selects
+    `rust`, `fuzz` and `oracle` alike; they are not narrowed to the crates they
+    depend on. Per-crate reverse-dependency selection would need
+    `cargo metadata`; not done, since every crate feeds `apps/grft`.
+
 ## Found, not fixed
 
 - **`--exec-path=<dir>`**, git's global option that sets the exec path for the
@@ -90,32 +105,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   sanitising (control characters as `?`) is matched.
 - **`rev-parse --local-env-vars`, `--sq-quote` and `--parseopt`** are not
   implemented; they fall through to "not implemented" before setup.
-
-## Scope PR CI runs to the jobs a change needs (asked by the owner, 2026-11-28)
-
-A pull request runs every CI job, whatever files it touches. Run only the jobs
-whose inputs changed, judged from the PR's changed files. Not started.
-
-- **What exists:** three workflows, none filtering by path. `ci.yml` runs on
-  pull requests, pushes to `main`, `v*` tags and by hand: `fmt`, `clippy`,
-  `test` and `smoke` on Linux, macOS and Windows, `docs`, `machete`, `deny`,
-  `audit`, `fuzz-replay`, the `oracle` on all three platforms, and `t-suite`
-  (git's own test suite; already limited by `if:` to pushes to `main` and manual
-  runs). `fuzz.yml` runs on pushes to `main`, nightly and by hand; `cron.yml`
-  weekly and by hand.
-- **How, without a new dependency:** a first job lists the PR's changed files
-  against its base (`git diff --name-only`) and maps them to the jobs that need
-  them, and the other jobs read its outputs in their `if:`. Changes to
-  `.github/`, the lockfile or the toolchain pin select everything; in a Cargo
-  workspace a changed crate selects its reverse dependencies too (here every
-  `crates/*` feeds `apps/grft`, the oracle and `fuzz/`, whose own lockfile and
-  workspace count as an input). A path-filter action such as
-  `dorny/paths-filter` would be a new dependency, which is the owner's call.
-- **Keep:** pushes to the default branch, tags and scheduled runs still run
-  everything. A skipped job says why in the run summary rather than passing
-  silently, and since a job skipped by `if:` reports as skipped, required checks
-  and any release job's `needs` must tolerate it; one summary job to require is
-  the usual answer.
 
 - **Every command spawns `git var` when `GRFT_GIT` is set** and no variable
   decides the system config file: grft has no install prefix of its own, so it
