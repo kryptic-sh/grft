@@ -233,8 +233,8 @@ jobs:
           gh release download "v$GIT_VERSION.windows.1" -R git-for-windows/git \
             -p "MinGit-$GIT_VERSION-64-bit.zip" -O "$RUNNER_TEMP/mingit.zip"
           echo "$MINGIT_SHA256  $RUNNER_TEMP/mingit.zip" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/git"
-          unzip -q "$RUNNER_TEMP/mingit.zip" -d "$RUNNER_TEMP/git"
+          # The image's Git Bash has no unzip.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$RUNNER_TEMP/mingit.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/git")'"
           echo "GIT_BIN=$(cygpath -w "$RUNNER_TEMP/git/cmd/git.exe")" >> "$GITHUB_ENV"
           echo "GRFT_BIN=$(cygpath -w "$GITHUB_WORKSPACE/target/debug/grft.exe")" >> "$GITHUB_ENV"
       - name: Check it is that git
