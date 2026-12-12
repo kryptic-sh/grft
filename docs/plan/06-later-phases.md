@@ -17,9 +17,8 @@ it is under way; this file is deleted once all of them have.
   `receive-pack`), shallow and partial clones, bundles.
 - **Maintenance:** `gc`, `repack`, `prune`, `fsck`, `maintenance`, commit-graph
   and multi-pack-index writing.
-- **Everything else** in the command inventory ([the oracle](../../crates/grft-compat-oracle/README.md)):
-  submodules, worktrees, sparse checkout, notes, bisect, blame, grep, archive,
-  filters and attributes, and the remaining plumbing.
-- **CI and release:** the release pipeline the other kryptic-sh projects run
-  (release binaries, a GitHub Release, crates.io, and the AUR, Homebrew, Scoop
-  and Alpine channels), adopted for the first release worth shipping.
+- **Everything else** in the command inventory
+  ([the oracle](../../crates/grft-compat-oracle/README.md)): submodules,
+  worktrees, sparse checkout, notes, bisect, blame, grep, archive, filters and
+  attributes, and the remaining plumbing.
+- **CI and release:** brought forward as [07](07-ci-and-release.md).
