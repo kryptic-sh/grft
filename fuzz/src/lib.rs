@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use grft_config::command_line::{command_line as read_command_line, push_parameter};
-use grft_config::{ConfigFile, ParseError, Parser, parse_key};
+use grft_config::{ConfigFile, Entry, ParseError, Parser, parse_key};
 use grft_hash::{ObjectFormat, ObjectId, ObjectIdError};
 use grft_repo::gitfile::{GitfileSyntax, parse_commondir, parse_gitfile};
 use grft_repo::safe::{Interpolation, bare_allowed, safe_directory_values, shell_word};
@@ -40,8 +40,8 @@ const LOOKUPS_CHECKED: usize = 64;
 /// reading agreeing with it. What parses holds no NUL (git's names and
 /// values are C strings), lies on lines that never go back, splits back
 /// into its section, subsection and variable name, gives a value or an
-/// error for every typed reading, and is found by its own name, but for
-/// case.
+/// error for every typed reading, and is found by its own name, which is
+/// the name it is stored under.
 pub fn config_file(data: &[u8]) {
     let path = Path::new("fuzz");
     let mut walked = Vec::new();
@@ -93,10 +93,12 @@ pub fn config_file(data: &[u8]) {
         {
             let _ = err.to_string();
         }
-        if i < LOOKUPS_CHECKED
-            && let Some(found) = file.get(&name)
-        {
-            assert!(found.name().eq_ignore_ascii_case(&name), "{entry:?}");
+        // A name git would refuse as a key (an entry before any section,
+        // say) is looked up by nothing; every other is found, and what is
+        // found is stored under that same normalised name.
+        if i < LOOKUPS_CHECKED && parse_key(&name).is_ok() {
+            let found = file.get(&name);
+            assert_eq!(found.map(Entry::name), Some(name.clone()), "{entry:?}");
         }
     }
 }

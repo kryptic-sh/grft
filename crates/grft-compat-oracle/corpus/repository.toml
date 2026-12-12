@@ -545,6 +545,46 @@ run = [
   "-C b9 rev-parse --git-dir",
 ]
 
+# git reads integers as the C library it was built with does, and C23's
+# `strtoimax` takes a `0b` prefix in base 0: glibc 2.38 and later does, so
+# git on Linux reads `0b101` as 5, where Git for Windows and macOS are not
+# known to. Whether git reads it is fixed when git is compiled, not by the
+# glibc it runs on: a Linux git built against an older glibc (Debian 12,
+# Ubuntu 22.04, RHEL 9) does not, where grft on linux-gnu always does. No
+# `platforms` limit: each platform's oracle run compares grft with that
+# platform's git, whichever way it reads these.
+[[cases]]
+name = "binary_integers_as_the_c_library_reads_them"
+setup = [
+  "init -q a",
+  "init -q b",
+  "init -q c",
+  "init -q d",
+  "init -q e",
+  "init -q f",
+  "init -q g",
+  "init -q h",
+  { write = "a/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = 0b101\n" },
+  { write = "b/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = -0b11\n" },
+  { write = "c/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = 0b1k\n" },
+  { write = "d/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = 0b2\n" },
+  { write = "e/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tfilemode = 0b1\n" },
+  { write = "f/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tpackedgitlimit = 0B1k\n[pack]\n\tcompression = 0b\n" },
+  { write = "g/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tpackedgitlimit = 99999999999999999999-\n" },
+  { write = "h/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcompression = 9223372036854775808x\n" },
+]
+checks = ["stdout", "stderr", "status"]
+run = [
+  "-C a rev-parse --git-dir",
+  "-C b rev-parse --git-dir",
+  "-C c rev-parse --git-dir",
+  "-C d rev-parse --git-dir",
+  "-C e rev-parse --git-dir",
+  "-C f rev-parse --git-dir",
+  "-C g rev-parse --git-dir",
+  "-C h rev-parse --git-dir",
+]
+
 # Keys git warns about and goes on.
 [[cases]]
 name = "config_warnings_after_setup"

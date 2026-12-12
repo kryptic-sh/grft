@@ -155,7 +155,8 @@ pub(crate) fn installed_git(
 }
 
 /// Run `git <args>` with exactly the variables `vars` (and the guard), in
-/// `env`'s working directory, and return its line.
+/// `env`'s working directory (or, when that cannot be read, the directory
+/// `git` is installed in), and return its line.
 pub(crate) fn run_git(
     git: &Path,
     args: &[&str],

@@ -766,7 +766,7 @@ fn size(entry: &Entry, name: &[u8]) -> Result<u64, ValueError> {
         reason,
     };
     match entry.value() {
-        Some(value) if !value.contains(&b'-') => parse_unsigned(value)
+        Some(value) => grft_config::parse_uint(value)
             .and_then(|n| {
                 if fits_ulong(n) {
                     Ok(n)
@@ -775,7 +775,7 @@ fn size(entry: &Entry, name: &[u8]) -> Result<u64, ValueError> {
                 }
             })
             .map_err(refuse),
-        _ => Err(refuse(NumberReason::InvalidUnit)),
+        None => Err(refuse(NumberReason::InvalidUnit)),
     }
 }
 
@@ -783,48 +783,6 @@ fn size(entry: &Entry, name: &[u8]) -> Result<u64, ValueError> {
 /// 32 bits on Windows (LLP64), 64 elsewhere.
 fn fits_ulong(n: u64) -> bool {
     !cfg!(windows) || u32::try_from(n).is_ok()
-}
-
-/// `value` as C's `strtoumax` reads it in base 0, as git reads an
-/// unsigned number: leading whitespace, an optional `+`, `0x` for hex, a
-/// leading `0` for octal, else decimal; then one of the units `k`, `m`,
-/// `g` in either case, and nothing else. This is `grft_config`'s signed
-/// reading (`Entry::int64`) for the unsigned range, which grft-config does
-/// not offer (`docs/backlog.md`).
-fn parse_unsigned(value: &[u8]) -> Result<u64, NumberReason> {
-    let blanks = value
-        .iter()
-        .take_while(|&&c| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
-        .count();
-    let rest = &value[blanks..];
-    let rest = rest.strip_prefix(b"+").unwrap_or(rest);
-    let (radix, digits) = match rest {
-        [b'0', b'x' | b'X', ..] => (16, &rest[2..]),
-        [b'0', ..] => (8, rest),
-        _ => (10, rest),
-    };
-    let len = digits
-        .iter()
-        .take_while(|&&c| char::from(c).is_digit(radix))
-        .count();
-    if len == 0 {
-        return Err(NumberReason::InvalidUnit);
-    }
-    let number = digits[..len]
-        .iter()
-        .try_fold(0u64, |n, &c| {
-            n.checked_mul(u64::from(radix))?
-                .checked_add(u64::from(char::from(c).to_digit(radix)?))
-        })
-        .ok_or(NumberReason::OutOfRange)?;
-    let factor: u64 = match &digits[len..] {
-        [] => 1,
-        [k] if k.eq_ignore_ascii_case(&b'k') => 1 << 10,
-        [m] if m.eq_ignore_ascii_case(&b'm') => 1 << 20,
-        [g] if g.eq_ignore_ascii_case(&b'g') => 1 << 30,
-        _ => return Err(NumberReason::InvalidUnit),
-    };
-    number.checked_mul(factor).ok_or(NumberReason::OutOfRange)
 }
 
 #[cfg(test)]

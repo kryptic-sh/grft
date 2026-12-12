@@ -48,10 +48,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   case and the subsection exactly. Typed values: `Entry::bool`
   (`true`/`yes`/`on`, `false`/`no`/`off`, empty, bare, or an integer),
   `Entry::int` (`i32`) and `Entry::int64` (with `k`/`m`/`g` units, hex and octal
-  as git reads them), and `ConfigFile::get_bool`/`get_int`/ `get_int64`, which
-  read a key's last value only, as git's lookups do. A bad value is a
-  `ValueError` (`Bool`, or `Number` with a `NumberReason` of `OutOfRange` or
-  `InvalidUnit`) whose message is git's.
+  as git reads them, and binary `0b` where git's C library does: on Linux with
+  glibc, not on Windows or macOS), `parse_uint` for unsigned sizes, and
+  `ConfigFile::get_bool`/`get_int`/`get_int64`, which read a key's last value
+  only, as git's lookups do. A bad value is a `ValueError` (`Bool`, or `Number`
+  with a `NumberReason` of `OutOfRange` or `InvalidUnit`) whose message is
+  git's.
 - `grft_core::exec_path`: `exec_path()` and its `ExecPathError`, with the
   variable names `GIT_EXEC_PATH`, `GRFT_GIT` and `GRFT_FINDING_EXEC_PATH`. grft
   sets the last on the git it runs and fails when it finds it set, so a

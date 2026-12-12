@@ -186,9 +186,10 @@ impl Entry {
     }
 
     /// The value as git reads an `int`: C's `strtoimax` in base 0 (decimal,
-    /// `0x` hex or `0` octal, after optional whitespace and sign), then an
-    /// optional `k`, `m` or `g` in either case, multiplying by 1024, 1024²
-    /// or 1024³, the result within `i32`. No `=` is not a number.
+    /// `0x` hex, `0b` binary where git's C library reads it, or `0` octal,
+    /// after optional whitespace and sign), then an optional `k`, `m` or `g`
+    /// in either case, multiplying by 1024, 1024² or 1024³, the result
+    /// within `i32`. No `=` is not a number.
     pub fn int(&self) -> Result<i32, ValueError> {
         let n = self.int64()?;
         i32::try_from(n).map_err(|_| self.number_error(NumberReason::OutOfRange))

@@ -35,6 +35,13 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Found, not fixed
 
+- **`0b` integers follow the build, not the platform.** grft reads a `0b` prefix
+  in config integers on linux-gnu (`READS_BINARY` in
+  `grft-config/src/value.rs`), but git reads it only when it was compiled
+  against glibc 2.38 or later. A Linux git built against an older glibc (Debian
+  12, Ubuntu 22.04, RHEL 9) refuses it, and grft then differs. Reading git's
+  build is not possible from a library; decide whether to expose a switch.
+  Unverified: what Git for Windows, macOS and musl do (the CI oracle shows it).
 - **`--exec-path=<dir>`**, git's global option that sets the exec path for the
   command that follows, is not implemented; it falls through to "not
   implemented".
@@ -45,12 +52,13 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   which grft does not answer, so the CI job sets `GIT_TEST_DEFAULT_HASH=sha1`;
   drop that once `--build-options` matches git.
 
-- **git accepts some over-long object IDs.** git 2.56.1 resolves a 41- or
-  42-digit SHA-1 ID whose extra digits are zeros (`ce01…464a0` names the same
-  blob), and refuses other extra digits. Seen with `cat-file -t`; likely the
-  short-ID lookup comparing against a zero-padded ID. `ObjectId::from_hex` stays
-  strict, as git's full-ID parser is; the revision slice (04, slice 9) must
-  match the lookup's behaviour.
+- **git accepts some over-long object IDs.** git 2.56.1 resolves a SHA-1 ID of
+  41 up to 64 digits whose extra digits are zeros (`ce01…464a0` names the same
+  blob; 65 digits is "Not a valid object name"), and refuses other extra digits.
+  A SHA-256 ID takes no padding: 65 digits already fails. Seen with
+  `cat-file -t`; likely the short-ID lookup comparing against a zero-padded ID.
+  `ObjectId::from_hex` stays strict, as git's full-ID parser is; the revision
+  slice (04, slice 9) must match the lookup's behaviour.
 - **`grft-hash` waits on `sha1-checked` 0.11.** Its 0.11 is a release candidate
   only; 0.10.0 uses `digest` 0.10, so `sha2` stays on 0.10.x to share one
   `digest`. Move both when `sha1-checked` 0.11 is stable.
@@ -79,11 +87,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   `core.ignorecase`, Unicode precomposition of the prefix on macOS
   (`core.precomposeUnicode`), and `-C` into a directory without execute
   permission succeeding.
-- **`grft-repo` holds a second copy of grft-config's integer rules.**
-  `settings::parse_unsigned` reads unsigned sizes (`core.packedgitlimit` and the
-  like, which git reads as unsigned long) by repeating grft-config's signed
-  reader for the unsigned range, because grft-config has no unsigned reading.
-  Move it into grft-config beside `int64`, so a fix lands once.
 - **Environment booleans parse through a one-line config.**
   `GIT_DISCOVERY_ACROSS_FILESYSTEM` and `GIT_IMPLICIT_WORK_TREE` are read by
   wrapping the value in a config entry, because `grft-config` exports no bare
