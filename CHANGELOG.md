@@ -6,8 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-12
+
 ### Added
 
+- Release binaries for seven targets (Linux gnu and musl on x86_64 and aarch64,
+  Windows x86_64, macOS on Apple silicon and Intel), built when a `v*` tag is
+  pushed and published on its GitHub Release as `.tar.gz` archives (`.zip` on
+  Windows) with a `.sha256` file each, and packages for the AUR (`grft-bin`,
+  x86_64 and aarch64), the kryptic-sh Homebrew tap (macOS), the Scoop bucket
+  (Windows) and Alpine (x86_64, as an `.apk` on the release). Each installs the
+  binary as `grft`, never as `git`, so none shadows the git on the system.
 - `grft --exec-path` prints git's exec path, as git does: `GIT_EXEC_PATH` when
   it is set and not empty, else the exec path of the git named by the absolute
   path in `GRFT_GIT`, since grft has no helper programs of its own yet. grft
@@ -85,7 +94,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `-C` to a directory that is not there is
   `fatal: cannot change to '<path>': <reason>` with exit code 128. An option git
   does not know is git's `unknown option: <option>` with its usage and exit code
-  129; git's other global options are not implemented yet.
+  129; git's other global options (`-c` apart, below) are not implemented yet.
 - `grft rev-parse` answers git's questions about the repository, several in one
   call and in order, as git prints them: `--git-dir`, `--absolute-git-dir`,
   `--git-common-dir`, `--show-toplevel`, `--show-prefix`, `--show-cdup`,
@@ -175,15 +184,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Invalid argument`; and a config file that is a directory is warned about as
   `Permission denied` and fails as a directory does elsewhere. The error enums
   are `#[non_exhaustive]`.
-- Fuzz targets `gitfile` (`grft_repo::gitfile::parse_gitfile` and
-  `parse_commondir`), `repository_format` (`Format::read`) and
-  `repository_settings` (`grft_repo::settings::check_config`), with seeds.
-- `grft-compat-oracle` cases take `platforms` (`unix`, `windows`) for a setup
-  only some platforms can make, `cwd`, the directory their commands run in,
-  relative to the work directory; `run_env`, variables for the commands under
-  test only (not setup, nor the git that reads the state back); and `{work}`,
-  naming the work directory, in `env` and `run_env` values and in the words of
-  `setup` and `run` command lines.
 - git's protected configuration, read as git 2.56.1 reads it
   (`grft_repo::config`): the system file (`GIT_CONFIG_SYSTEM`, none with
   `GIT_CONFIG_NOSYSTEM` true or an empty `GIT_CONFIG_SYSTEM`, else the installed
@@ -283,10 +283,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repository around it is read; a grft run with `GRFT_FINDING_EXEC_PATH` set
   asks for no system file rather than failing, so only `--exec-path` refuses for
   it.
-- Fuzz targets `command_line` (`GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS`,
-  written back with `-c`'s quoting and read again) and `safe_directory`
-  (`safe::safe_directory_values`, `shell_word`, `bare_allowed`) and `wildmatch`
-  (`grft_config::wildmatch`), with seeds.
 - `include.path` and `includeIf.<condition>.path` in every config git reads,
   before setup, for `safe.*` and after setup (`grft_repo::include`): an included
   file's entries come in place, in the including file's scope; its path has `~`,
@@ -335,5 +331,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   release grft is compatible with. `grft_core::GIT_VERSION` names that release
   and `grft_core::version_line()` builds the line.
 
-[Unreleased]: https://github.com/kryptic-sh/grft/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kryptic-sh/grft/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/kryptic-sh/grft/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kryptic-sh/grft/releases/tag/v0.1.0

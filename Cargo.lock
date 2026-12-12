@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "grft"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grft-command",
  "grft-core",
@@ -105,14 +105,14 @@ dependencies = [
 
 [[package]]
 name = "grft-command"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grft-core",
 ]
 
 [[package]]
 name = "grft-compat-oracle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grft-core",
  "serde",
@@ -122,14 +122,14 @@ dependencies = [
 
 [[package]]
 name = "grft-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "grft-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grft-config",
  "grft-hash",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "grft-hash"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sha1-checked",
  "sha2",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "grft-repo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "grft-config",
  "grft-hash",
