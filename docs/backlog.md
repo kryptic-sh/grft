@@ -19,6 +19,11 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Owed
 
+- **Next: phase 04 slice 6, objects and loose storage** (wrap-up 2026-12-12).
+  Nothing was started. Clone git's reference first
+  (`git clone --depth 1 --branch v2.56.1 https://github.com/git/git.git ref/git`,
+  under `gatr job`; a queued clone was stopped at wrap-up before it wrote
+  anything), then brief a coder from `docs/plan/04-read-path.md` slice 6.
 - **Reviews owed under the coder-reviewer rule (2026-11-28).** For slices 1 to
   3, the last fix round of each went to `main` without a review that came back
   clean. Each needs a reviewer pass over the code as it is now, looped until it
@@ -37,6 +42,12 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Found, not fixed
 
+- **`0b` integers are now confirmed on every platform, but the comments still
+  say unverified.** CI run 48988849970 passed the corpus case
+  `binary_integers_as_the_c_library_reads_them` on Windows and macOS, so Git for
+  Windows and macOS git refuse `0b` as grft does there. The `READS_BINARY` doc
+  in `grft-config/src/value.rs` and the corpus comment still call those
+  platforms unverified; musl remains unverified.
 - **`0b` integers follow the build, not the platform.** grft reads a `0b` prefix
   in config integers on linux-gnu (`READS_BINARY` in
   `grft-config/src/value.rs`), but git reads it only when it was compiled
