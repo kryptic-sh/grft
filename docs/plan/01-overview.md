@@ -70,9 +70,9 @@ library's consumers are the grft CLI, krypt and hjkl.
   a TOML parser for the corpus) are fine, each one a decision recorded when it
   is added. gitoxide is read as prior art.
 - **The version line is git's, with grft's after it:**
-  `git version 2.56.1 (grft 0.1.0)`. Tools that read git's version number get
-  the release grft matches, and the binary still says what it is. It is the one
-  output that differs from git by design; the oracle compares the rest of
+  `git version 2.56.1 (grft <version>)`. Tools that read git's version number
+  get the release grft matches, and the binary still says what it is. It is the
+  one output that differs from git by design; the oracle compares the rest of
   `--version` with git, and `apps/grft`'s tests pin the line.
 - **`--exec-path` reports real git's exec path at first** (the git named by
   `GRFT_GIT`, an absolute path; nothing is looked up on `PATH`), so git's `t/`
