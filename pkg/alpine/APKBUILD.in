@@ -1,0 +1,30 @@
+# Maintainer: mxaddict <mxaddict@kryptic.sh>
+#
+# Auto-generated. Source: https://github.com/kryptic-sh/grft
+# Edits made directly to a built .apk are not tracked. To change this
+# APKBUILD, edit `pkg/alpine/APKBUILD.in` in the upstream repo and let
+# `.github/workflows/ci.yml` rebuild on the next tag.
+#
+# grft can be installed as `git`, but this package installs it only as
+# `grft`, so it never replaces or shadows the git package's `git`.
+pkgname=grft
+pkgver={VERSION}
+pkgrel=0
+pkgdesc="Git-compatible command line built on the grft libraries"
+url="https://github.com/kryptic-sh/grft"
+arch="x86_64"
+license="MIT"
+# !check  — no test suite shipped in the binary tarball.
+# !strip  — binary is already stripped by the upstream release build
+#           (`strip = true` in the release profile).
+options="!check !strip"
+install="$pkgname.post-install"
+source="grft-v$pkgver-x86_64-unknown-linux-musl.tar.gz::https://github.com/kryptic-sh/grft/releases/download/v$pkgver/grft-v$pkgver-x86_64-unknown-linux-musl.tar.gz"
+
+package() {
+    install -Dm755 "$srcdir/grft" "$pkgdir/usr/bin/grft"
+    install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$srcdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
+
+sha512sums="{SHA512_X86_64}  grft-v$pkgver-x86_64-unknown-linux-musl.tar.gz"

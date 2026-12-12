@@ -200,7 +200,31 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Not set up yet
 
-- **No release pipeline.** CI checks, but nothing builds release binaries or
-  publishes to crates.io and the package channels (AUR, Homebrew tap, Scoop
-  bucket, Alpine) the way tmxr and hrdr do. It waits for a release worth
-  shipping.
+- **The release pipeline has not run on a tag.** `build`, `smoke-cross` and
+  `package` already run on every push to main, so the archives, the cross smoke
+  runs and `cargo package --workspace --exclude grft-compat-oracle --locked` are
+  exercised before a tag. Only the secrets, the publish jobs, the channel pushes
+  (AUR, tap, bucket), the Alpine build and the crates.io upload wait for a tag
+  run. Checked locally: the YAML parses, every `needs` resolves,
+  `cargo publish --dry-run --workspace --locked` passes, the templates render
+  with no placeholder left, `makepkg --printsrcinfo` accepts the PKGBUILD, and
+  `publish-crates`' preflight reports a mismatch for `grft-core` and `grft` at
+  0.1.0 on today's tree and a match on the `v0.1.0` tree (the Cargo version that
+  packaged both was the one in use today; a different cargo's gzip could change
+  a checksum, which fails the preflight loudly rather than publishing). Before
+  the first tag:
+  - Cut a version above 0.1.0. `grft` and `grft-core` are on crates.io at 0.1.0
+    from the `v0.1.0` tree, which is other code, so a `v0.1.0` tag would fail
+    the preflight (nothing is uploaded) rather than half-publish. Prerelease and
+    build-metadata versions are refused by `build`.
+  - The `release` environment does not exist in the repository
+    (`gh api repos/kryptic-sh/grft/environments` lists none). Referencing it
+    from a job creates it with no protection rules; it should admit `v*` tags
+    only, as hrdr's does. The four secrets are org-level, so the environment
+    only adds that deployment rule.
+- **Release pipeline gaps, deliberate for now.** No `.deb` or `.rpm` (no channel
+  consumes them), no Windows arm64 build (hrdr has none; gatr does), no
+  completions or man page in the packages (grft has no `--completions` or
+  `--man`, and its command line must match git's), and the Arch and Alpine
+  container digests are refreshed by hand (Dependabot's `github-actions`
+  ecosystem does not read them).

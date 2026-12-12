@@ -2,8 +2,8 @@ name: CI
 
 # fmt, clippy, tests and a smoke run on Linux, macOS and Windows, plus
 # dependency hygiene and the git compatibility oracle against a pinned git.
-# The release build and publish jobs other kryptic-sh projects run are not
-# adopted yet; see docs/plan/.
+# A v* tag also builds the release archives and publishes them: the GitHub
+# Release, crates.io, the AUR, the Homebrew tap, the Scoop bucket and Alpine.
 
 on:
   pull_request:
@@ -728,10 +728,727 @@ jobs:
             exit 1
           fi
 
+  # Release jobs. They live in this file, not in an `on: release` workflow,
+  # because releases created with GITHUB_TOKEN do not fire downstream
+  # triggers. The org's other projects (hrdr, gatr) run the same pipeline.
+  #
+  # Runs on every push to main and every v* tag or dispatch, never for pull
+  # requests: the archives are built (and the artifact smoked) before a tag
+  # is cut, so packaging breakage shows up on main. Publishing to the GitHub
+  # Release is a separate tag-gated job. On a push or dispatch the `changes`
+  # selector runs every group, so `test` is never skipped here.
+  #
+  # Every package installs the binary as `grft` only, never as `git`.
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [test]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            smoke: 'true'
+            zigbuild_target: x86_64-unknown-linux-gnu.2.28
+            zig: 'true'
+            macos_min: ''
+            suffix: ''
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            smoke: 'false'
+            zigbuild_target: aarch64-unknown-linux-gnu.2.28
+            zig: 'true'
+            macos_min: ''
+            suffix: ''
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            smoke: 'true'
+            zigbuild_target: x86_64-unknown-linux-musl
+            zig: 'true'
+            macos_min: ''
+            suffix: ''
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            smoke: 'false'
+            zigbuild_target: aarch64-unknown-linux-musl
+            zig: 'true'
+            macos_min: ''
+            suffix: ''
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            smoke: 'true'
+            zigbuild_target: ''
+            zig: 'false'
+            macos_min: ''
+            suffix: '.exe'
+            archive: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            smoke: 'true'
+            zigbuild_target: ''
+            zig: 'false'
+            macos_min: '11.0'
+            suffix: ''
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            smoke: 'false'
+            zigbuild_target: ''
+            zig: 'false'
+            macos_min: '10.15'
+            suffix: ''
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$CARGO_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME != Cargo.toml version $CARGO_VERSION"
+            exit 1
+          fi
+          # The AUR and Alpine cannot take a prerelease or build-metadata
+          # version, and crates.io would publish it before they failed.
+          case "$CARGO_VERSION" in
+            *[-+]*)
+              echo "version $CARGO_VERSION has a prerelease or build suffix; only X.Y.Z releases are published"
+              exit 1
+              ;;
+          esac
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+          cache: false
+      - run: rustup update --no-self-update stable
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Setup zig
+        if: matrix.zig == 'true'
+        uses: step-security/setup-zig@1e9fbd457bcc3587b58845344a267f12f151709c # v2.2.2
+        with:
+          version: '0.15.1'
+      - name: Install cargo-zigbuild
+        if: matrix.zig == 'true'
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-zigbuild
+      - name: Build binary (zigbuild)
+        if: matrix.zig == 'true'
+        run:
+          cargo zigbuild --release --locked --target ${{ matrix.zigbuild_target
+          }} -p grft --bin grft
+      - name: Build binary (native)
+        if: matrix.zig == 'false'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
+        run:
+          cargo build --release --locked --target ${{ matrix.target }} -p grft
+          --bin grft
+      # Only the targets this runner can execute; smoke-cross runs the rest
+      # from the archive on a runner of their own architecture.
+      - name: Smoke artifact
+        if: matrix.smoke == 'true'
+        shell: bash
+        run:
+          target/${{ matrix.target }}/release/grft${{ matrix.suffix }} --version
+      - name: Package (Linux / macOS)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          # A branch named `wip/x` would put a `/` in the archive name.
+          TAG=${GITHUB_REF_NAME//\//-}
+          ARCHIVE="grft-${TAG}-${{ matrix.target }}.tar.gz"
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/grft dist/
+          cp README.md LICENSE dist/
+          tar -czf "$ARCHIVE" -C dist .
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          else
+            shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
+          fi
+      - name: Package (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          # A branch named `wip/x` would put a `/` in the archive name.
+          $tag = $env:GITHUB_REF_NAME -replace '/', '-'
+          $archive = "grft-$tag-${{ matrix.target }}.zip"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/grft.exe dist/
+          Copy-Item README.md, LICENSE dist/
+          Compress-Archive -Path dist/* -DestinationPath $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\$archive.sha256", "$hash  $archive`n")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: grft-${{ matrix.target }}
+          path: |
+            grft-*.tar.gz
+            grft-*.tar.gz.sha256
+            grft-*.zip
+            grft-*.zip.sha256
+
+  # The targets build cannot run on its own runner: each archive is checked
+  # against its sha256 file, unpacked and run on a runner of its architecture.
+  smoke-cross:
+    name: Smoke cross ${{ matrix.target }}
+    needs: [build]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: grft-${{ matrix.target }}
+          path: dist
+      - shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          TAG=${GITHUB_REF_NAME//\//-}
+          ARCHIVE="grft-${TAG}-${{ matrix.target }}.tar.gz"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c "$ARCHIVE.sha256"
+          else
+            shasum -a 256 -c "$ARCHIVE.sha256"
+          fi
+          tar -xzf "$ARCHIVE"
+          ./grft --version
+
+  # What a tag would publish to crates.io, packaged and built from the
+  # packaged sources without uploading. A crate whose siblings are not on
+  # crates.io yet cannot be packaged alone; --workspace packages them
+  # together, in dependency order, against the local ones.
+  package:
+    name: cargo package
+    needs: [changes]
+    if:
+      github.event_name != 'pull_request' && needs.changes.outputs.rust ==
+      'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          cache: false
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo package --workspace --exclude grft-compat-oracle --locked
+
+  # Only a release tag publishes, pushed or dispatched; a dispatch on a
+  # branch builds its archives and stops. The `release` environment admits
+  # `v*` tags only (the publishing secrets are org-level, visible to every
+  # repository), so the `if:` is not the only thing standing between a branch
+  # and a release. `t-suite` is not part of the release gate: its failures are
+  # expected while grft implements little of git.
+  publish-github-release:
+    name: Publish GitHub Release
+    needs:
+      [
+        changes,
+        fmt,
+        clippy,
+        docs,
+        machete,
+        deny,
+        audit,
+        fuzz-replay,
+        miri,
+        test,
+        smoke,
+        oracle,
+        ownership,
+        build,
+        smoke-cross,
+        package,
+      ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: grft-*
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: [publish-github-release]
+    environment: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          cache: false
+      - name: Publish workspace crates (topo order, idempotent)
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          # Crates the preflight found published and matching, space separated.
+          VERIFIED=""
+          # Publish helper: idempotency probe (crates.io 403s
+          # UA-less requests, so it must send a User-Agent), 429 retries
+          # parsing the "try again after" timestamp (11-min fallback), and
+          # pacing between crates to stay under the publish rate limits.
+          publish_if_missing() {
+            local crate="$1"
+            local url="https://crates.io/api/v1/crates/${crate}/${VERSION}"
+            if curl -fsS -A "${crate}-release-ci" -o /dev/null "$url"; then
+              # Skip only what the preflight saw in the index and matched. The
+              # API and the index can disagree while the index lags, and a
+              # version this run did not check could be other code.
+              case " $VERIFIED " in
+                *" ${crate} "*)
+                  echo "::notice::${crate}@${VERSION} already on crates.io and verified, skipping"
+                  return 0
+                  ;;
+              esac
+              echo "::error::${crate}@${VERSION} exists on crates.io but the preflight did not verify it against the index; re-run once the index has caught up"
+              return 1
+            fi
+            local attempt=0
+            while [ $attempt -lt 6 ]; do
+              if cargo publish -p "${crate}" --locked 2>&1 | tee /tmp/publish_"${crate}".log; then
+                # Pacing across the workspace (cargo itself waits for index
+                # propagation before returning).
+                sleep 25
+                return 0
+              fi
+              if grep -qiE "429|Too Many Requests" /tmp/publish_"${crate}".log; then
+                local wait_until wait_secs target
+                # Match the RFC 1123 stamp exactly. The old pattern was
+                # `try again after [^.]+`, which runs past the timestamp and
+                # stops at the first period — inside `crates.io` — yielding
+                # "… 10:18:27 GMT and see https://crates". `date -d` then fails,
+                # the substitution is empty, the arithmetic goes hugely negative
+                # and the floor below turns every wait into a flat 30s, which
+                # retries before the limit lifts and gives up half-published.
+                wait_until=$(grep -oE 'try again after [A-Za-z]{3}, [0-9]{1,2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT' \
+                  /tmp/publish_"${crate}".log | head -1 | sed 's/try again after //' || true)
+                if [ -n "$wait_until" ] && target=$(date -d "$wait_until" +%s 2>/dev/null); then
+                  wait_secs=$(( target - $(date +%s) + 15 ))
+                  # Only a floor for a stamp already in the past, never a cap:
+                  # sleeping less than the server asked for burns an attempt and
+                  # pushes the next slot further out.
+                  [ "$wait_secs" -lt 15 ] && wait_secs=15
+                  echo "::warning::rate limited publishing ${crate}, sleeping ${wait_secs}s until $wait_until"
+                else
+                  wait_secs=660
+                  echo "::warning::rate limited publishing ${crate}, sleeping ${wait_secs}s (11 min fallback; no parsable stamp)"
+                fi
+                sleep "$wait_secs"
+                attempt=$(( attempt + 1 ))
+              else
+                echo "::error::publish failed for ${crate} (non-rate-limit error)"
+                return 1
+              fi
+            done
+            # Every attempt honours the server's own timestamp: a whole release
+            # publishes every crate in `ORDER`, and crates.io refills the "updates to existing
+            # crates" bucket about once a minute, so a release cut minutes after
+            # another one needs real patience here.
+            echo "::error::publish failed for ${crate} after 6 rate-limit retries"
+            return 1
+          }
+          # Dependency order: grft-hash and grft-config have no internal
+          # dependencies, grft-repo needs both, grft-core needs those three,
+          # grft-command needs grft-core, and the `grft` binary needs
+          # grft-command, so it goes last.
+          ORDER="grft-hash grft-config grft-repo grft-core grft-command grft"
+          # A crate missing from ORDER fails the release *before* anything is
+          # uploaded, rather than half-publishing and stranding the binary: a new
+          # library that ships without being added here cannot be published, and
+          # neither can `grft` once the libs ahead of it are already up — leaving
+          # a tagged release with no binary. `publish = false` members (the
+          # oracle) are not publishable and are not listed.
+          MEMBERS=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.publish != []) | .name' | sort)
+          LISTED=$(printf '%s\n' $ORDER | sort)
+          if [ "$MEMBERS" != "$LISTED" ]; then
+            echo "::error::publish list drift — every publishable workspace member must be in ORDER, in dependency order"
+            diff <(echo "$LISTED") <(echo "$MEMBERS") | sed 's/^/  /' || true
+            exit 1
+          fi
+          # Preflight, before anything is uploaded. A crate already on crates.io
+          # at this version is skipped below, which is right for a re-run of
+          # the same tag and wrong when that upload is some other code (a
+          # version published earlier from another tree): the release would
+          # then publish the other crates against it, permanently. So every
+          # crate in ORDER that is already published at VERSION must have the
+          # checksum of the .crate this tree packages. A re-run of the same tag
+          # packages the same files, so it passes.
+          index_path() {
+            local n="$1"
+            case ${#n} in
+              1) echo "1/$n" ;;
+              2) echo "2/$n" ;;
+              3) echo "3/${n:0:1}/$n" ;;
+              *) echo "${n:0:2}/${n:2:2}/$n" ;;
+            esac
+          }
+          # Prints the sparse index's checksum for crate@VERSION, or nothing
+          # when the crate or that version is not published. Anything else
+          # than a 200 or a 404 from the index is an error, not "not published".
+          published_cksum() {
+            local crate="$1" code
+            code=$(curl -sS -A "${crate}-release-ci" -o /tmp/index_"${crate}" -w '%{http_code}' \
+              "https://index.crates.io/$(index_path "$crate")")
+            case "$code" in
+              200) jq -r --arg v "$VERSION" 'select(.vers == $v) | .cksum' /tmp/index_"${crate}" ;;
+              404) ;;
+              *)
+                echo "::error::crates.io index answered $code for ${crate}" >&2
+                return 1
+                ;;
+            esac
+          }
+          # --no-verify: the build is the package job's.
+          cargo package --workspace --exclude grft-compat-oracle --locked --no-verify
+          TARGET_DIR=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
+          MISMATCH=0
+          for CRATE in $ORDER; do
+            REMOTE=$(published_cksum "$CRATE")
+            if [ -z "$REMOTE" ]; then
+              echo "${CRATE}@${VERSION} is not on crates.io yet"
+              continue
+            fi
+            LOCAL=$(sha256sum "$TARGET_DIR/package/${CRATE}-${VERSION}.crate" | cut -d' ' -f1)
+            if [ "$REMOTE" != "$LOCAL" ]; then
+              echo "::error::${CRATE}@${VERSION} is already on crates.io with checksum ${REMOTE}, but this tree packages ${LOCAL}: that upload is other code, and publishing the rest of the release against it would be permanent. Cut a new version instead."
+              MISMATCH=1
+            else
+              echo "${CRATE}@${VERSION} is on crates.io and matches this tree"
+              VERIFIED="$VERIFIED $CRATE"
+            fi
+          done
+          if [ "$MISMATCH" -ne 0 ]; then
+            exit 1
+          fi
+          for CRATE in $ORDER; do
+            publish_if_missing "$CRATE"
+          done
+
+  aur-bin:
+    name: Publish AUR (grft-bin)
+    needs: [publish-github-release]
+    environment: release
+    runs-on: ubuntu-latest
+    # Pinned by digest, like every action here by commit, so a re-pointed tag
+    # cannot reach the job that holds AUR_SSH_KEY. `latest` as of 2026-11-23;
+    # refresh by reading the tag's current digest from Docker Hub.
+    container: archlinux:latest@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
+    steps:
+      # -u as well as -y: the pinned image ages, and installing onto it with a
+      # refreshed database alone is a partial upgrade, which Arch does not
+      # support.
+      - name: Install deps
+        run: pacman -Syu --noconfirm --needed base-devel git openssh curl
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve version
+        id: tag
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Render PKGBUILD
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.tag.outputs.version }}
+          BASE="https://github.com/kryptic-sh/grft/releases/download/v${VERSION}"
+          SHA_X86=$(curl -fsSL "$BASE/grft-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256" | awk '{print $1}')
+          SHA_A64=$(curl -fsSL "$BASE/grft-v${VERSION}-aarch64-unknown-linux-gnu.tar.gz.sha256" | awk '{print $1}')
+          test -n "$SHA_X86" && test -n "$SHA_A64"
+          mkdir -p out
+          sed -e "s/{VERSION}/${VERSION}/g" \
+              -e "s/{SHA256_X86_64}/${SHA_X86}/g" \
+              -e "s/{SHA256_AARCH64}/${SHA_A64}/g" \
+              pkg/aur/PKGBUILD-bin.in > out/PKGBUILD
+          cp pkg/aur/grft-bin.install out/
+          # A placeholder the sed missed would be published as it is. (`!` would
+          # not do: errexit ignores a negated command.)
+          if grep -n '{[A-Z0-9_]*}' out/PKGBUILD; then echo "::error::unfilled placeholder in out/PKGBUILD"; exit 1; fi
+      - name: Generate .SRCINFO
+        run: |
+          useradd -m builder
+          chown -R builder out
+          su -s /bin/bash builder -c 'cd out && makepkg --printsrcinfo > .SRCINFO'
+      - name: Push to AUR
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          # Assigned HERE, not in an `env:` block: a `~` inside an env value is
+          # never expanded. git runs this via `sh -c`, tilde expansion does not
+          # apply to the result of a parameter expansion, and ssh does not expand
+          # `~` in a `-o` value either -- so the pin below would go unread and
+          # StrictHostKeyChecking=yes would fail with "No ED25519 host key is
+          # known".
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+          install -dm700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          # Pinned host keys. Source: ssh-keyscan aur.archlinux.org.
+          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS_EOF'
+          aur.archlinux.org ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLMiLrP8pVi5BFX2i3vepSUnpedeiewE5XptnUnau+ZoeUOPkpoCgZZuYfpaIQfhhJJI5qgnjJmr4hyJbe/zxow=
+          aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+          aur.archlinux.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDKF9vAFWdgm9Bi8uc+tYRBmXASBb5cB5iZsB7LOWWFeBrLp3r14w0/9S2vozjgqY5sJLDPONWoTTaVTbhe3vwO8CBKZTEt1AcWxuXNlRnk9FliR1/eNB9uz/7y1R0+c1Md+P98AJJSJWKN12nqIDIhjl2S1vOUvm7FNY43fU2knIhEbHybhwWeg+0wxpKwcAd/JeL5i92Uv03MYftOToUijd1pqyVFdJvQFhqD4v3M157jxS5FTOBrccAEjT+zYmFyD8WvKUa9vUclRddNllmBJdy4NyLB8SvVZULUPrP3QOlmzemeKracTlVOUG1wsDbxknF1BwSCU7CmU6UFP90kpWIyz66bP0bl67QAvlIc52Yix7pKJPbw85+zykvnfl2mdROsaT8p8R9nwCdFsBc9IiD0NhPEHcyHRwB8fokXTajk2QnGhL+zP5KnkmXnyQYOCUYo3EKMXIlVOVbPDgRYYT/XqvBuzq5S9rrU70KoI/S5lDnFfx/+lPLdtcnnEPk=
+          KNOWN_HOSTS_EOF
+          chmod 600 ~/.ssh/known_hosts
+          git config --global user.name  "grft-ci"
+          git config --global user.email "ci@kryptic.sh"
+          git clone ssh://aur@aur.archlinux.org/grft-bin.git aur-repo
+          cp out/PKGBUILD out/.SRCINFO out/grft-bin.install aur-repo/
+          cp pkg/aur/LICENSE pkg/aur/.gitignore aur-repo/
+          cd aur-repo
+          git add PKGBUILD .SRCINFO grft-bin.install LICENSE .gitignore
+          if git diff --cached --quiet; then echo "nothing to push"; exit 0; fi
+          git commit -m "grft-bin ${{ steps.tag.outputs.version }}-1"
+          git push origin master
+
+  brew-tap:
+    name: Publish Homebrew formula
+    needs: [publish-github-release]
+    environment: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve version
+        id: tag
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Render formula
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.tag.outputs.version }}
+          BASE="https://github.com/kryptic-sh/grft/releases/download/v${VERSION}"
+          SHA_ARM=$(curl -fsSL "$BASE/grft-v${VERSION}-aarch64-apple-darwin.tar.gz.sha256" | awk '{print $1}')
+          SHA_X86=$(curl -fsSL "$BASE/grft-v${VERSION}-x86_64-apple-darwin.tar.gz.sha256" | awk '{print $1}')
+          test -n "$SHA_ARM" && test -n "$SHA_X86"
+          mkdir -p out
+          sed -e "s/{VERSION}/${VERSION}/g" \
+              -e "s/{SHA256_AARCH64_DARWIN}/${SHA_ARM}/g" \
+              -e "s/{SHA256_X86_64_DARWIN}/${SHA_X86}/g" \
+              pkg/homebrew/grft.rb.in > out/grft.rb
+          if grep -n '{[A-Z0-9_]*}' out/grft.rb; then echo "::error::unfilled placeholder in out/grft.rb"; exit 1; fi
+      - name: Push to tap
+        env:
+          BREW_SSH_KEY: ${{ secrets.BREW_SSH_KEY }}
+        run: |
+          # Assigned HERE, not in an `env:` block: a `~` inside an env value is
+          # never expanded. git runs this via `sh -c`, tilde expansion does not
+          # apply to the result of a parameter expansion, and ssh does not expand
+          # `~` in a `-o` value either -- so the pin below would go unread and
+          # StrictHostKeyChecking=yes would fail with "No ED25519 host key is
+          # known".
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/brew -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+          install -dm700 ~/.ssh
+          printf '%s\n' "$BREW_SSH_KEY" > ~/.ssh/brew
+          chmod 600 ~/.ssh/brew
+          # Pinned host keys. Source: https://api.github.com/meta (.ssh_keys).
+          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS_EOF'
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          KNOWN_HOSTS_EOF
+          chmod 600 ~/.ssh/known_hosts
+          git config --global user.name  "grft-ci"
+          git config --global user.email "ci@kryptic.sh"
+          git clone git@github.com:kryptic-sh/homebrew-tap.git tap
+          mkdir -p tap/Formula
+          cp out/grft.rb tap/Formula/grft.rb
+          cd tap
+          git add Formula/grft.rb
+          if git diff --cached --quiet; then echo "nothing to push"; exit 0; fi
+          git commit -m "grft ${{ steps.tag.outputs.version }}"
+          git push origin HEAD:main
+
+  scoop-bucket:
+    name: Publish Scoop manifest
+    needs: [publish-github-release]
+    environment: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve version
+        id: tag
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Render manifest
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.tag.outputs.version }}
+          BASE="https://github.com/kryptic-sh/grft/releases/download/v${VERSION}"
+          SHA_WIN=$(curl -fsSL "$BASE/grft-v${VERSION}-x86_64-pc-windows-msvc.zip.sha256" | awk '{print $1}')
+          test -n "$SHA_WIN"
+          mkdir -p out
+          sed -e "s/{VERSION}/${VERSION}/g" \
+              -e "s/{SHA256_X86_64_WINDOWS}/${SHA_WIN}/g" \
+              pkg/scoop/grft.json.in > out/grft.json
+          if grep -n '{[A-Z0-9_]*}' out/grft.json; then echo "::error::unfilled placeholder in out/grft.json"; exit 1; fi
+      - name: Push to bucket
+        env:
+          SCOOP_SSH_KEY: ${{ secrets.SCOOP_SSH_KEY }}
+        run: |
+          # Assigned HERE, not in an `env:` block: a `~` inside an env value is
+          # never expanded. git runs this via `sh -c`, tilde expansion does not
+          # apply to the result of a parameter expansion, and ssh does not expand
+          # `~` in a `-o` value either -- so the pin below would go unread and
+          # StrictHostKeyChecking=yes would fail with "No ED25519 host key is
+          # known".
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/scoop -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+          install -dm700 ~/.ssh
+          printf '%s\n' "$SCOOP_SSH_KEY" > ~/.ssh/scoop
+          chmod 600 ~/.ssh/scoop
+          # Pinned host keys. Source: https://api.github.com/meta (.ssh_keys).
+          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS_EOF'
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          KNOWN_HOSTS_EOF
+          chmod 600 ~/.ssh/known_hosts
+          git config --global user.name  "grft-ci"
+          git config --global user.email "ci@kryptic.sh"
+          git clone git@github.com:kryptic-sh/scoop-bucket.git bucket
+          mkdir -p bucket/bucket
+          cp out/grft.json bucket/bucket/grft.json
+          cd bucket
+          git add bucket/grft.json
+          if git diff --cached --quiet; then echo "nothing to push"; exit 0; fi
+          git commit -m "grft ${{ steps.tag.outputs.version }}"
+          git push origin HEAD:main
+
+  alpine:
+    name: Publish Alpine .apk
+    needs: [publish-github-release]
+    environment: release
+    runs-on: ubuntu-latest
+    # Pinned by digest, as `aur-bin`'s image is. `latest` as of 2026-11-08;
+    # refresh by reading the tag's current digest from Docker Hub.
+    container: alpine:latest@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    permissions:
+      contents: write
+    steps:
+      - name: Install deps
+        run: apk add --no-cache alpine-sdk bash curl coreutils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve version
+        id: tag
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Render APKBUILD
+        run: |
+          set -euo pipefail
+          VERSION=${{ steps.tag.outputs.version }}
+          BASE="https://github.com/kryptic-sh/grft/releases/download/v${VERSION}"
+          curl -fsSLO "$BASE/grft-v${VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          SHA512=$(sha512sum "grft-v${VERSION}-x86_64-unknown-linux-musl.tar.gz" | awk '{print $1}')
+          mkdir -p out
+          sed -e "s/{VERSION}/${VERSION}/g" \
+              -e "s/{SHA512_X86_64}/${SHA512}/g" \
+              pkg/alpine/APKBUILD.in > out/APKBUILD
+          cp pkg/alpine/grft.post-install out/
+          if grep -n '{[A-Z0-9_]*}' out/APKBUILD; then echo "::error::unfilled placeholder in out/APKBUILD"; exit 1; fi
+      - name: Build .apk
+        run: |
+          adduser -D builder
+          addgroup builder abuild
+          mkdir -p /var/cache/distfiles
+          chmod a+w /var/cache/distfiles
+          cp "grft-v${{ steps.tag.outputs.version }}-x86_64-unknown-linux-musl.tar.gz" /var/cache/distfiles/
+          chown -R builder out
+          su builder -c 'abuild-keygen -a -n'
+          # Install the pubkey BEFORE building or index signing fails.
+          cp /home/builder/.abuild/*.rsa.pub /etc/apk/keys/
+          su builder -c "cd $PWD/out && abuild -F -r"
+          APK=$(find /home/builder/packages -name 'grft-*.apk' | head -1)
+          cp "$APK" .
+          sha256sum "$(basename "$APK")" > "$(basename "$APK").sha256"
+      - name: Upload .apk to release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          files: |
+            grft-*.apk
+            grft-*.apk.sha256
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  tag-release-status:
+    name: tag-release status
+    needs:
+      [
+        changes,
+        fmt,
+        clippy,
+        docs,
+        machete,
+        deny,
+        audit,
+        fuzz-replay,
+        miri,
+        test,
+        smoke,
+        oracle,
+        ownership,
+        build,
+        smoke-cross,
+        package,
+        publish-github-release,
+        publish-crates,
+        aur-bin,
+        brew-tap,
+        scoop-bucket,
+        alpine,
+      ]
+    # Not limited to pushes: the publish jobs run for a dispatch on a tag as
+    # well, so this judges that run too.
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          RESULT='${{ toJSON(needs.*.result) }}'
+          echo "Release job results: $RESULT"
+          if ! echo "$RESULT" | jq -e 'all(. == "success")' >/dev/null; then
+            echo "Every required check and publish job must succeed on a release tag"
+            exit 1
+          fi
+          echo "All release checks and publish jobs completed successfully"
+
   # The one check to require. A job the `changes` selector left out reports as
   # skipped, which is not a failure, so a run passes when every job below
-  # succeeded or was skipped by design (t-suite is, on pull requests), and the
-  # selector itself succeeded (a selector failure skips everything).
+  # succeeded or was skipped by design (t-suite, build, smoke-cross and package
+  # are, on pull requests), and the selector itself succeeded (a selector
+  # failure skips everything). The publish jobs are not listed: they run only
+  # for tags, and tag-release-status covers them.
   ci-result:
     name: CI result
     needs:
@@ -750,6 +1467,9 @@ jobs:
         oracle,
         ownership,
         t-suite,
+        build,
+        smoke-cross,
+        package,
       ]
     if: always()
     runs-on: ubuntu-latest

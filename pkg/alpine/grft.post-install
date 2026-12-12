@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "grft is installed as 'grft' only, never as 'git', so it never shadows the git on your system."
+echo "To run it as git, link or alias it yourself."
+exit 0
