@@ -1,8 +1,6 @@
 //! git's boolean and integer values.
 
-use std::fmt;
-
-use crate::Origin;
+use crate::{Lossy, Origin};
 
 /// A value that is not of the type asked for, with git's message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,15 +35,6 @@ pub enum NumberReason {
     /// Not a number, or a number followed by anything but `k`, `m` or `g`.
     #[error("invalid unit")]
     InvalidUnit,
-}
-
-/// Bytes in a message, as UTF-8 where they are.
-struct Lossy<'a>(&'a [u8]);
-
-impl fmt::Display for Lossy<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&String::from_utf8_lossy(self.0))
-    }
 }
 
 /// A boolean as git reads one: no `=` is true, an empty value false, then

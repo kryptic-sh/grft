@@ -1,0 +1,6 @@
+fuzz/repo
+/fuzz/*
+rel
+~/x
+%(prefix)/y
+.

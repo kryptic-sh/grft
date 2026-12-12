@@ -97,6 +97,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_relative_working_directory_is_refused() {
         let env = Environment::new([], Ok(PathBuf::from("rel")));
         let err = env.cwd().unwrap_err();

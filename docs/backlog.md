@@ -13,39 +13,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Owed
 
-- **Slice 5 is parked on `wip/slice5-protected-config`** (pushed, `901d0ed`;
-  wrap-up 2026-11-28). It holds protected configuration (system, global, `-c`,
-  `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, with `include` and `includeIf`),
-  the ownership check with `safe.directory` and `safe.bareRepository` (`libc`
-  and `windows-sys`), an exact execute check, and CI jobs `ownership` (second
-  user) and `miri`. State: three review rounds done; round 3 found eight
-  blockers, a licensing problem and six nits, and the coder was stopped part way
-  through fixing them, so the branch may not build. Left, in order:
-  1. Round 3's blockers: a missing file at include depth 11 must be skipped, not
-     fatal; `worktree:./` from the command line in a bare repository is false
-     with no error; a `./` prefix compares the including file's directory
-     literally and globs only the rest; `~user/` expands in `gitdir:` and
-     `worktree:`, and a failed expansion keeps the pattern with `**/` in front;
-     an `includeIf` condition is evaluated for every key, not only `path`; the
-     `hasconfig` first pass prints its warnings and errors again, as git's does;
-     three wildmatch cases (`[:` with no `:]` before the first `]`, `**\/`, and
-     no case folding of an escaped character under `/i`); and unit tests must
-     not read the host's `/etc/gitconfig`.
-  2. Licensing: the `hasconfig` first pass mirrors git's state design
-     (`remote_urls` filled lazily, `unconditional_remote_url`, swapping in
-     `forbid_remote_url`). Probe what is observable and rebuild it in grft's own
-     design.
-  3. Round 3's nits: the stale "no system file without `GRFT_GIT`" doc in
-     `grft-core/src/install.rs`, the false "warns about once" comment in
-     `include.rs`, the wildmatch module doc, an unasserted claim in
-     `include/tests.rs`, the unchecked time bound and repeated test in the
-     wildmatch fuzz target, and corpus cases for the blockers above.
-  4. Five Windows unit tests pinned Linux values; their fix is on `main`, so the
-     branch takes it with the merge.
-  5. Then a full review loop until a round finds no blockers and no nits, the
-     gate (fuzz crate and Miri included), and a merge of the branch into `main`
-     (no force-push; rebase or merge as the owner prefers).
-
 - **Reviews owed under the coder-reviewer rule (2026-11-28).** These went to
   `main` without a review that came back clean: the fixes after slice 4's final
   review (in `c751a8a`), the macOS fix `548ed39` and the Windows fix `4b2d53b`,
@@ -97,10 +64,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   2.56.1 die with `BUG: ... hash_algo and compat_hash_algo match` (exit 134).
   grft does not imitate the abort and the corpus has no case for it; decide what
   grft should do when git fixes it.
-- **Discovery reads only the repository's own config.** A `core.bare` in
-  `~/.gitconfig` changes git's `--is-bare-repository`; `safe.directory` and
-  `safe.bareRepository` would refuse repositories git refuses. Slice 5 brings
-  the protected scopes in.
 - **Discovery details not matched yet:** git's `'$GIT_DIR' too big` check,
   case-insensitive path comparison under `core.ignorecase`, Unicode
   precomposition of the prefix on macOS (`core.precomposeUnicode`), a warning
@@ -136,12 +99,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **`rev-parse --local-env-vars`, `--sq-quote` and `--parseopt`** are not
   implemented; they fall through to "not implemented" before setup.
 
-- **`enterable` approximates execute permission for files** (it is exact for
-  directories and root): a non-directory executable only by group or other reads
-  as enterable to its owner. Decided 2026-11-28: `libc` (Unix) and `windows-sys`
-  (Windows) come in with slice 5's ownership check, and with them an exact
-  `access(X_OK)` here.
-
 ## Scope PR CI runs to the jobs a change needs (asked by the owner, 2026-11-28)
 
 A pull request runs every CI job, whatever files it touches. Run only the jobs
@@ -171,8 +128,8 @@ whose inputs changed, judged from the PR's changed files. Not started.
 - **Every command spawns `git var` when `GRFT_GIT` is set** and no variable
   decides the system config file: grft has no install prefix of its own, so it
   asks the real git for `GIT_CONFIG_SYSTEM` (and `%(prefix)`). A bad `GRFT_GIT`
-  therefore fails every command, `--version` included, and a broken system file
-  prints git's fatal line plus grft's. Goes away when grft has a prefix.
+  therefore fails every command, `--version` included. Goes away when grft has a
+  prefix.
 - **Protected config gaps on Windows:** grft does not derive `HOME` when it is
   unset as Git for Windows does, refuses every `~user`, and compares
   `safe.directory` entries case-sensitively; the administrator and `HOME`
@@ -184,10 +141,17 @@ whose inputs changed, judged from the PR's changed files. Not started.
   refuses it with git's parse error instead.
 
 - **`includeIf` details not pinned:** how Git for Windows matches `gitdir` paths
-  (separators, case), `onbranch` in a reftable repository (grft: never true),
-  `%(prefix)` in include paths, whether git repeats warnings during the
-  `hasconfig` first pass (grft prints them once), and `hasconfig` with a URL key
-  that has no value (git segfaults; grft ignores the entry).
+  (separators, case), and `hasconfig` with a URL key that has no value (git
+  segfaults; grft ignores the entry). `%(prefix)/` in include paths is expanded
+  through `safe::Interpolation` as in `safe.directory`, with the installed git's
+  prefix asked for on demand, and read only against git 2.56.1 on Linux.
+- **`onbranch` in a reftable repository never matches in grft.** git resolves
+  `HEAD` through the reftable, where the `HEAD` file only says `.invalid`, so
+  `onbranch:main` is true in git for a repository on `main` and false in grft.
+  It waits for the reftable reader (`docs/plan/04-read-path.md`, slice 8); the
+  corpus has the case in `known_divergences.toml`. grft follows a chain of loose
+  symbolic refs up to git's limit but not one through `packed-refs` or a
+  reftable.
 - **A leftover `GRFT_FINDING_EXEC_PATH` skips the system config** for every
   command but `--exec-path` (grft then does not ask git for the system file).
   Anyone who can set it can set `GIT_CONFIG_NOSYSTEM` too; decide whether it
@@ -203,9 +167,20 @@ whose inputs changed, judged from the PR's changed files. Not started.
 
 ## Coverage gaps
 
+- **Slice 5's Windows and macOS sides are compiled only by CI:** the
+  `GetVolumeInformationW` root (`C:\`) in `user/windows.rs` has no test, and the
+  `%(prefix)/` include case in the corpus reaches the work directory by `..`
+  from git's prefix, which holds on Unix only: the case runs there alone, so
+  `%(prefix)/` in a `gitdir:` or `worktree:` condition and in an include path is
+  unverified on Windows. `./` in a condition whose including file's directory
+  has no real path is fatal in grft and in git 2.56.1 (seen with
+  `GIT_CONFIG_GLOBAL=/proc/self/fd/3` on a file whose directory was deleted:
+  `Invalid path '<dir>': No such file or directory`); the corpus cannot open
+  such a descriptor, so only a unit test covers it.
+
 - **Miri cannot run the real foreign calls** in `grft-repo` (`geteuid`,
   `access`, `getpwnam_r`, the Windows token and SID calls): its job runs the
-  logic around them with the call replaced, and 40 tests that touch the real
+  logic around them with the call replaced, and the tests that touch the real
   filesystem or make the real call are skipped under it.
 
 - **Discovery on Windows is unrun:** the execute-permission check and the stat

@@ -533,6 +533,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_missing_last_component_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -546,6 +550,10 @@ mod tests {
     /// git 2.56.1: `GIT_WORK_TREE=<dir>/missing/` is `Invalid path
     /// '<dir>/missing'`, and `<dir>/nope/a/b` names `<dir>/nope`.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn the_error_names_the_path_up_to_the_failing_component() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -575,6 +583,10 @@ mod tests {
     /// directory to the link's target.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_dangling_link_resolves_to_its_target() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -587,6 +599,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_link_loop_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -599,6 +615,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn dot_dot_is_resolved() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -625,6 +645,10 @@ mod tests {
     /// not), naming the path as given.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn the_thirty_fourth_link_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         // The links name real paths: the temporary directory may be under
@@ -659,6 +683,10 @@ mod tests {
     /// `f`, and `f/..` the directory holding it.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_file_with_more_after_it_is_not_a_directory() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -683,6 +711,10 @@ mod tests {
     /// resolve.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn an_unsearchable_directory_is_refused() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -722,6 +754,10 @@ mod tests {
     /// missing component whatever follows it (`nope/.`, `nope/..`).
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn missing_any_keeps_resolving_dot_dot() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -748,6 +784,10 @@ mod tests {
     /// '<dir>/nowhere'`: the separator after the link follows its target.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn a_separator_after_a_dangling_link_refuses_it() {
         let dir = tempfile::tempdir().unwrap();
         let real = from_os(&fs::canonicalize(dir.path()).unwrap());
@@ -763,6 +803,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn os_errors_read_as_strerror() {
         let e = fs::metadata("/definitely/not/here").unwrap_err();
         assert_eq!(os_error_message(&e), "No such file or directory");

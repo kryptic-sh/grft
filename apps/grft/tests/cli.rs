@@ -179,6 +179,9 @@ fn exec_path_through_a_copy_of_grft_is_fatal() {
         .arg("--exec-path")
         .env_remove("GIT_EXEC_PATH")
         .env_remove("GRFT_FINDING_EXEC_PATH")
+        // No system file to ask the copy for, which would fail first (the
+        // next test).
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GRFT_GIT", &copy)
         .output()
         .unwrap();
@@ -189,6 +192,33 @@ fn exec_path_through_a_copy_of_grft_is_fatal() {
         stderr.starts_with(
             "fatal: GRFT_FINDING_EXEC_PATH is set, so grft will not run git again: either GRFT_GIT names a copy of grft, or the variable was left set\nfatal: '"
         ),
+        "{stderr}"
+    );
+}
+
+/// Asked for the system config file, a copy of grft answers nothing (it
+/// does not ask again: the guard), and every command fails naming the
+/// query and what it needs.
+#[test]
+fn a_copy_of_grft_cannot_say_where_the_system_file_is() {
+    let copy = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("grft-copy-for-var{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_grft"), &copy).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_grft"))
+        .arg("--version")
+        .env_remove("GIT_CONFIG_NOSYSTEM")
+        .env_remove("GIT_CONFIG_SYSTEM")
+        .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GRFT_GIT", &copy)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(128));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("var GIT_CONFIG_SYSTEM' failed (")
+            && stderr.ends_with(
+                "): grft asks git for its system config file this way, which needs git 2.42 or later\n"
+            ),
         "{stderr}"
     );
 }

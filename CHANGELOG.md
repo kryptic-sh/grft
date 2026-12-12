@@ -57,10 +57,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sets the last on the git it runs and fails when it finds it set, so a
   `GRFT_GIT` naming a copy of grft fails instead of recursing.
   `exec_path_in(&env, stderr)` does the same in a caller's `Environment`: the
-  git it runs gets exactly that environment's variables (on Windows the caller
-  must include what a process needs, such as `SystemRoot`) and runs in its
-  working directory, or in git's own directory when that cannot be read; what it
-  writes to stderr goes to the caller's writer.
+  git it runs gets exactly that environment's variables but for
+  `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_GLOBAL`, which keep it from reading the
+  config files grft has read already (on Windows the caller must include what a
+  process needs, such as `SystemRoot`), and runs in its working directory, or in
+  git's own directory when that cannot be read; what it writes to stderr goes to
+  the caller's writer.
 - `grft_repo::Environment` (also `grft_core::environment::Environment` and
   `grft_command::Environment`): the variables and working directory a command
   runs in, as a value. `new(vars, cwd)`, `from_process()`, `var` (matching names
@@ -156,13 +158,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `layout::COMMONDIR_MAX` is refused, and the shallow file is read in pieces of
   `SHALLOW_PIECE_MAX` bytes as git reads it. A shallow file that is a directory
   is none, a `commondir` that is a link to nothing fails to be read, a `refs` or
-  `objects` that is a file with an execute bit counts as git counts it, a
-  `GIT_DIR` longer than `GIT_DIR_MAX` is `'$GIT_DIR' too big`, sizes such as
-  `core.packedGitLimit` are read as unsigned 64-bit numbers, and `report_line`
-  cuts a line at git's `REPORT_LINE_MAX` bytes. The error enums are
-  `#[non_exhaustive]`. Only the repository's own config is read: `core.bare`
-  from the global or system config, `include`, and the `safe.directory`
-  ownership check are not applied yet.
+  `objects` must be executable by the user, as `access(X_OK)` decides (on Unix
+  through `libc`; a file executable only by its group and others is not, for its
+  owner), a `GIT_DIR` longer than `GIT_DIR_MAX` is `'$GIT_DIR' too big`, sizes
+  such as `core.packedGitLimit` are read as C `unsigned long`s (64 bits, 32 on
+  Windows), and `report_line` cuts a line at git's `REPORT_LINE_MAX` bytes. The
+  error enums are `#[non_exhaustive]`.
 - On Windows, grft's real paths are what Git for Windows prints: the names
   Windows has for the files (long ones, not `RUNNER~1`) with `/` between them,
   for `GIT_DIR`, `GIT_CEILING_DIRECTORIES`, `--bare` and the rest; a name
@@ -177,8 +178,136 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `parse_commondir`), `repository_format` (`Format::read`) and
   `repository_settings` (`grft_repo::settings::check_config`), with seeds.
 - `grft-compat-oracle` cases take `cwd`, the directory their commands run in,
-  relative to the work directory, and `{work}` in an `env` value names the work
-  directory.
+  relative to the work directory; `run_env`, variables for the commands under
+  test only (not setup, nor the git that reads the state back); and `{work}`,
+  naming the work directory, in `env` and `run_env` values and in the words of
+  `setup` and `run` command lines.
+- git's protected configuration, read as git 2.56.1 reads it
+  (`grft_repo::config`): the system file (`GIT_CONFIG_SYSTEM`, none with
+  `GIT_CONFIG_NOSYSTEM` true or an empty `GIT_CONFIG_SYSTEM`, else the installed
+  git's own, or `config::PLATFORM_SYSTEM_CONFIG`, `/etc/gitconfig` on Unix, when
+  no git is named), the global files (`GIT_CONFIG_GLOBAL`, none when empty, else
+  `$XDG_CONFIG_HOME/git/config` or `$HOME/.config/git/config`, then
+  `$HOME/.gitconfig`) and the command line.
+  `Locations::from_env(&env, default_system)` names the files and
+  `needs_default_system` says when the installed git's is used; `Scope` orders
+  the sources. As in git, every command (`--version` and `--exec-path` included)
+  first reads the system and global files from where it started (`read_early`),
+  dying on a bad line, on a file it cannot open (a global one the user may not
+  read is skipped, as git skips it) and on a `GIT_CONFIG_NOSYSTEM` that is no
+  boolean, and warning about a directory; after setup every scope is read in
+  git's order (system, global, the repository's `config` and `config.worktree`,
+  the command line), all of it loaded before any value is checked, so a bad `-c`
+  comes before a bad value in a file, and the settings checks of
+  `grft_repo::settings` apply to values from any scope (and `core.bare`, with no
+  work tree, is the last from any of them). A value refused from the command
+  line is git's `unable to parse '<name>' from command-line config`;
+  `SettingError::Variable` names where a value was set with `VariableSource`.
+  `Options` gains `locations`, `command_line`, `assume_different_owner`, `owner`
+  and `interpolation`, filled by `Options::from_env`, which reads the protected
+  configuration where the environment puts it as git does (the system file
+  `PLATFORM_SYSTEM_CONFIG` unless a variable names another);
+  `Options::without_config_files` opts out of the system and global files, and
+  `Options::new` reads none.
+- `grft_config::command_line`: the command line's config as git reads it.
+  `command_line(count, var, parameters)` reads the `GIT_CONFIG_COUNT` pairs
+  (`GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), then `GIT_CONFIG_PARAMETERS`,
+  all of it before any is used, into entries with the `command line` origin;
+  `push_parameter` adds a `-c` argument to `GIT_CONFIG_PARAMETERS` as git does
+  for the programs it runs, quoted with `sq_quote`. `CommandLineError` is git's
+  `error:` line for each malformed form
+  (`bogus format in GIT_CONFIG_PARAMETERS`, `bogus config parameter`,
+  `bogus count in GIT_CONFIG_COUNT`, `too many entries in GIT_CONFIG_COUNT`,
+  `missing config key`/`value`, and the key errors, an item's key refused as
+  soon as the item has ended, as git reads them; items are separated only by a
+  space, tab, newline or carriage return, and a `GIT_CONFIG_COUNT` too big for
+  C's `unsigned long`, negative or not, is too many), and
+  `DiscoverError::CommandLine` its `unable to parse command-line config`.
+  `grft_config::parse_key` checks a key as git does, with `KeyError` git's
+  message (`empty config key`, `key does not contain a section`,
+  `key does not contain variable name`, `invalid key`, `invalid key (newline)`).
+- `grft -c <name>=<value>` (repeatable; `-c <name>` for a value-less true),
+  added to `GIT_CONFIG_PARAMETERS` as git adds it, read only when git reads the
+  config; `-c` with nothing after it is git's
+  `-c expects a configuration string` with its usage and exit code 129.
+- git's ownership check before using a repository the search found
+  (`grft_repo::safe`, `grft_repo::user`): the work tree, the git dir and a
+  gitfile must be the user's, as git decides (on Unix the owner's uid against
+  the effective uid, with root also trusting the user `SUDO_UID` names,
+  `user::uid_owns` and `user::parse_sudo_uid`; on Windows the owner's SID
+  against the user's, with Git for Windows' exceptions for files owned by the
+  Administrators group when the user is an administrator and for `HOME` (the
+  strings compared as they are, in any ASCII case, and none past `MAX_PATH`),
+  and its report of who owns what), unless `safe.directory` in the protected
+  configuration takes it: `*`, a path ending in `/*` for every directory below
+  it, a path compared by its real path, `.` for the working directory, an empty
+  value (or none) resetting the list, `~`, `~user` and `%(prefix)/` expanded
+  (`safe::Interpolation`; `%(prefix)/` is the installed git's prefix), and a
+  relative value warned about (`safe.directory '<value>' not absolute`) and
+  skipped. A refusal is `DiscoverError::DubiousOwnership`, git's
+  `detected dubious ownership in repository at '<path>'` with its advice and the
+  path quoted for a shell as git quotes it (`safe::shell_word`); a `~user` that
+  names no one is `failed to expand user dir in`. `:(optional)` before a value
+  takes it only if the path exists, and skips it without a word otherwise; a
+  value is resolved whole before a trailing `/*` is looked at, so a link named
+  `*` is followed. A `GIT_DIR` is not checked, as in git.
+  `safe.bareRepository=explicit` refuses a bare repository the search found
+  (`cannot use bare repository '<path>' (safe.bareRepository is 'explicit')`)
+  unless it is a work tree's `.git`, or below `.git/worktrees/` or
+  `.git/modules/` (`safe::bare_allowed`); a value other than `all` or `explicit`
+  is refused with git's message. `GIT_TEST_ASSUME_DIFFERENT_OWNER`, git's test
+  knob, is honoured as git honours it. Both checks come where git makes them:
+  after a gitfile is read and before the repository's format is.
+  `grft_repo::report` prints warnings and a failure as `Discovery::report` does,
+  and `Warning::level` says which warnings git prints as `error:`.
+- `grft_core::install`: `system_config` and `runtime_prefix` ask the git
+  `GRFT_GIT` names for its system config file (`git var GIT_CONFIG_SYSTEM`) and
+  its runtime prefix, which grft has none of its own to take them from. Without
+  `GRFT_GIT` grft reads `PLATFORM_SYSTEM_CONFIG` (`/etc/gitconfig` on Unix, none
+  on Windows) unless `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM` says
+  otherwise; with a `GRFT_GIT` it cannot use, a command that would read the
+  installed git's system file fails as `--exec-path` does, and a git that cannot
+  answer (one older than 2.42) is named with that requirement
+  (`ExecPathError::SystemConfigQuery`); one that dies with a message of its own
+  (a bad system file, exit status 128) is heard once, as
+  `ExecPathError::SystemConfigDied`, which `already_reported` says needs no line
+  of grft's. git is asked with `GIT_DIR` naming a path that cannot exist, so no
+  repository around it is read; a grft run with `GRFT_FINDING_EXEC_PATH` set
+  asks for no system file rather than failing, so only `--exec-path` refuses for
+  it.
+- Fuzz targets `command_line` (`GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS`,
+  written back with `-c`'s quoting and read again) and `safe_directory`
+  (`safe::safe_directory_values`, `shell_word`, `bare_allowed`) and `wildmatch`
+  (`grft_config::wildmatch`), with seeds.
+- `include.path` and `includeIf.<condition>.path` in every config git reads,
+  before setup, for `safe.*` and after setup (`grft_repo::include`): an included
+  file's entries come in place, in the including file's scope; its path has `~`,
+  `~user` and `%(prefix)/` expanded and is relative to the including file (one
+  from the command line must be absolute:
+  `relative config includes must come from files`); a missing file is skipped,
+  at any depth, a directory warned about and refused at the including line, a
+  file that cannot be opened is fatal, and more than `MAX_INCLUDE_DEPTH` files
+  deep is git's `exceeded maximum include depth (10) while including ...`, which
+  also ends a cycle. The conditions are git's: `gitdir:` and `gitdir/i:` (the
+  git dir as git holds it and its real path), `worktree:` and `worktree/i:` (the
+  work tree's real path), `onbranch:` (the branch `HEAD` resolves to through
+  loose symbolic refs, as many as git follows; never matching in a reftable
+  repository until grft reads reftable), each needing a repository and so false
+  before setup and for `safe.*`, and `hasconfig:remote.*.url:`, against the
+  remote URLs of every source being read, a file an `includeIf` brings in then
+  refused if it holds one (the first pass prints what reading prints, again, as
+  git's does). Patterns are matched by `grft_config::wildmatch`, git's glob for
+  paths (`*`, `?`, sets with classes, `**` across components, case folding),
+  with `~`, `~/` (the real path of `HOME`; a `HOME` with no real path is fatal,
+  as in git, and none leaves the pattern as written) and `~user`, `~user/` (that
+  user's home as the system gives it; one that cannot be found leaves the
+  pattern as written), `./` (the including file's directory, taken literally), a
+  leading `**/` and a trailing `**` added as git adds them. A `./` condition
+  from the command line is an error that takes the condition for true, except
+  `worktree:` in a bare repository, which is false. The condition is read for
+  every key of an `includeIf` section, not only `path`. The repository's format,
+  and whether it has a work tree, are still read from its config file alone, as
+  git reads them.
 
 ### Fixed
 

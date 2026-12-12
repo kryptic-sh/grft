@@ -128,6 +128,24 @@ jobs:
           -D warnings
       - run: cargo test --manifest-path fuzz/Cargo.toml --locked
 
+  # grft-repo's tests under Miri, for the unsafe around libc (and the SID
+  # copy written for Windows): what reaches a foreign call runs with a
+  # stand-in, and the tests that need the filesystem or a real foreign call
+  # are ignored under Miri, each saying why.
+  miri:
+    name: miri grft-repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: nightly
+          components: miri
+          cache: false
+      - run: rustup update --no-self-update nightly
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +nightly miri test -p grft-repo
+
   test:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -251,6 +269,218 @@ jobs:
         run:
           cargo run --locked -p grft-compat-oracle --bin inventory >>
           "$GITHUB_STEP_SUMMARY"
+
+  # git's ownership check (safe.directory) needs a repository someone else
+  # owns, which only CI can make: a second user creates repositories, and
+  # git 2.56.1 and grft must refuse them alike, with the same message, and
+  # take them alike when safe.directory names them. On Linux and macOS root
+  # is checked too, with and without SUDO_UID; on Windows a second account
+  # owns them, and the runner's own (owned by the Administrators group, as
+  # an elevated administrator's files are) must be taken.
+  ownership:
+    name: ownership check against git ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      GIT_VERSION: '2.56.1'
+      GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
+      MINGIT_SHA256: 4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          cache: false
+      - run: rustup update --no-self-update stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
+      # The oracle job's cache: the same key, so whichever job runs first
+      # builds git and the other restores it.
+      - name: Restore git ${{ env.GIT_VERSION }}
+        id: git-cache
+        if: runner.os != 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/git
+          key:
+            git-${{ env.GIT_VERSION }}-${{ env.GIT_SHA256 }}-${{ runner.os
+            }}-${{ runner.arch }}
+      - name: Build git ${{ env.GIT_VERSION }}
+        if:
+          runner.os != 'Windows' && steps.git-cache.outputs.cache-hit != 'true'
+        run: |
+          url="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/git.tar.gz" "$url"
+          echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/git.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/git-$GIT_VERSION"
+          make -j"$(getconf _NPROCESSORS_ONLN)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease install
+      - name: Install Git for Windows ${{ env.GIT_VERSION }}
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$GIT_VERSION.windows.1" -R git-for-windows/git \
+            -p "MinGit-$GIT_VERSION-64-bit.zip" -O "$RUNNER_TEMP/mingit.zip"
+          echo "$MINGIT_SHA256  $RUNNER_TEMP/mingit.zip" | sha256sum -c -
+          # The image's Git Bash has no unzip.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$RUNNER_TEMP/mingit.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/mingit")'"
+      - run: cargo build --locked -p grft
+      - name: Compare git and grft on other users' repositories
+        if: runner.os != 'Windows'
+        run: |
+          set -eux
+          if [ "$(uname)" = Darwin ]; then
+            sudo sysadminctl -addUser grftother -home /Users/grftother \
+              -password "grft-$(uuidgen)"
+            sudo createhomedir -c -u grftother >/dev/null
+          else
+            sudo useradd --create-home grftother
+          fi
+          # A directory every user can reach and write, holding git, grft
+          # and the repositories.
+          dir=$(mktemp -d /tmp/grft-own.XXXXXX)
+          chmod 1777 "$dir"
+          cp -R "$RUNNER_TEMP/git" "$dir/git"
+          cp target/debug/grft "$dir/grft"
+          chmod -R a+rX "$dir"
+          git="$dir/git/bin/git"
+          "$git" --version | grep -Fqx "git version $GIT_VERSION"
+          mkdir "$dir/home"
+          export HOME="$dir/home" GIT_CONFIG_NOSYSTEM=1 GRFT_GIT="$git"
+          other() {
+            sudo -u grftother env HOME="$dir" GIT_CONFIG_NOSYSTEM=1 "$git" "$@"
+          }
+          other init -q "$dir/theirs"
+          other init -q --bare "$dir/theirs.git"
+          sudo -u grftother mkdir "$dir/theirs/sub"
+          "$git" init -q "$dir/mine"
+          # My work tree with their git dir, and my gitfile naming theirs.
+          mkdir "$dir/mine-their-git"
+          chmod 0777 "$dir/mine-their-git"
+          other init -q "$dir/mine-their-git"
+          mkdir "$dir/mine-gitfile"
+          printf 'gitdir: %s\n' "$dir/theirs/.git" >"$dir/mine-gitfile/.git"
+          # Each side's stdout, stderr and exit code must be git's.
+          compare() {
+            local as=$1; shift
+            set +e
+            $as "$git" "$@" >"$dir/git.out" 2>"$dir/git.err"; local g=$?
+            $as "$dir/grft" "$@" >"$dir/grft.out" 2>"$dir/grft.err"; local f=$?
+            set -e
+            echo "== $as $*: git exit $g, grft exit $f"
+            cat "$dir/git.out" "$dir/git.err"
+            cmp "$dir/git.out" "$dir/grft.out"
+            cmp "$dir/git.err" "$dir/grft.err"
+            [ "$g" = "$f" ]
+          }
+          me=env
+          compare $me -C "$dir/theirs" rev-parse --git-dir
+          grep -q 'detected dubious ownership' "$dir/git.err"
+          compare $me -C "$dir/theirs/sub" rev-parse --show-toplevel
+          compare $me -C "$dir/theirs/.git" rev-parse --git-dir
+          compare $me -C "$dir/theirs.git" rev-parse --git-dir
+          compare $me -c "safe.directory=$dir/theirs" -C "$dir/theirs" rev-parse --git-dir
+          grep -qx '.git' "$dir/git.out"
+          compare $me -c "safe.directory=$dir/theirs" -C "$dir/theirs/sub" rev-parse --show-toplevel
+          compare $me -c "safe.directory=$dir/*" -C "$dir/theirs.git" rev-parse --git-dir
+          compare $me -c 'safe.directory=*' -C "$dir/theirs" rev-parse --git-dir
+          compare $me -c 'safe.directory=*' -c safe.directory= -C "$dir/theirs" rev-parse --git-dir
+          compare $me -c safe.directory=relative -C "$dir/theirs" rev-parse --git-dir
+          compare $me --git-dir="$dir/theirs/.git" rev-parse --git-dir
+          compare $me -C "$dir/mine" rev-parse --git-dir
+          grep -qx '.git' "$dir/git.out"
+          compare $me -C "$dir/mine-their-git" rev-parse --git-dir
+          grep -q 'detected dubious ownership' "$dir/git.err"
+          compare $me -C "$dir/mine-gitfile" rev-parse --git-dir
+          grep -q 'detected dubious ownership' "$dir/git.err"
+          compare $me -c "safe.directory=$dir/mine-gitfile" -C "$dir/mine-gitfile" rev-parse --git-dir
+          # Root: its own files and none else, unless SUDO_UID names the
+          # owner (sudo sets it to the runner's own ID).
+          compare "sudo env HOME=$HOME GIT_CONFIG_NOSYSTEM=1 GRFT_GIT=$git" -C "$dir/mine" rev-parse --git-dir
+          grep -qx '.git' "$dir/git.out"
+          compare "sudo env -u SUDO_UID HOME=$HOME GIT_CONFIG_NOSYSTEM=1 GRFT_GIT=$git" -C "$dir/mine" rev-parse --git-dir
+          grep -q 'detected dubious ownership' "$dir/git.err"
+          compare "sudo env HOME=$HOME GIT_CONFIG_NOSYSTEM=1 GRFT_GIT=$git" -C "$dir/theirs" rev-parse --git-dir
+          grep -q 'detected dubious ownership' "$dir/git.err"
+      - name: Compare git and grft on another account's repositories
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A directory every account can write, holding git, grft and the
+          # repositories.
+          $dir = 'C:\Users\Public\grft-own'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item -Recurse "$env:RUNNER_TEMP\mingit" "$dir\git"
+          Copy-Item target\debug\grft.exe "$dir\grft.exe"
+          $git = "$dir\git\cmd\git.exe"
+          & $git --version
+          New-Item -ItemType Directory -Force "$dir\home" | Out-Null
+          $env:HOME = "$dir\home"
+          $env:GIT_CONFIG_NOSYSTEM = '1'
+          $env:GRFT_GIT = $git
+
+          $name = 'grftother'
+          # 14 characters: net user stops to ask about longer passwords.
+          $password = 'Gr-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '!a1'
+          net user $name $password /add
+          if ($LASTEXITCODE -ne 0) { throw 'could not create the second account' }
+          icacls $dir /grant "${name}:(OI)(CI)F" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'could not let the second account write' }
+          $cred = [pscredential]::new($name, (ConvertTo-SecureString $password -AsPlainText -Force))
+          foreach ($init in @(@('init', '-q', "$dir\theirs"), @('init', '-q', '--bare', "$dir\theirs.git"))) {
+            $p = Start-Process -FilePath $git -ArgumentList $init -Credential $cred `
+              -WorkingDirectory $dir -Wait -PassThru -LoadUserProfile
+            if ($p.ExitCode -ne 0) { throw "the other account could not run git $init" }
+          }
+          & $git init -q "$dir\mine"
+          # My work tree with their git dir, and my gitfile naming theirs.
+          New-Item -ItemType Directory -Force "$dir\mine-their-git" | Out-Null
+          $p = Start-Process -FilePath $git -ArgumentList @('init', '-q', "$dir\mine-their-git") `
+            -Credential $cred -WorkingDirectory $dir -Wait -PassThru -LoadUserProfile
+          if ($p.ExitCode -ne 0) { throw 'the other account could not init in my directory' }
+          New-Item -ItemType Directory -Force "$dir\mine-gitfile" | Out-Null
+          Set-Content -NoNewline -Path "$dir\mine-gitfile\.git" -Value "gitdir: $($dir -replace '\\', '/')/theirs/.git`n"
+
+          function Compare-Sides([string[]] $cmd) {
+            & $git @cmd > "$dir\git.out" 2> "$dir\git.err"; $g = $LASTEXITCODE
+            & "$dir\grft.exe" @cmd > "$dir\grft.out" 2> "$dir\grft.err"; $f = $LASTEXITCODE
+            Write-Host "== $($cmd -join ' '): git exit $g, grft exit $f"
+            Get-Content -Raw "$dir\git.out", "$dir\git.err" | Write-Host
+            foreach ($s in 'out', 'err') {
+              $a = [IO.File]::ReadAllBytes("$dir\git.$s")
+              $b = [IO.File]::ReadAllBytes("$dir\grft.$s")
+              if ([Convert]::ToBase64String($a) -ne [Convert]::ToBase64String($b)) {
+                Get-Content -Raw "$dir\grft.$s" | Write-Host
+                throw "std$s differs for $($cmd -join ' ')"
+              }
+            }
+            if ($g -ne $f) { throw "exit codes differ for $($cmd -join ' ')" }
+            return Get-Content -Raw "$dir\git.err"
+          }
+          $err = Compare-Sides @('-C', "$dir\theirs", 'rev-parse', '--git-dir')
+          if ("$err" -notmatch 'dubious ownership') { throw 'git took the other account''s repository' }
+          Compare-Sides @('-C', "$dir\theirs.git", 'rev-parse', '--git-dir') | Out-Null
+          Compare-Sides @('-c', "safe.directory=$($dir -replace '\\', '/')/theirs", '-C', "$dir\theirs", 'rev-parse', '--git-dir') | Out-Null
+          Compare-Sides @('-c', 'safe.directory=*', '-C', "$dir\theirs", 'rev-parse', '--git-dir') | Out-Null
+          $err = Compare-Sides @('-C', "$dir\mine", 'rev-parse', '--git-dir')
+          if ("$err" -match 'dubious ownership') { throw 'git refused the runner''s own repository' }
+          foreach ($mixed in 'mine-their-git', 'mine-gitfile') {
+            $err = Compare-Sides @('-C', "$dir\$mixed", 'rev-parse', '--git-dir')
+            if ("$err" -notmatch 'dubious ownership') { throw "git took $mixed" }
+          }
+          net user $name /delete | Out-Null
 
   # git's own test suite (t/) run against grft installed as `git`. Most
   # scripts fail or die early until grft implements the commands they use

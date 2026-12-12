@@ -71,3 +71,18 @@ name = "update_ref_writes_a_ref_and_its_reflog"
 note = "update-ref is not implemented"
 setup = ["init -q", "commit -q --allow-empty -m one"]
 run = "update-ref -m 'made by hand' refs/heads/other HEAD"
+
+# Reading a reftable repository's branch needs the reftable reader.
+
+[[cases]]
+name = "onbranch_in_a_reftable_repository_names_the_real_branch"
+note = "grft never matches onbranch in a reftable repository until it reads reftable"
+formats = ["sha1"]
+setup = [
+  "init -q -b main --ref-format=reftable",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-c includeIf.onbranch:main.path={work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.onbranch:*.path={work}/inc/maybe rev-parse --git-dir",
+]

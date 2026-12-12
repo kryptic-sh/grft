@@ -8,9 +8,11 @@
 
 use std::path::Path;
 
-use grft_config::{ConfigFile, ParseError, Parser};
+use grft_config::command_line::{command_line as read_command_line, push_parameter};
+use grft_config::{ConfigFile, ParseError, Parser, parse_key};
 use grft_hash::{ObjectFormat, ObjectId, ObjectIdError};
 use grft_repo::gitfile::{GitfileSyntax, parse_commondir, parse_gitfile};
+use grft_repo::safe::{Interpolation, bare_allowed, safe_directory_values, shell_word};
 use grft_repo::settings::check_config;
 use grft_repo::{Discovery, Format, report_line};
 
@@ -24,6 +26,9 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("gitfile", gitfile),
     ("repository_format", repository_format),
     ("repository_settings", repository_settings),
+    ("command_line", command_line),
+    ("safe_directory", safe_directory),
+    ("wildmatch", wildmatch),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -212,3 +217,183 @@ pub fn repository_settings(data: &[u8]) {
     let plain = |b: u8| (b >= 0x20 && b != 0x7f) || b == b'\t' || b == b'\n';
     assert!(printed.iter().all(|&b| plain(b)), "{printed:?}");
 }
+
+/// The command line's config: the input's first line is
+/// `GIT_CONFIG_COUNT`, with `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`
+/// the lines after it in pairs, and the rest, after an empty line (or the
+/// whole input without one), `GIT_CONFIG_PARAMETERS`. What reads gives
+/// names that are already as `parse_key` gives them, no more pairs than
+/// the input has, and the same entries again when they are written back
+/// with `-c`'s quoting and read once more.
+pub fn command_line(data: &[u8]) {
+    let (head, parameters) = match data.windows(2).position(|w| w == b"\n\n") {
+        Some(i) => (&data[..i], &data[i + 2..]),
+        None => (&b""[..], data),
+    };
+    let mut lines = head.split(|&b| b == b'\n');
+    let count = lines.next().filter(|_| !head.is_empty());
+    let pairs: Vec<&[u8]> = lines.collect();
+    let var = |name: &str| {
+        let (index, value) = if let Some(n) = name.strip_prefix("GIT_CONFIG_KEY_") {
+            (n.parse::<usize>().ok()?, false)
+        } else {
+            (
+                name.strip_prefix("GIT_CONFIG_VALUE_")?
+                    .parse::<usize>()
+                    .ok()?,
+                true,
+            )
+        };
+        pairs
+            .get(2 * index + usize::from(value))
+            .map(|v| v.to_vec())
+    };
+    let Ok(entries) = read_command_line(count, var, Some(parameters)) else {
+        return;
+    };
+    assert!(entries.len() <= pairs.len() / 2 + parameters.len());
+    let mut written: Option<Vec<u8>> = None;
+    for entry in &entries {
+        let name = entry.name();
+        assert_eq!(parse_key(&name).as_ref(), Ok(&name), "{entry:?}");
+        let mut arg = name.clone();
+        if let Some(value) = entry.value() {
+            arg.push(b'=');
+            arg.extend_from_slice(value);
+        }
+        written = Some(push_parameter(written.as_deref(), &arg));
+    }
+    // `-c` splits its argument at the first `=`, so a name holding one (in
+    // its subsection) cannot be written back by it, as in git.
+    if entries.iter().any(|e| e.name().contains(&b'=')) {
+        return;
+    }
+    let again = read_command_line(None, |_| None, written.as_deref()).expect("written back");
+    let pairs_of = |list: &[grft_config::Entry]| -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+        list.iter()
+            .map(|e| (e.name(), e.value().map(<[u8]>::to_vec)))
+            .collect()
+    };
+    assert_eq!(pairs_of(&again), pairs_of(&entries));
+}
+
+/// `safe.directory` and the paths around it: the input's first line is the
+/// repository's directory (made absolute), the rest one value per line, a
+/// line of one `\x01` standing for an entry with no `=`. The answer is
+/// `true` only when a `*` or an absolute (or `.`) value comes after the
+/// last value that empties the list, and every relative value up to an
+/// expansion error is warned about once. The advice's quoting and the bare
+/// repository rule take any path.
+pub fn safe_directory(data: &[u8]) {
+    let mut lines = data.split(|&b| b == b'\n');
+    let dir = [&b"/"[..], lines.next().unwrap_or_default()].concat();
+    let values: Vec<Option<&[u8]>> = lines
+        .map(|line| (line != b"\x01").then_some(line))
+        .collect();
+    let interpolation = Interpolation {
+        home: Some(b"/home/fuzz".to_vec()),
+        runtime_prefix: Some(b"/usr/".to_vec()),
+    };
+    let mut warnings = Vec::new();
+    let result = safe_directory_values(
+        &dir,
+        b"/",
+        values.iter().copied(),
+        &interpolation,
+        &mut warnings,
+    );
+    if let Ok(safe) = result {
+        let after_reset = values
+            .iter()
+            .rposition(|v| v.is_none_or(<[u8]>::is_empty))
+            .map_or(0, |i| i + 1);
+        let tail = &values[after_reset..];
+        if safe {
+            let taking = |v: &[u8]| {
+                v == b"*"
+                    || v.first() == Some(&b'/')
+                    || v.starts_with(b"~")
+                    || v.starts_with(b"%(prefix)/")
+                    || v == b"."
+            };
+            assert!(
+                tail.iter().flatten().any(|v| taking(v)
+                    || v.strip_prefix(b":(optional)")
+                        .is_some_and(|v| v != b"*" && taking(v))),
+                "{values:?}"
+            );
+        }
+        // `:(optional)` values may be skipped without a word, so they bound
+        // the count from above only.
+        let relative = |v: &&[u8]| {
+            !v.is_empty()
+                && *v != b"*"
+                && *v != b"."
+                && !v.starts_with(b"/")
+                && !v.starts_with(b"~")
+                && !v.starts_with(b"%(prefix)/")
+        };
+        let plain = values
+            .iter()
+            .flatten()
+            .filter(|v| !v.starts_with(b":(optional)") && relative(v))
+            .count();
+        let optional = values
+            .iter()
+            .flatten()
+            .filter(|v| v.starts_with(b":(optional)"))
+            .count();
+        assert!(
+            (plain..=plain + optional).contains(&warnings.len()),
+            "{values:?} {warnings:?}"
+        );
+    }
+    for warning in &warnings {
+        let _ = warning.to_string();
+    }
+    let word = shell_word(&dir);
+    if word != dir {
+        assert!(word.starts_with(b"'") && word.ends_with(b"'"), "{word:?}");
+    }
+    let _ = bare_allowed(&dir);
+}
+
+/// Glob patterns against paths: the input is a pattern, a NUL, and a text.
+/// Matching takes time bounded by the two lengths (checked against
+/// [`WILDMATCH_TIME_LIMIT`]), a pattern with no special character matches
+/// exactly itself, folding case only adds matches where there is no set or
+/// escape, and `<dir>/**` takes what is below `<dir>/`.
+pub fn wildmatch(data: &[u8]) {
+    use grft_config::wildmatch::{Flags, wildmatch};
+    let started = std::time::Instant::now();
+    let (pattern, text) = match data.iter().position(|&b| b == 0) {
+        Some(i) => (&data[..i], &data[i + 1..]),
+        None => (data, &b""[..]),
+    };
+    let exact = wildmatch(pattern, text, Flags::default());
+    let folded = wildmatch(pattern, text, Flags { casefold: true });
+    let plain = !pattern.iter().any(|b| b"*?[\\".contains(b));
+    // Folding lowers the text but not a set's characters or an escaped
+    // one, so `[A]` and `\A` stop matching `A` (as in git); outside sets
+    // and escapes it only adds matches.
+    if !pattern.iter().any(|b| b"[\\".contains(b)) {
+        assert!(!exact || folded, "folding lost a match");
+    }
+    if plain {
+        assert_eq!(exact, pattern == text);
+        assert_eq!(folded, pattern.eq_ignore_ascii_case(text));
+    }
+    if plain && pattern.ends_with(b"/") {
+        let dir = [pattern, b"**"].concat();
+        let below = [pattern, b"x/y"].concat();
+        assert!(wildmatch(&dir, &below, Flags::default()));
+    }
+    assert!(
+        started.elapsed() < WILDMATCH_TIME_LIMIT,
+        "matching took {:?}",
+        started.elapsed()
+    );
+}
+
+/// What one [`wildmatch`] run may take.
+const WILDMATCH_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);

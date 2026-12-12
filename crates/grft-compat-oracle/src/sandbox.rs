@@ -134,13 +134,14 @@ impl Sandbox {
         if let Some(git) = &self.git {
             command.env("GRFT_GIT", git);
         }
-        let work = self.work().display().to_string();
-        command.envs(
-            self.case_env
-                .iter()
-                .map(|(k, v)| (k, v.replace("{work}", &work))),
-        );
+        command.envs(self.case_env.iter().map(|(k, v)| (k, self.expand(v))));
         command
+    }
+
+    /// A case's variable value, `{work}` in it standing for the work
+    /// directory's absolute path.
+    pub fn expand(&self, value: &str) -> String {
+        value.replace("{work}", &self.work().display().to_string())
     }
 }
 

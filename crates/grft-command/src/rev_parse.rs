@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 
+use grft_core::repo::config::Locations;
 use grft_core::repo::path;
 use grft_core::repo::{self, DiscoverError, Discovery, Options, Repository};
 
@@ -131,7 +132,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     if usage || first.is_some_and(|a| BEFORE_SETUP.contains(&a)) {
         return not_implemented(stderr);
     }
-    let found = match setup(cx, !args.is_empty()) {
+    let found = match setup(cx, !args.is_empty(), stderr) {
         Ok(found) => found,
         Err(e) => {
             let _ = stderr.write_all(&repo::report_line("fatal", e.to_string().as_bytes()));
@@ -156,11 +157,21 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
 
 /// The repository, as git sets it up for rev-parse, with what git warned
 /// about on the way. With any argument, rev-parse goes on to use the
-/// repository, and git checks the settings that needs.
-fn setup(cx: &Context, uses_repository: bool) -> Result<Discovery, DiscoverError> {
-    let mut opts = Options::from_env(&cx.env)?;
+/// repository, and git checks the settings that needs. A `%(prefix)/` path
+/// (`safe.directory`, an include, a condition) that needs git's runtime
+/// prefix has it asked of the installed git, and setup starts again with it.
+fn setup(cx: &Context, uses_repository: bool, stderr: &mut dyn Write) -> Result<Discovery, String> {
+    let mut opts = Options::from_env(&cx.env).map_err(|e| e.to_string())?;
+    opts.locations =
+        Locations::from_env(&cx.env, cx.system_config.as_deref()).map_err(|e| e.to_string())?;
     opts.force_bare = cx.force_bare;
     opts.repository_settings = uses_repository;
+    let found = repo::discover_with_warnings(&opts);
+    if !matches!(found.result, Err(DiscoverError::NoRuntimePrefix(_))) {
+        return Ok(found);
+    }
+    let prefix = grft_core::install::runtime_prefix(&cx.env, stderr).map_err(|e| e.to_string())?;
+    opts.interpolation.runtime_prefix = Some(prefix);
     Ok(repo::discover_with_warnings(&opts))
 }
 

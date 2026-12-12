@@ -5,28 +5,35 @@
 //! tree, the prefix of the working directory within it, whether it is
 //! bare, its object format and its ref storage.
 //!
-//! Only the repository's own config is read: the global and system
-//! config, `include` and the `safe.directory` ownership check come later
-//! (`docs/plan/04-read-path.md`). Paths are bytes in git's form
+//! Before it reads a repository the search found, it checks, as git does,
+//! that the user owns it ([`user`]) or `safe.directory` takes it, and that
+//! `safe.bareRepository` allows a bare one ([`safe`]), from the protected
+//! configuration: the system and global files and the command line
+//! ([`config`]). After setup it reads every scope, following `include` and
+//! `includeIf` ([`mod@include`]). Paths are bytes in git's form
 //! ([`path`]): [`path::to_os`] gives the OS's path for one (on Unix, the
 //! same bytes; on Windows, the UTF-8 they are, `/` and all, which Windows
 //! takes), and [`path::from_os`] the other way.
 
+pub mod config;
 mod discover;
 pub mod environment;
 pub mod format;
 pub mod gitfile;
+pub mod include;
 pub mod layout;
 pub mod path;
+pub mod safe;
 mod search;
 pub mod settings;
+pub mod user;
 
 pub use discover::{
     BadBoolean, DOT_GIT, DiscoverError, Discovery, GIT_DIR_MAX, Options, REPORT_LINE_MAX,
-    Repository, SHALLOW_PIECE_MAX, ShallowError, Warning, discover, discover_with_warnings,
+    Repository, SHALLOW_PIECE_MAX, ShallowError, Warning, discover, discover_with_warnings, report,
     report_line, vars,
 };
 pub use environment::Environment;
 pub use format::{EntryProblem, Format, FormatError, RefStorage};
 pub use search::{ceilings, longest_ceiling};
-pub use settings::{SettingError, SettingProblem};
+pub use settings::{SettingError, SettingProblem, VariableSource};

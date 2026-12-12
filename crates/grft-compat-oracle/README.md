@@ -64,6 +64,7 @@ cwd = "dir/sub"                   # where `run` runs, relative to the work
                                   # directory; default: the work directory
 stdin = ""                        # default: closed
 env = { GIT_TRACE = "0" }         # over the oracle's own, for setup too
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" } # over env, for `run` only
 checks = ["stdout", "stderr", "status", "repo"] # default: all four
 platforms = ["unix"]              # default: everywhere; else skipped
 expect_status = 0                 # pinned for the last command, both sides
@@ -72,10 +73,19 @@ expect_stderr = ""
 ```
 
 Command lines split as a shell would split them, quotes and backslashes
-included, with nothing expanded. Setup always runs in the work directory; `cwd`
-moves only the commands under test, and must exist once setup is done. In `env`
-values, `{work}` stands for the work directory's absolute path, which differs
-from run to run (`GIT_CEILING_DIRECTORIES = "{work}/a"`).
+included, with nothing expanded but `{work}`. Setup always runs in the work
+directory; `cwd` moves only the commands under test, and must exist once setup
+is done. In `env` and `run_env` values and in the words of `setup` and `run`
+command lines, `{work}` stands for the work directory's absolute path, which
+differs from run to run (`GIT_CEILING_DIRECTORIES = "{work}/a"`,
+`"-c safe.directory={work}/r rev-parse"`). `run_env` is for what would stop git
+in setup or when it reads the state back: `GIT_CONFIG_PARAMETERS` it cannot
+parse, or `GIT_TEST_ASSUME_DIFFERENT_OWNER`, git's test knob (which grft honours
+too) that makes every repository the search finds someone else's, so the
+`safe.directory` rules can be compared by one user. The home directory is
+`../home` from the work directory, so `{ write = "../home/.gitconfig" }` writes
+the global config file; a case that reads a system file sets
+`GIT_CONFIG_NOSYSTEM = "0"` and names it in `GIT_CONFIG_SYSTEM`.
 
 A case whose setup needs what only some platforms have (Unix links or
 permissions; on Windows `git apply` makes a link a plain file, and `chmod` does

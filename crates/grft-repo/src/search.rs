@@ -294,6 +294,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
     fn ceilings_are_absolute_and_real_until_an_empty_entry() {
         let dir = tempfile::tempdir().unwrap();
         let real = path::from_os(&fs::canonicalize(dir.path()).unwrap());

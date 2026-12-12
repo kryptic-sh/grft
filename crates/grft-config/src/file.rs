@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::key::parse_key;
 use crate::value::{NumberReason, ValueError, parse_bool, parse_int};
 use crate::{Origin, ParseError, Parser};
 
@@ -47,7 +48,8 @@ impl ConfigFile {
     /// Every entry of a multi-valued `key`, in file order, matched as in
     /// [`get`](Self::get).
     pub fn get_all<'a>(&'a self, key: &[u8]) -> impl Iterator<Item = &'a Entry> + use<'a> {
-        let key = canonical_key(key);
+        // A key git would refuse matches nothing.
+        let key = parse_key(key).ok();
         self.entries
             .iter()
             .filter(move |entry| key.as_deref().is_some_and(|key| entry.is_named(key)))
@@ -73,29 +75,6 @@ impl ConfigFile {
     pub fn get_int64(&self, key: &[u8]) -> Result<Option<i64>, ValueError> {
         self.get(key).map(Entry::int64).transpose()
     }
-}
-
-/// `key` as entries' names are stored, or `None` for a key git refuses
-/// that an entry could still be named: the section (before the first dot)
-/// and the variable name (after the last) lowercased, and the subsection
-/// between them kept as it is. git also refuses other characters in the
-/// section and a newline in the subsection, which no entry's name holds,
-/// so those keys match nothing without being checked.
-fn canonical_key(key: &[u8]) -> Option<Vec<u8>> {
-    let first_dot = key.iter().position(|&b| b == b'.')?;
-    let last_dot = key.iter().rposition(|&b| b == b'.')?;
-    let (section, name) = (&key[..first_dot], &key[last_dot + 1..]);
-    let subsection = &key[first_dot..=last_dot];
-    // git refuses a key that starts with its only dot, but takes `..key`.
-    let valid = last_dot > 0
-        && name.first().is_some_and(u8::is_ascii_alphabetic)
-        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'-');
-    valid.then(|| {
-        let mut out = section.to_ascii_lowercase();
-        out.extend_from_slice(subsection);
-        out.extend(name.iter().map(u8::to_ascii_lowercase));
-        out
-    })
 }
 
 /// One `name = value` (or bare `name`) line of a config file.
@@ -126,6 +105,17 @@ impl Entry {
             origin,
             line,
         }
+    }
+
+    /// An entry from the command line, named `name` (as [`parse_key`]
+    /// gives it). git names no line for one: it is line 0.
+    pub(super) fn command_line(name: Vec<u8>, value: Option<Vec<u8>>, origin: Arc<Origin>) -> Self {
+        let split = name
+            .iter()
+            .rposition(|&b| b == b'.')
+            .map_or(0, |dot| dot + 1);
+        let (prefix, key) = name.split_at(split);
+        Self::new(Arc::from(prefix), key.to_vec(), value, origin, 0)
     }
 
     /// The full name as git stores and lists it: `section.key` or

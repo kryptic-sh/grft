@@ -1,0 +1,1000 @@
+# The config git reads outside the repository and from the command line, and
+# the `safe.*` settings read from it alone.
+#
+# The sandbox's HOME is `../home` from the work directory (XDG_CONFIG_HOME is
+# `../home/.config`), so `{ write = "../home/.gitconfig" }` is the global
+# file. GIT_CONFIG_NOSYSTEM is set; a case reading a system file sets it to 0
+# and names the file in GIT_CONFIG_SYSTEM. A bad value is how a case sees
+# which files were read and in what order: git dies on the first it checks.
+#
+# Both sides run as the same user, so a repository is never someone else's.
+# git's test knob GIT_TEST_ASSUME_DIFFERENT_OWNER, which grft honours too,
+# makes every repository the search finds someone else's; it is set in
+# `run_env` only, so setup and the reading of the state back are not refused.
+
+# Every command reads the system and global files first, `--exec-path`
+# included, from where it started.
+[[cases]]
+name = "a_bad_global_file_stops_every_command"
+formats = ["sha1"]
+setup = ["init -q", { write = "../home/.gitconfig", content = "[t\n" }]
+run = [
+  "--exec-path",
+  "rev-parse --git-dir",
+  "-C nope rev-parse",
+  "-c",
+  "-c foo rev-parse",
+]
+
+[[cases]]
+name = "a_bad_xdg_file_stops_every_command"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "../home/.config/git/config", content = "x\n[t]\nv=1\nbad=\n%\n" },
+]
+run = ["--exec-path", "rev-parse --git-dir"]
+
+[[cases]]
+name = "global_files_are_read_xdg_first"
+setup = [
+  "init -q",
+  { write = "../home/.config/git/config", content = "[core]\n\tabbrev = 2\n" },
+  { write = "../home/.gitconfig", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = ["rev-parse", "rev-parse --git-dir"]
+
+[[cases]]
+name = "the_home_gitconfig_is_read_too"
+setup = ["init -q", { write = "../home/.gitconfig", content = "[core]\n\tabbrev = 2\n" }]
+run = ["rev-parse", "-c core.abbrev=auto rev-parse"]
+
+[[cases]]
+name = "xdg_config_home_moves_the_xdg_file"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "xdg/git/config", content = "[core]\n\tabbrev = 3\n" },
+  { write = "../home/.config/git/config", content = "[t\n" },
+]
+env = { XDG_CONFIG_HOME = "{work}/xdg" }
+run = "rev-parse"
+
+# A relative XDG_CONFIG_HOME is taken from where git is when it reads it:
+# before `-C`, the directory the command started in.
+[[cases]]
+name = "a_relative_xdg_config_home_is_relative_to_where_git_started"
+formats = ["sha1"]
+setup = ["init -q r", { write = "rel/git/config", content = "[t\n" }]
+env = { XDG_CONFIG_HOME = "rel" }
+run = ["-C r rev-parse --git-dir", "--exec-path"]
+
+[[cases]]
+name = "git_config_global_replaces_both_global_files"
+setup = [
+  "init -q",
+  { write = "g", content = "[core]\n\tabbrev = 2\n" },
+  { write = "../home/.gitconfig", content = "[t\n" },
+  { write = "../home/.config/git/config", content = "[t\n" },
+]
+env = { GIT_CONFIG_GLOBAL = "{work}/g" }
+run = ["rev-parse", "--exec-path"]
+
+[[cases]]
+name = "an_empty_git_config_global_reads_no_global_file"
+formats = ["sha1"]
+setup = ["init -q", { write = "../home/.gitconfig", content = "[t\n" }]
+env = { GIT_CONFIG_GLOBAL = "" }
+run = ["rev-parse --git-dir", "--exec-path"]
+
+# A relative GIT_CONFIG_GLOBAL, after setup, is read from where git then runs:
+# the top of the work tree.
+[[cases]]
+name = "a_relative_git_config_global_after_setup"
+formats = ["sha1"]
+setup = ["init -q", { write = "x", content = "[core]\n\tabbrev = 2\n" }, { write = "sub/f", content = "" }]
+env = { GIT_CONFIG_GLOBAL = "x" }
+cwd = "sub"
+run = "rev-parse"
+
+[[cases]]
+name = "the_system_file_comes_first"
+setup = [
+  "init -q",
+  { write = "sys", content = "[core]\n\tabbrev = 2\n" },
+  { write = "../home/.gitconfig", content = "[core]\n\tfilemode = maybe\n" },
+]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/sys" }
+run = ["rev-parse", "--exec-path"]
+
+[[cases]]
+name = "a_bad_system_file_stops_every_command"
+formats = ["sha1"]
+setup = ["init -q", { write = "sys", content = "[t\n" }]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/sys" }
+run = ["--exec-path", "rev-parse --git-dir"]
+
+[[cases]]
+name = "git_config_nosystem_wins_over_git_config_system"
+formats = ["sha1"]
+setup = ["init -q", { write = "sys", content = "[t\n" }]
+env = { GIT_CONFIG_NOSYSTEM = "1", GIT_CONFIG_SYSTEM = "{work}/sys" }
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "an_empty_git_config_system_reads_no_system_file"
+formats = ["sha1"]
+setup = ["init -q"]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "" }
+run = "rev-parse --git-dir"
+
+[[cases]]
+name = "git_config_nosystem_that_is_no_boolean_stops_every_command"
+formats = ["sha1"]
+setup = ["init -q"]
+run_env = { GIT_CONFIG_NOSYSTEM = "maybe" }
+run = ["--exec-path", "rev-parse --git-dir", "-C nope rev-parse", "--frob", "-c"]
+
+# A directory where a file should be is warned about at each reading, and
+# fails the reading after setup.
+[[cases]]
+name = "a_global_file_that_is_a_directory"
+formats = ["sha1"]
+setup = ["init -q", "init -q --bare b.git", { write = "../home/.config/git/config/f", content = "" }]
+run = [
+  "--exec-path",
+  "rev-parse --git-dir",
+  "-C b.git rev-parse --git-dir",
+  "-c foo rev-parse",
+]
+
+# What a later scope sets wins: the last value of a setting git checks for a
+# command that uses the repository is the one checked.
+[[cases]]
+name = "the_command_line_wins_over_the_system_file"
+setup = [
+  "init -q",
+  { write = "sys", content = "[core]\n\tcommitGraph = maybe\n" },
+]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/sys" }
+run = [
+  "rev-parse --git-dir",
+  "-c core.commitGraph=true rev-parse --git-dir",
+]
+
+[[cases]]
+name = "the_repository_wins_over_the_global_file_and_loses_to_the_command_line"
+setup = [
+  "init -q",
+  "config core.commitGraph true",
+  { write = "../home/.gitconfig", content = "[core]\n\tcommitGraph = maybe\n" },
+]
+run = [
+  "rev-parse --git-dir",
+  "-c core.commitGraph=maybe rev-parse --git-dir",
+]
+
+# `-c`: its forms, and git's messages for bad ones, which come only when git
+# reads the config (after setup), not when it reads the option.
+[[cases]]
+name = "dash_c_forms"
+formats = ["sha1"]
+setup = ["init -q"]
+run = [
+  "-c a.b=c rev-parse --git-dir",
+  "-c a.b rev-parse --git-dir",
+  "-c a.b= rev-parse --git-dir",
+  "-c a.b=c=d rev-parse --git-dir",
+  "-c A.B.C=x rev-parse --git-dir",
+  "-c a..b=x rev-parse --git-dir",
+  "-c 'a.b c.d=x' rev-parse --git-dir",
+  "-c a.b-1=x rev-parse --git-dir",
+  "-c foo --exec-path",
+]
+
+[[cases]]
+name = "dash_c_bad_keys"
+formats = ["sha1"]
+setup = ["init -q"]
+run = [
+  "-c foo rev-parse",
+  "-c foo=bar rev-parse",
+  "-c .a=x rev-parse",
+  "-c a.=x rev-parse",
+  "-c =x rev-parse",
+  "-c '' rev-parse",
+  "-c 'a.b c=x' rev-parse",
+  "-c 'a b.c=x' rev-parse",
+  "-c a_b.c=x rev-parse",
+  "-c a.1b=x rev-parse",
+  "-c 'a.b\nc.d=x' rev-parse",
+]
+
+[[cases]]
+name = "dash_c_without_a_value_is_a_usage_error"
+formats = ["sha1"]
+run = "-c"
+checks = ["stdout", "stderr", "status"]
+expect_status = 129
+
+# Outside a repository the config is never read past the files.
+[[cases]]
+name = "dash_c_is_read_after_setup"
+formats = ["sha1"]
+setup = ["init -q r", { write = "out/f", content = "" }]
+run = ["-c foo -C out rev-parse --git-dir", "-c core.filemode=maybe -C out rev-parse --git-dir"]
+
+# git reads all of the command line's config before using any of it, after
+# the files, and checks values in scope order.
+[[cases]]
+name = "the_command_line_is_read_whole_and_last"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "../home/.gitconfig", content = "[core]\n\tabbrev = 2\n" },
+]
+run = [
+  "-c foo rev-parse",
+  "-c core.filemode=maybe rev-parse",
+  "-c core.abbrev=auto -c core.compression=12 rev-parse",
+]
+
+[[cases]]
+name = "dash_c_values_git_refuses"
+formats = ["sha1"]
+setup = ["init -q"]
+run = [
+  "-c core.filemode=maybe rev-parse",
+  "-c core.abbrev=2 rev-parse",
+  "-c core.compression=12 rev-parse",
+  "-c core.commentChar= rev-parse",
+  "-c core.compression=x rev-parse",
+  "-c push.default=x rev-parse",
+  "-c index.version=x rev-parse --git-dir",
+  "-c core.packedGitLimit=1x rev-parse --git-dir",
+  "-c core.bare=true rev-parse --is-bare-repository --show-toplevel",
+]
+
+[[cases]]
+name = "git_config_parameters_forms"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse --git-dir"
+run_env = { GIT_CONFIG_PARAMETERS = "'a.b'='c' 'd.e' 'f.g=h' 'i.j'= 'k.l'='m'\\''n'\\!'o'" }
+
+[[cases]]
+name = "git_config_parameters_bogus_format"
+formats = ["sha1"]
+setup = ["init -q"]
+run = ["rev-parse", "--exec-path"]
+run_env = { GIT_CONFIG_PARAMETERS = "  'a.b'='c'" }
+
+[[cases]]
+name = "git_config_parameters_bogus_parameter"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_PARAMETERS = "'=x'" }
+
+[[cases]]
+name = "git_config_parameters_bad_key"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_PARAMETERS = "'a.b'= 'c'" }
+
+[[cases]]
+name = "dash_c_adds_to_git_config_parameters"
+formats = ["sha1"]
+setup = ["init -q"]
+run = ["-c a.b=c rev-parse --git-dir", "-c foo rev-parse"]
+run_env = { GIT_CONFIG_PARAMETERS = "'x.y'  " }
+
+[[cases]]
+name = "git_config_count_pairs"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_COUNT = "2", GIT_CONFIG_KEY_0 = "a.b", GIT_CONFIG_VALUE_0 = "c", GIT_CONFIG_KEY_1 = "core.abbrev", GIT_CONFIG_VALUE_1 = "2" }
+
+[[cases]]
+name = "git_config_count_missing_value"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_COUNT = "2", GIT_CONFIG_KEY_0 = "a.b", GIT_CONFIG_VALUE_0 = "c", GIT_CONFIG_KEY_1 = "foo" }
+
+[[cases]]
+name = "git_config_count_missing_key"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_COUNT = "2147483647" }
+
+[[cases]]
+name = "git_config_count_bogus"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_COUNT = "1 " }
+
+[[cases]]
+name = "git_config_count_too_many"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_COUNT = "-1" }
+
+[[cases]]
+name = "git_config_count_comes_before_the_parameters"
+formats = ["sha1"]
+setup = ["init -q"]
+run = "rev-parse"
+run_env = { GIT_CONFIG_COUNT = "1", GIT_CONFIG_KEY_0 = "foo", GIT_CONFIG_VALUE_0 = "x", GIT_CONFIG_PARAMETERS = "bogus" }
+
+# safe.bareRepository=explicit: a bare repository the search finds is refused
+# unless it is the git dir of a work tree, a linked worktree or a submodule.
+[[cases]]
+name = "safe_bare_repository_explicit"
+setup = [
+  "init -q --bare b.git",
+  "init -q r",
+  "-C r commit -q --allow-empty -m x",
+  "-C r worktree add -q ../wt",
+  "init -q --bare r/.git/modules/m",
+  "init -q --bare r/sub/inner.git",
+  "init -q --bare x/.git",
+  { write = "b.git/refs/sub/f", content = "" },
+]
+run = [
+  "-c safe.bareRepository=explicit -C b.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C b.git/refs/sub rev-parse --git-dir",
+  "-c safe.bareRepository=explicit --git-dir=b.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C r/.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C r/.git/refs rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C r/.git/worktrees/wt rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C wt rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C r/.git/modules/m rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C r/sub/inner.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C x/.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -c safe.bareRepository=all -C b.git rev-parse --git-dir",
+  "-c safe.bareRepository=all -C b.git rev-parse --git-dir",
+]
+
+[[cases]]
+name = "safe_bare_repository_bad_values"
+formats = ["sha1"]
+setup = ["init -q --bare b.git", "init -q r"]
+run = [
+  "-c safe.bareRepository=bogus -C b.git rev-parse --git-dir",
+  "-c safe.bareRepository=bogus -C r rev-parse --git-dir",
+  "-c safe.bareRepository=Explicit -C b.git rev-parse --git-dir",
+  "-c safe.bareRepository= -C b.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -c safe.bareRepository=bogus -C b.git rev-parse --git-dir",
+  "-c safe.bareRepository=bogus -c safe.bareRepository=all -C b.git rev-parse --git-dir",
+  "-c foo -c safe.bareRepository=explicit -C b.git rev-parse --git-dir",
+]
+
+[[cases]]
+name = "safe_bare_repository_in_a_file"
+formats = ["sha1"]
+setup = [
+  "init -q --bare b.git",
+  "-C b.git config safe.bareRepository explicit",
+  { write = "../home/.gitconfig", content = "[safe]\n\tbareRepository = bogus\n" },
+]
+run = ["-C b.git rev-parse --git-dir", "-c safe.bareRepository=all -C b.git rev-parse --git-dir"]
+
+# Read only from protected config: the repository's own is ignored.
+[[cases]]
+name = "safe_bare_repository_in_the_repository_is_ignored"
+formats = ["sha1"]
+setup = ["init -q --bare b.git", "-C b.git config safe.bareRepository explicit"]
+run = "-C b.git rev-parse --git-dir"
+
+# The bare check comes before the repository's format is read, and before
+# its config's values.
+[[cases]]
+name = "safe_bare_repository_before_the_format"
+formats = ["sha1"]
+setup = [
+  "init -q --bare b.git",
+  { write = "b.git/config", content = "[core]\n\trepositoryformatversion = 9\n\tfilemode = maybe\n\tbare = true\n" },
+]
+run = "-c safe.bareRepository=explicit -C b.git rev-parse --git-dir"
+
+# safe.directory entries git reads but that cannot change anything for a
+# repository the user owns: git reads them only for one it does not own.
+[[cases]]
+name = "safe_directory_is_not_read_for_an_owned_repository"
+setup = [
+  "init -q",
+  "config --global safe.directory relative",
+  "config --global --add safe.directory ''",
+  "config --global --add safe.directory %(prefix)/x",
+  "config --global --add safe.directory '~grft-no-such-user/x'",
+]
+run = ["rev-parse --git-dir", "-c safe.directory=rel rev-parse --show-toplevel"]
+
+[[cases]]
+name = "someone_else_s_repository_is_refused"
+setup = ["init -q r", "init -q --bare b.git", "init -q --separate-git-dir=sep.git w", { write = "r/sub/f", content = "" }]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-C r rev-parse --git-dir",
+  "-C r/sub rev-parse --git-dir",
+  "-C r/.git rev-parse --git-dir",
+  "-C r/.git/refs rev-parse --git-dir",
+  "-C b.git rev-parse --git-dir",
+  "-C w rev-parse --git-dir",
+  "-C r rev-parse",
+  "--git-dir=r/.git rev-parse --git-dir",
+  "--git-dir=r/.git --work-tree=r rev-parse --show-toplevel",
+]
+
+# The advice quotes the path for a shell when it needs it.
+[[cases]]
+name = "the_advice_quotes_the_path"
+formats = ["sha1"]
+setup = ["init -q 'a b'", "init -q \"it's\"", "init -q 'x!y'", "init -q 'p+,-.:=@_^q'"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-C 'a b' rev-parse",
+  "-C \"it's\" rev-parse",
+  "-C 'x!y' rev-parse",
+  "-C 'p+,-.:=@_^q' rev-parse",
+]
+
+[[cases]]
+name = "safe_directory_takes_someone_else_s_repository"
+setup = ["init -q r", { write = "r/sub/f", content = "" }]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory={work}/r rev-parse --git-dir",
+  "-c safe.directory={work}/r/ -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r// -C r rev-parse --git-dir",
+  "-c safe.directory={work}//r -C r rev-parse --git-dir",
+  "-c safe.directory={work}/./r -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r/../r -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r -C r/sub rev-parse --git-dir",
+  "-c safe.directory={work}/r -C r/.git rev-parse --git-dir",
+  "-c safe.directory={work}/r/.git -C r/.git rev-parse --git-dir",
+  "-c safe.directory={work}/r/.git -C r/.git/refs rev-parse --git-dir",
+  "-c Safe.Directory={work}/r -C r rev-parse --git-dir",
+]
+
+[[cases]]
+name = "safe_directory_that_does_not_match"
+formats = ["sha1"]
+setup = ["init -q r", { write = "r/sub/f", content = "" }]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory={work}/r/* -C r rev-parse --git-dir",
+  "-c safe.directory={work}* -C r rev-parse --git-dir",
+  "-c safe.directory={work}/ -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r* -C r rev-parse --git-dir",
+  "-c safe.directory={work}/*/ -C r rev-parse --git-dir",
+  "-c safe.directory={work}/sub/../r -C r rev-parse --git-dir",
+  "-c safe.directory={work}/nope/../* -C r rev-parse --git-dir",
+  "-c safe.directory=%(prefix)/x -C r rev-parse --git-dir",
+  "-c safe.directory=~ -C r rev-parse --git-dir",
+  "-c safe.directory -C r rev-parse --git-dir",
+]
+
+[[cases]]
+name = "safe_directory_wildcards"
+setup = ["init -q r"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory=* -C r rev-parse --git-dir",
+  "-c safe.directory={work}/* -C r rev-parse --git-dir",
+  "-c safe.directory={work}//* -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r/* -C r/.git rev-parse --git-dir",
+  "-c safe.directory=/* -C r rev-parse --git-dir",
+]
+
+# An empty value (or none) empties the list so far; `.` is where git is.
+[[cases]]
+name = "safe_directory_resets_and_dot"
+formats = ["sha1"]
+setup = ["init -q r", { write = "r/sub/f", content = "" }]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory={work}/r -c safe.directory= -C r rev-parse --git-dir",
+  "-c safe.directory= -c safe.directory={work}/r -C r rev-parse --git-dir",
+  "-c safe.directory=* -c safe.directory= -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r -c safe.directory -C r rev-parse --git-dir",
+  "-c safe.directory -c safe.directory={work}/r -C r rev-parse --git-dir",
+  "-c safe.directory=. -C r rev-parse --git-dir",
+  "-c safe.directory=. -C r/sub rev-parse --git-dir",
+  "-c safe.directory=. -C r/.git rev-parse --git-dir",
+]
+
+# A relative entry is warned about and skipped, every one, whatever came
+# before.
+[[cases]]
+name = "safe_directory_relative_entries_are_warned_about"
+formats = ["sha1"]
+setup = ["init -q r"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory=r -C r rev-parse --git-dir",
+  "-c safe.directory=./ -C r rev-parse --git-dir",
+  "-c 'safe.directory=*/' -C r rev-parse --git-dir",
+  "-c safe.directory=../* -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r -c safe.directory=bogus -C r rev-parse --git-dir",
+  "-c safe.directory=* -c safe.directory=rel -C r rev-parse --git-dir",
+]
+
+# HOME is the sandbox's home, beside the work directory.
+[[cases]]
+name = "safe_directory_expands_home"
+formats = ["sha1"]
+setup = ["init -q r"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-c safe.directory=~/../work/r -C r rev-parse --git-dir",
+  "-c safe.directory=~/../* -C r rev-parse --git-dir",
+]
+
+# Only protected config: the repository's own safe.directory is ignored, and
+# the global and system files and the command line are read.
+[[cases]]
+name = "safe_directory_from_each_protected_scope"
+formats = ["sha1"]
+setup = [
+  "init -q r",
+  "-C r config safe.directory {work}/r",
+]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-C r rev-parse --git-dir",
+  "-c safe.directory=* -C r rev-parse --git-dir",
+]
+
+[[cases]]
+name = "safe_directory_in_the_system_file"
+formats = ["sha1"]
+setup = ["init -q r", { write = "sys", content = "[safe]\n\tdirectory = *\n" }]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/sys" }
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-C r rev-parse --git-dir",
+  "-c safe.directory= -C r rev-parse --git-dir",
+]
+
+[[cases]]
+name = "safe_directory_in_the_global_file"
+formats = ["sha1"]
+setup = ["init -q r", "config --global safe.directory {work}/r", "config --global --add safe.directory rel"]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = "-C r rev-parse --git-dir"
+
+# The ownership check comes after a gitfile is read and before the format
+# is; bad command-line config, read with safe.directory, comes first.
+[[cases]]
+name = "the_ownership_check_in_setup_order"
+formats = ["sha1"]
+setup = [
+  "init -q f",
+  "-C f config core.repositoryformatversion 9",
+  { write = "gf/.git", content = "gitdir: nowhere\n" },
+  "init -q r",
+]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = [
+  "-C f rev-parse --git-dir",
+  "-c safe.directory={work}/f -C f rev-parse --git-dir",
+  "-C gf rev-parse --git-dir",
+  "-c foo -C r rev-parse --git-dir",
+  "-c core.filemode=maybe -C r rev-parse --git-dir",
+  "-c safe.directory={work}/r -c core.filemode=maybe -C r rev-parse --git-dir",
+]
+
+[[cases]]
+name = "the_test_knob_is_read_at_the_ownership_check"
+formats = ["sha1"]
+setup = ["init -q r", "init -q --bare b.git", { write = "out/f", content = "" }]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "maybe" }
+run = [
+  "-C r rev-parse --git-dir",
+  "-C out rev-parse --git-dir",
+  "--git-dir=r/.git rev-parse --git-dir",
+  "-c safe.bareRepository=explicit -C b.git rev-parse --git-dir",
+  "-c foo -C r rev-parse --git-dir",
+]
+
+# Includes, in every file grft reads and from the command line.
+[[cases]]
+name = "an_include_in_the_global_file"
+setup = [
+  "init -q",
+  { write = "inc/abbrev", content = "[core]\n\tabbrev = 2\n" },
+  { write = "../home/.gitconfig", content = "[include]\n\tpath = ../work/inc/abbrev\n" },
+]
+run = ["rev-parse", "-c core.abbrev=auto rev-parse"]
+
+[[cases]]
+name = "an_include_in_the_system_file"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/abbrev", content = "[core]\n\tabbrev = 2\n" },
+  { write = "sys", content = "[include]\n\tpath = inc/abbrev\n" },
+]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/sys" }
+run = "rev-parse"
+
+[[cases]]
+name = "an_included_file_with_a_bad_line_stops_every_command"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/bad", content = "[t\n" },
+  { write = "../home/.gitconfig", content = "[include]\n\tpath = ../work/inc/bad\n" },
+]
+run = ["--exec-path", "rev-parse --git-dir"]
+
+[[cases]]
+name = "include_lines_git_refuses"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/x", content = "" },
+  { write = "g1", content = "[include]\n\tpath\n" },
+  { write = "g2", content = "[include]\n\tpath = ~grft-no-such-user/x\n" },
+  { write = "g3", content = "[include]\n\tpath = inc\n" },
+  { write = "g4", content = "[include]\n\tpath = nope\n" },
+  { write = "g5", content = "[include]\n\tpath = g5\n" },
+  { write = "g6", content = "[includeIf \"gitdir:**\"]\n\tpath\n" },
+  { write = "g7", content = "[includeIf \"gitdir:nomatch\"]\n\tpath\n" },
+]
+run = [
+  "-c include.path={work}/g1 rev-parse",
+  "-c include.path={work}/g2 rev-parse",
+  "-c include.path={work}/g3 rev-parse",
+  "-c include.path={work}/g4 rev-parse",
+  "-c include.path={work}/g5 rev-parse",
+  "-c include.path={work}/g6 rev-parse",
+  "-c include.path={work}/g7 rev-parse",
+]
+
+[[cases]]
+name = "includes_from_the_command_line"
+formats = ["sha1"]
+setup = ["init -q", { write = "inc/abbrev", content = "[core]\n\tabbrev = 2\n" }]
+run = [
+  "-c include.path={work}/inc/abbrev rev-parse",
+  "-c include.path=inc/abbrev rev-parse",
+  "-c include.path rev-parse",
+  "-c include.path= rev-parse",
+  "-c include.path={work}/inc rev-parse",
+  "-c includeIf.gitdir:**.path={work}/inc/abbrev rev-parse",
+  "-c includeIf.gitdir:**.path=inc/abbrev rev-parse",
+  "-c includeIf.gitdir:./x.path={work}/inc/abbrev rev-parse",
+  "-c includeIf.gitdir:nomatch.path=inc/abbrev rev-parse",
+]
+
+[[cases]]
+name = "includes_ten_deep_and_no_more"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/c0", content = "[include]\n\tpath = c1\n" },
+  { write = "inc/c1", content = "[include]\n\tpath = c2\n" },
+  { write = "inc/c2", content = "[include]\n\tpath = c3\n" },
+  { write = "inc/c3", content = "[include]\n\tpath = c4\n" },
+  { write = "inc/c4", content = "[include]\n\tpath = c5\n" },
+  { write = "inc/c5", content = "[include]\n\tpath = c6\n" },
+  { write = "inc/c6", content = "[include]\n\tpath = c7\n" },
+  { write = "inc/c7", content = "[include]\n\tpath = c8\n" },
+  { write = "inc/c8", content = "[include]\n\tpath = c9\n" },
+  { write = "inc/c9", content = "[include]\n\tpath = c10\n" },
+  { write = "inc/c10", content = "[core]\n\tabbrev = 2\n" },
+]
+run = ["-c include.path={work}/inc/c1 rev-parse", "-c include.path={work}/inc/c0 rev-parse"]
+
+# The depth is checked once a file is found: a missing file at the eleventh
+# level is skipped, as at any other.
+[[cases]]
+name = "a_missing_file_ten_deep_is_skipped"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/c0", content = "[include]\n\tpath = c1\n" },
+  { write = "inc/c1", content = "[include]\n\tpath = c2\n" },
+  { write = "inc/c2", content = "[include]\n\tpath = c3\n" },
+  { write = "inc/c3", content = "[include]\n\tpath = c4\n" },
+  { write = "inc/c4", content = "[include]\n\tpath = c5\n" },
+  { write = "inc/c5", content = "[include]\n\tpath = c6\n" },
+  { write = "inc/c6", content = "[include]\n\tpath = c7\n" },
+  { write = "inc/c7", content = "[include]\n\tpath = c8\n" },
+  { write = "inc/c8", content = "[include]\n\tpath = c9\n" },
+  { write = "inc/c9", content = "[include]\n\tpath = c10\n" },
+]
+run = ["-c include.path={work}/inc/c0 rev-parse", "-c include.path={work}/inc/c1 rev-parse --git-dir"]
+
+[[cases]]
+name = "relative_conditions_from_the_command_line"
+formats = ["sha1"]
+setup = [
+  "init -q r",
+  "init -q --bare b.git",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-c includeIf.worktree:./.path={work}/inc/maybe -C b.git rev-parse --git-dir",
+  "-c includeIf.worktree/i:./.path={work}/inc/maybe -C b.git rev-parse --git-dir",
+  "-c includeIf.gitdir:./.path={work}/inc/maybe -C b.git rev-parse --git-dir",
+  "-c includeIf.worktree:./.path={work}/inc/maybe -C r rev-parse --git-dir",
+  "-c includeIf.gitdir:./.path={work}/inc/maybe -C r rev-parse --git-dir",
+]
+
+# The condition is read for every key of the section, so what it prints is
+# printed for a key that includes nothing.
+[[cases]]
+name = "a_condition_is_read_for_any_key"
+formats = ["sha1"]
+setup = ["init -q"]
+run = [
+  "-c includeIf.gitdir:./.foo=x rev-parse --git-dir",
+  "-c includeIf.gitdir:./.pathx=x rev-parse --git-dir",
+]
+
+# `./` is the including file's directory taken literally (`d[1]` is not a
+# set), and the rest of the pattern is a pattern.
+[[cases]]
+name = "a_dot_prefix_is_literal"
+formats = ["sha1"]
+setup = [
+  "init -q d[1]/r",
+  "init -q d1/r",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+  { write = "d[1]/cfg", content = "[includeIf \"gitdir:./r/\"]\n\tpath = ../inc/maybe\n[includeIf \"gitdir:./?/.git\"]\n\tpath = ../inc/maybe\n" },
+]
+env = { GIT_CONFIG_GLOBAL = "{work}/d[1]/cfg" }
+run = ["-C d[1]/r rev-parse --git-dir", "-C d1/r rev-parse --git-dir"]
+
+# `~user/` that names no one leaves the pattern as written, with `**/`
+# before it.
+[[cases]]
+name = "a_home_that_cannot_be_expanded_in_a_condition"
+formats = ["sha1"]
+setup = [
+  "init -q ~grft-no-such-user/r",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-c includeIf.gitdir:~grft-no-such-user/r/.path={work}/inc/maybe -C ~grft-no-such-user/r rev-parse --git-dir",
+  "-c includeIf.worktree:~grft-no-such-user/r.path={work}/inc/maybe -C ~grft-no-such-user/r rev-parse --git-dir",
+  "-c includeIf.gitdir:~grft-no-such-user/x/.path={work}/inc/maybe -C ~grft-no-such-user/r rev-parse --git-dir",
+]
+
+# The first pass for `hasconfig` reads the sources again, and what it
+# prints is printed again.
+[[cases]]
+name = "the_hasconfig_first_pass_warns_again"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "dd/f", content = "" },
+  { write = "inc/a", content = "" },
+]
+env = { GIT_CONFIG_GLOBAL = "{work}/dd" }
+run = [
+  "rev-parse --git-dir",
+  "-c includeIf.hasconfig:remote.*.url:**.path={work}/inc/a rev-parse --git-dir",
+  "-c includeIf.hasconfig:remote.*.url:**.path={work}/inc/a -c includeIf.gitdir:./.path=x rev-parse --git-dir",
+]
+
+# `onbranch` is the branch `HEAD` resolves to through loose symbolic refs, up
+# to four of them (`HEAD` the first); the include would fail the command.
+[[cases]]
+name = "onbranch_follows_symbolic_refs"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+  "symbolic-ref refs/heads/d1 refs/heads/main",
+  "symbolic-ref refs/heads/d2 refs/heads/d1",
+  "symbolic-ref refs/heads/d3 refs/heads/d2",
+  "symbolic-ref refs/heads/d4 refs/heads/d3",
+  "symbolic-ref HEAD refs/heads/d3",
+]
+run = [
+  "-c includeIf.onbranch:main.path={work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.onbranch:d3.path={work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.onbranch:d*.path={work}/inc/maybe rev-parse --git-dir",
+]
+
+[[cases]]
+name = "onbranch_gives_up_five_symbolic_refs_deep"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+  "symbolic-ref refs/heads/d1 refs/heads/main",
+  "symbolic-ref refs/heads/d2 refs/heads/d1",
+  "symbolic-ref refs/heads/d3 refs/heads/d2",
+  "symbolic-ref refs/heads/d4 refs/heads/d3",
+  "symbolic-ref HEAD refs/heads/d4",
+]
+run = [
+  "-c includeIf.onbranch:main.path={work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.onbranch:**.path={work}/inc/maybe rev-parse --git-dir",
+]
+
+# A reftable repository's HEAD file says `refs/heads/.invalid`, which is
+# not what its branch is; `onbranch:main` is in known_divergences.toml.
+[[cases]]
+name = "onbranch_in_a_reftable_repository"
+formats = ["sha1"]
+setup = [
+  "init -q -b main --ref-format=reftable",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = "-c includeIf.onbranch:.invalid.path={work}/inc/maybe rev-parse --git-dir"
+
+# git dies over a HOME with no real path where a condition expands `~/`.
+[[cases]]
+name = "a_home_without_a_real_path_in_a_condition"
+formats = ["sha1"]
+setup = [
+  "init -q r",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run_env = { HOME = "{work}/nonexistent/q" }
+run = [
+  "-c includeIf.gitdir:~/r/.path={work}/inc/maybe -C r rev-parse --git-dir",
+  "-c includeIf.worktree:~/r.path={work}/inc/maybe -C r rev-parse --git-dir",
+  "-c includeIf.gitdir:~nosuchuser/r/.path={work}/inc/maybe -C r rev-parse --git-dir",
+]
+
+# `%(prefix)/` is git's runtime prefix (`/usr/` for a git under `/usr`) in an
+# include path, reached from it by `..` up to the root, and in a `gitdir:` or
+# `worktree:` condition, where a repository in a directory literally named
+# `%(prefix)` is what shows it was expanded and so does not match.
+[[cases]]
+name = "the_runtime_prefix_in_includes_and_conditions"
+formats = ["sha1"]
+platforms = ["unix"]
+setup = [
+  "init -q %(prefix)/r",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-c include.path=%(prefix)/../../../../../../../../../../../../{work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.gitdir:%(prefix)/r/.path={work}/inc/maybe -C %(prefix)/r rev-parse --git-dir",
+  "-c includeIf.worktree:%(prefix)/r.path={work}/inc/maybe -C %(prefix)/r rev-parse --git-dir",
+  "-c includeIf.gitdir:{work}/%(prefix)/r/.path={work}/inc/maybe -C %(prefix)/r rev-parse --git-dir",
+]
+
+# The repository's own config follows includes too, but not for its format
+# or core.bare, which git reads from the file alone.
+[[cases]]
+name = "an_include_in_the_repository_config"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/f", content = "[core]\n\tbare = true\n\trepositoryformatversion = 9\n[extensions]\n\tobjectformat = sha256\n" },
+  "config include.path ../inc/f",
+]
+run = "rev-parse --is-bare-repository --show-toplevel --show-object-format"
+
+[[cases]]
+name = "an_include_in_the_repository_config_is_checked"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "inc/f", content = "[core]\n\tfilemode = maybe\n" },
+  "config include.path ../inc/f",
+]
+run = "rev-parse --git-dir"
+
+# An include in protected config changes what safe.* say.
+[[cases]]
+name = "an_included_safe_bare_repository"
+formats = ["sha1"]
+setup = [
+  "init -q --bare b.git",
+  { write = "inc/bare", content = "[safe]\n\tbareRepository = explicit\n" },
+  { write = "../home/.gitconfig", content = "[include]\n\tpath = ../work/inc/bare\n" },
+]
+run = "-C b.git rev-parse --git-dir"
+
+[[cases]]
+name = "an_included_safe_directory_reset"
+formats = ["sha1"]
+setup = [
+  "init -q r",
+  { write = "inc/reset", content = "[safe]\n\tdirectory =\n" },
+  { write = "inc/star", content = "[safe]\n\tdirectory = *\n" },
+  { write = "../home/.gitconfig", content = "[safe]\n\tdirectory = *\n[include]\n\tpath = ../work/inc/reset\n" },
+]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+run = ["-C r rev-parse --git-dir", "-c include.path={work}/inc/star -C r rev-parse --git-dir"]
+
+# Where safe.* are read there is no repository yet: only hasconfig can hold.
+[[cases]]
+name = "conditional_includes_in_protected_config"
+formats = ["sha1"]
+setup = [
+  "init -q --bare b.git",
+  { write = "inc/bare", content = "[safe]\n\tbareRepository = explicit\n" },
+  { write = "../home/.gitconfig", content = "[includeIf \"gitdir:**\"]\n\tpath = ../work/inc/bare\n[includeIf \"onbranch:**\"]\n\tpath = ../work/inc/bare\n[includeIf \"hasconfig:remote.*.url:z\"]\n\tpath = ../work/inc/bare\n" },
+]
+run = ["-C b.git rev-parse --git-dir", "-c remote.q.url=z -C b.git rev-parse --git-dir"]
+
+[[cases]]
+name = "conditional_includes_in_a_repository"
+setup = [
+  "init -q r",
+  "init -q --bare b.git",
+  { write = "r/sub/f", content = "" },
+  { write = "inc/abbrev", content = "[core]\n\tabbrev = 2\n" },
+]
+run = [
+  "-c includeIf.gitdir:{work}/r/.git.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.gitdir:{work}/r/.path={work}/inc/abbrev -C r/sub rev-parse",
+  "-c includeIf.gitdir:{work}/r.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.gitdir:r/.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.gitdir/i:R/.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.gitdir:R/.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.gitdir:{work}/r/.git/.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.gitdir:{work}/b.git/.path={work}/inc/abbrev -C b.git rev-parse",
+  "-c includeIf.gitdir:{work}/b.git/.path={work}/inc/abbrev -C b.git/refs rev-parse",
+  "-c includeIf.worktree:{work}/r.path={work}/inc/abbrev -C r/sub rev-parse",
+  "-c includeIf.worktree:{work}/r/.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.worktree:**.path={work}/inc/abbrev -C b.git rev-parse",
+  "-c includeIf.onbranch:**.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.onbranch:nope.path={work}/inc/abbrev -C r rev-parse",
+  "-c includeIf.onbranch:**.path={work}/inc/abbrev -C r/.git rev-parse",
+  "-c includeIf.nocolon.path={work}/inc/abbrev -C r rev-parse",
+]
+
+[[cases]]
+name = "hasconfig_includes"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  "remote add origin https://example.com/x/y.git",
+  { write = "inc/abbrev", content = "[core]\n\tabbrev = 2\n" },
+  { write = "inc/url", content = "[remote \"o\"]\n\turl = https://evil/\n" },
+  { write = "inc/bad", content = "[t\n" },
+]
+run = [
+  "-c includeIf.hasconfig:remote.*.url:https://example.com/**.path={work}/inc/abbrev rev-parse",
+  "-c includeIf.hasconfig:remote.*.url:https://example.com/*.path={work}/inc/abbrev rev-parse",
+  "-c includeIf.hasconfig:remote.*.url:nomatch.path={work}/inc/url rev-parse",
+  "-c includeIf.hasconfig:remote.*.url:nomatch.path={work}/inc/bad rev-parse",
+  "-c includeIf.hasconfig:remote.*.url:https://c/**.path={work}/inc/abbrev -c remote.x.url=https://c/1 rev-parse",
+]
+
+# With no work tree, core.bare is the last value from any source, an
+# included one too (whether there is a work tree was decided from the
+# repository's own file).
+[[cases]]
+name = "core_bare_from_any_source_without_a_work_tree"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  "config --unset core.bare",
+  { write = "inc/false", content = "[core]\n\tbare = false\n" },
+]
+env = { GIT_DIR = "{work}/.git", GIT_IMPLICIT_WORK_TREE = "0" }
+run = [
+  "rev-parse --is-bare-repository",
+  "-c core.bare=false rev-parse --is-bare-repository",
+  "-c include.path={work}/inc/false rev-parse --is-bare-repository",
+]
+
+[[cases]]
+name = "core_bare_in_the_global_file_without_a_work_tree"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  "config --unset core.bare",
+  { write = "../home/.gitconfig", content = "[core]\n\tbare = false\n" },
+]
+env = { GIT_DIR = "{work}/.git", GIT_IMPLICIT_WORK_TREE = "0" }
+run = "rev-parse --is-bare-repository"
