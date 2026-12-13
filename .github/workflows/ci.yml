@@ -2,8 +2,11 @@ name: CI
 
 # fmt, clippy, tests and a smoke run on Linux, macOS and Windows, plus
 # dependency hygiene and the git compatibility oracle against a pinned git.
-# A v* tag also builds the release archives and publishes them: the GitHub
-# Release, crates.io, the AUR, the Homebrew tap, the Scoop bucket and Alpine.
+# Pushes to main also build the release archives and rehearse the release; a
+# `v*` tag publishes it: the GitHub Release with its notes and every archive,
+# then crates.io and the Alpine package, then the AUR, Homebrew and Scoop. The
+# checks and release steps that have a shared action in kryptic-sh/actions use
+# it, pinned to an exact tag.
 
 on:
   pull_request:
@@ -92,12 +95,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
         with:
-          toolchain: stable
           components: rustfmt
-          cache: false
-      - run: rustup update --no-self-update stable
+          cache: 'false'
       - run: cargo fmt --all --check
 
   clippy:
@@ -131,12 +132,7 @@ jobs:
       RUSTDOCFLAGS: '-D warnings'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
       - run: cargo doc --workspace --no-deps --all-features --locked
 
   machete:
@@ -146,10 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-machete
-      - run: cargo machete
+      - uses: kryptic-sh/actions/machete@v0.5.0
 
   deny:
     name: cargo-deny
@@ -158,10 +151,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-deny
-      - run: cargo deny --all-features check
+      - uses: kryptic-sh/actions/cargo-deny@v0.5.0
 
   audit:
     name: cargo-audit
@@ -170,12 +160,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-audit
       # Plain `cargo audit` fails only on real vulnerabilities; unmaintained /
       # yanked advisories are warnings, matching deny.toml's policy.
-      - run: cargo audit
+      - uses: kryptic-sh/actions/cargo-audit@v0.5.0
 
   # The fuzz crate (fuzz/, its own workspace) on stable: formatted, lint
   # clean, and every committed seed and regression input through its target,
@@ -187,15 +174,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
         with:
-          toolchain: stable
-          components: clippy, rustfmt
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: fuzz
+          components: clippy,rustfmt
+          working-directory: fuzz
       - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - run:
           cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked --
@@ -213,14 +195,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: kryptic-sh/actions/miri@v0.5.0
         with:
-          toolchain: nightly
-          components: miri
-          cache: false
-      - run: rustup update --no-self-update nightly
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo +nightly miri test -p grft-repo
+          tests: '-p grft-repo'
 
   test:
     name: test ${{ matrix.os }}
@@ -594,12 +571,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -728,20 +700,81 @@ jobs:
             exit 1
           fi
 
+  # A bad tag must fail before anything is public, and the github-release
+  # job makes the release public. On a v* ref this checks the tag against
+  # Cargo.toml, that the version is a plain X.Y.Z (the AUR and Alpine cannot
+  # take a prerelease or build-metadata version, and crates.io would publish
+  # it before they failed) and that the changelog has the tag's section;
+  # elsewhere it succeeds without doing anything, so `build` still runs on
+  # main.
+  preflight:
+    name: Check the tag
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match Cargo.toml version v$version"
+            exit 1
+          fi
+          case "$version" in
+            *[-+]*)
+              echo "::error::version $version has a prerelease or build suffix; only X.Y.Z releases are published"
+              exit 1
+              ;;
+          esac
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: kryptic-sh/actions/github-release@v0.5.0
+        with:
+          dry-run: 'true'
+
   # Release jobs. They live in this file, not in an `on: release` workflow,
   # because releases created with GITHUB_TOKEN do not fire downstream
   # triggers. The org's other projects (hrdr, gatr) run the same pipeline.
   #
   # Runs on every push to main and every v* tag or dispatch, never for pull
   # requests: the archives are built (and the artifact smoked) before a tag
-  # is cut, so packaging breakage shows up on main. Publishing to the GitHub
-  # Release is a separate tag-gated job. On a push or dispatch the `changes`
-  # selector runs every group, so `test` is never skipped here.
+  # is cut, so packaging breakage shows up on main. Each leg only uploads
+  # workflow artifacts: github-release attaches them all to the release in
+  # one step once every leg has passed. Every check job and the preflight
+  # gate it, because a red check must stop the release going public; on a
+  # push or dispatch the `changes` selector runs every group, so none of them
+  # is skipped here. `t-suite` is not part of the gate: its failures are
+  # expected while grft implements little of git.
   #
   # Every package installs the binary as `grft` only, never as `git`.
   build:
     name: Build ${{ matrix.target }}
-    needs: [test]
+    needs:
+      [
+        preflight,
+        fmt,
+        clippy,
+        docs,
+        machete,
+        deny,
+        audit,
+        fuzz-replay,
+        miri,
+        test,
+        smoke,
+        oracle,
+        ownership,
+        package,
+      ]
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     strategy:
@@ -806,23 +839,6 @@ jobs:
             archive: tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Verify tag matches Cargo.toml version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$CARGO_VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME != Cargo.toml version $CARGO_VERSION"
-            exit 1
-          fi
-          # The AUR and Alpine cannot take a prerelease or build-metadata
-          # version, and crates.io would publish it before they failed.
-          case "$CARGO_VERSION" in
-            *[-+]*)
-              echo "version $CARGO_VERSION has a prerelease or build suffix; only X.Y.Z releases are published"
-              exit 1
-              ;;
-          esac
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           toolchain: stable
@@ -949,25 +965,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
       - run: cargo package --workspace --exclude grft-compat-oracle --locked
 
-  # Only a release tag publishes, pushed or dispatched; a dispatch on a
-  # branch builds its archives and stops. The `release` environment admits
-  # `v*` tags only (the publishing secrets are org-level, visible to every
-  # repository), so the `if:` is not the only thing standing between a branch
-  # and a release. `t-suite` is not part of the release gate: its failures are
-  # expected while grft implements little of git.
-  publish-github-release:
-    name: Publish GitHub Release
+  # Creates the GitHub release in one step, once every build leg has passed:
+  # the notes are the changelog's section for the tag, and every archive and
+  # checksum from the build legs is attached at once. A failure in this job or
+  # before it leaves no release behind. It never overwrites assets, so once it
+  # has succeeded a full re-run or dispatch fails here, on purpose, before
+  # anything else publishes and before published binaries and checksums can be
+  # replaced by rebuilt ones. To recover a release, use "Re-run failed jobs":
+  # this job, already green, is not run again. The crates, the Alpine package
+  # and the package channels come after it, as they need the release to
+  # exist. Only a release tag publishes, pushed or dispatched; a dispatch on a
+  # branch builds its archives and stops.
+  github-release:
+    name: GitHub release
+    needs: [build, smoke-cross]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: grft-*
+          merge-multiple: true
+          path: dist
+      - uses: kryptic-sh/actions/github-release@v0.5.0
+        with:
+          files: dist/*
+
+  # The workspace's publishable crates, in dependency order, which
+  # crates-publish works out itself; grft-compat-oracle is `publish = false`.
+  publish-crates:
+    name: Publish to crates.io
     needs:
       [
-        changes,
         fmt,
         clippy,
         docs,
@@ -980,198 +1018,77 @@ jobs:
         smoke,
         oracle,
         ownership,
+        package,
         build,
         smoke-cross,
-        package,
+        github-release,
       ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # crates-publish needs cargo 1.90 or later, which the stable that
+      # rust-setup installs is. No cache: the verify build is a one-off.
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
+        with:
+          # Empty, so the toolchain action does not add its own warnings
+          # setting; the workflow-level `RUSTFLAGS` still applies, so
+          # warnings still fail the publish build, as in the check jobs.
+          build-warnings: ''
+          cache: 'false'
+      - id: crates
+        uses: kryptic-sh/actions/crates-publish@v0.5.0
+        with:
+          token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      # The action returns once the sparse index lists each version; this
+      # reads the registry API itself, so a skipped or partial publish fails
+      # the run.
+      - name: Confirm the version is on crates.io
+        env:
+          TAG: ${{ github.ref_name }}
+          CRATES: ${{ steps.crates.outputs.order }}
+        shell: bash
+        run: |
+          version="${TAG#v}"
+          [ -n "$CRATES" ] || { echo "::error::crates-publish reported no crates"; exit 1; }
+          for crate in $CRATES; do
+            url="https://crates.io/api/v1/crates/$crate/$version"
+            found=false
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              if curl -fsS -A 'kryptic-sh-grft-ci (https://github.com/kryptic-sh/grft)' "$url" | jq -e --arg v "$version" '.version.num == $v and (.version.yanked | not)' > /dev/null; then
+                found=true
+                break
+              fi
+              echo "attempt $attempt: $crate $version not visible yet"
+              sleep 15
+            done
+            if [ "$found" != true ]; then
+              echo "::error::$crate $version did not appear on crates.io"
+              exit 1
+            fi
+            echo "$crate $version is on crates.io"
+          done
+
+  # The AUR, Homebrew and Scoop jobs read the release's .sha256 files and
+  # push over SSH, so they run last, once the crates are on crates.io and the
+  # Alpine package is up. Their steps are not yet a shared action
+  # (kryptic-sh/actions, plan 03); see docs/backlog.md.
+  aur-bin:
+    name: Publish AUR (grft-bin)
+    needs: [publish-crates, alpine]
     if: startsWith(github.ref, 'refs/tags/v')
     environment: release
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: grft-*
-          merge-multiple: true
-          path: dist
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          files: dist/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  publish-crates:
-    name: Publish to crates.io
-    needs: [publish-github-release]
-    environment: release
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - name: Publish workspace crates (topo order, idempotent)
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          # Crates the preflight found published and matching, space separated.
-          VERIFIED=""
-          # Publish helper: idempotency probe (crates.io 403s
-          # UA-less requests, so it must send a User-Agent), 429 retries
-          # parsing the "try again after" timestamp (11-min fallback), and
-          # pacing between crates to stay under the publish rate limits.
-          publish_if_missing() {
-            local crate="$1"
-            local url="https://crates.io/api/v1/crates/${crate}/${VERSION}"
-            if curl -fsS -A "${crate}-release-ci" -o /dev/null "$url"; then
-              # Skip only what the preflight saw in the index and matched. The
-              # API and the index can disagree while the index lags, and a
-              # version this run did not check could be other code.
-              case " $VERIFIED " in
-                *" ${crate} "*)
-                  echo "::notice::${crate}@${VERSION} already on crates.io and verified, skipping"
-                  return 0
-                  ;;
-              esac
-              echo "::error::${crate}@${VERSION} exists on crates.io but the preflight did not verify it against the index; re-run once the index has caught up"
-              return 1
-            fi
-            local attempt=0
-            while [ $attempt -lt 6 ]; do
-              if cargo publish -p "${crate}" --locked 2>&1 | tee /tmp/publish_"${crate}".log; then
-                # Pacing across the workspace (cargo itself waits for index
-                # propagation before returning).
-                sleep 25
-                return 0
-              fi
-              if grep -qiE "429|Too Many Requests" /tmp/publish_"${crate}".log; then
-                local wait_until wait_secs target
-                # Match the RFC 1123 stamp exactly. The old pattern was
-                # `try again after [^.]+`, which runs past the timestamp and
-                # stops at the first period — inside `crates.io` — yielding
-                # "… 10:18:27 GMT and see https://crates". `date -d` then fails,
-                # the substitution is empty, the arithmetic goes hugely negative
-                # and the floor below turns every wait into a flat 30s, which
-                # retries before the limit lifts and gives up half-published.
-                wait_until=$(grep -oE 'try again after [A-Za-z]{3}, [0-9]{1,2} [A-Za-z]{3} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT' \
-                  /tmp/publish_"${crate}".log | head -1 | sed 's/try again after //' || true)
-                if [ -n "$wait_until" ] && target=$(date -d "$wait_until" +%s 2>/dev/null); then
-                  wait_secs=$(( target - $(date +%s) + 15 ))
-                  # Only a floor for a stamp already in the past, never a cap:
-                  # sleeping less than the server asked for burns an attempt and
-                  # pushes the next slot further out.
-                  [ "$wait_secs" -lt 15 ] && wait_secs=15
-                  echo "::warning::rate limited publishing ${crate}, sleeping ${wait_secs}s until $wait_until"
-                else
-                  wait_secs=660
-                  echo "::warning::rate limited publishing ${crate}, sleeping ${wait_secs}s (11 min fallback; no parsable stamp)"
-                fi
-                sleep "$wait_secs"
-                attempt=$(( attempt + 1 ))
-              else
-                echo "::error::publish failed for ${crate} (non-rate-limit error)"
-                return 1
-              fi
-            done
-            # Every attempt honours the server's own timestamp: a whole release
-            # publishes every crate in `ORDER`, and crates.io refills the "updates to existing
-            # crates" bucket about once a minute, so a release cut minutes after
-            # another one needs real patience here.
-            echo "::error::publish failed for ${crate} after 6 rate-limit retries"
-            return 1
-          }
-          # Dependency order: grft-hash and grft-config have no internal
-          # dependencies, grft-repo needs both, grft-core needs those three,
-          # grft-command needs grft-core, and the `grft` binary needs
-          # grft-command, so it goes last.
-          ORDER="grft-hash grft-config grft-repo grft-core grft-command grft"
-          # A crate missing from ORDER fails the release *before* anything is
-          # uploaded, rather than half-publishing and stranding the binary: a new
-          # library that ships without being added here cannot be published, and
-          # neither can `grft` once the libs ahead of it are already up — leaving
-          # a tagged release with no binary. `publish = false` members (the
-          # oracle) are not publishable and are not listed.
-          MEMBERS=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.publish != []) | .name' | sort)
-          LISTED=$(printf '%s\n' $ORDER | sort)
-          if [ "$MEMBERS" != "$LISTED" ]; then
-            echo "::error::publish list drift — every publishable workspace member must be in ORDER, in dependency order"
-            diff <(echo "$LISTED") <(echo "$MEMBERS") | sed 's/^/  /' || true
-            exit 1
-          fi
-          # Preflight, before anything is uploaded. A crate already on crates.io
-          # at this version is skipped below, which is right for a re-run of
-          # the same tag and wrong when that upload is some other code (a
-          # version published earlier from another tree): the release would
-          # then publish the other crates against it, permanently. So every
-          # crate in ORDER that is already published at VERSION must have the
-          # checksum of the .crate this tree packages. A re-run of the same tag
-          # packages the same files, so it passes.
-          index_path() {
-            local n="$1"
-            case ${#n} in
-              1) echo "1/$n" ;;
-              2) echo "2/$n" ;;
-              3) echo "3/${n:0:1}/$n" ;;
-              *) echo "${n:0:2}/${n:2:2}/$n" ;;
-            esac
-          }
-          # Prints the sparse index's checksum for crate@VERSION, or nothing
-          # when the crate or that version is not published. Anything else
-          # than a 200 or a 404 from the index is an error, not "not published".
-          published_cksum() {
-            local crate="$1" code
-            code=$(curl -sS -A "${crate}-release-ci" -o /tmp/index_"${crate}" -w '%{http_code}' \
-              "https://index.crates.io/$(index_path "$crate")")
-            case "$code" in
-              200) jq -r --arg v "$VERSION" 'select(.vers == $v) | .cksum' /tmp/index_"${crate}" ;;
-              404) ;;
-              *)
-                echo "::error::crates.io index answered $code for ${crate}" >&2
-                return 1
-                ;;
-            esac
-          }
-          # --no-verify: the build is the package job's.
-          cargo package --workspace --exclude grft-compat-oracle --locked --no-verify
-          TARGET_DIR=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
-          MISMATCH=0
-          for CRATE in $ORDER; do
-            REMOTE=$(published_cksum "$CRATE")
-            if [ -z "$REMOTE" ]; then
-              echo "${CRATE}@${VERSION} is not on crates.io yet"
-              continue
-            fi
-            LOCAL=$(sha256sum "$TARGET_DIR/package/${CRATE}-${VERSION}.crate" | cut -d' ' -f1)
-            if [ "$REMOTE" != "$LOCAL" ]; then
-              echo "::error::${CRATE}@${VERSION} is already on crates.io with checksum ${REMOTE}, but this tree packages ${LOCAL}: that upload is other code, and publishing the rest of the release against it would be permanent. Cut a new version instead."
-              MISMATCH=1
-            else
-              echo "${CRATE}@${VERSION} is on crates.io and matches this tree"
-              VERIFIED="$VERIFIED $CRATE"
-            fi
-          done
-          if [ "$MISMATCH" -ne 0 ]; then
-            exit 1
-          fi
-          for CRATE in $ORDER; do
-            publish_if_missing "$CRATE"
-          done
-
-  aur-bin:
-    name: Publish AUR (grft-bin)
-    needs: [publish-github-release]
-    environment: release
-    runs-on: ubuntu-latest
-    # Pinned by digest, like every action here by commit, so a re-pointed tag
-    # cannot reach the job that holds AUR_SSH_KEY. `latest` as of 2026-11-23;
-    # refresh by reading the tag's current digest from Docker Hub.
+    # Pinned by digest, like the third-party actions here by commit, so a
+    # re-pointed tag cannot reach the job that holds AUR_SSH_KEY. `latest` as
+    # of 2026-11-23; refresh by reading the tag's current digest from Docker
+    # Hub.
     container: archlinux:latest@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d
     steps:
       # -u as well as -y: the pinned image ages, and installing onto it with a
@@ -1239,7 +1156,8 @@ jobs:
 
   brew-tap:
     name: Publish Homebrew formula
-    needs: [publish-github-release]
+    needs: [publish-crates, alpine]
+    if: startsWith(github.ref, 'refs/tags/v')
     environment: release
     runs-on: ubuntu-latest
     steps:
@@ -1295,7 +1213,8 @@ jobs:
 
   scoop-bucket:
     name: Publish Scoop manifest
-    needs: [publish-github-release]
+    needs: [publish-crates, alpine]
+    if: startsWith(github.ref, 'refs/tags/v')
     environment: release
     runs-on: ubuntu-latest
     steps:
@@ -1347,66 +1266,96 @@ jobs:
           git commit -m "grft ${{ steps.tag.outputs.version }}"
           git push origin HEAD:main
 
+  # The Alpine package, built by the shared alpine-apk action from the
+  # release's musl tarball and uploaded to the same release. It builds from
+  # pkg/alpine/APKBUILD.in rather than a generated APKBUILD, because the
+  # template installs a post-install message (grft is never installed as
+  # `git`) that a generated one cannot.
   alpine:
-    name: Publish Alpine .apk
-    needs: [publish-github-release]
-    environment: release
+    name: Build .apk for Alpine (x86_64)
+    needs: [github-release]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    # Pinned by digest, as `aur-bin`'s image is. `latest` as of 2026-11-08;
-    # refresh by reading the tag's current digest from Docker Hub.
-    container: alpine:latest@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - name: Install deps
-        run: apk add --no-cache alpine-sdk bash curl coreutils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Resolve version
-        id: tag
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-      - name: Render APKBUILD
-        run: |
-          set -euo pipefail
-          VERSION=${{ steps.tag.outputs.version }}
-          BASE="https://github.com/kryptic-sh/grft/releases/download/v${VERSION}"
-          curl -fsSLO "$BASE/grft-v${VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          SHA512=$(sha512sum "grft-v${VERSION}-x86_64-unknown-linux-musl.tar.gz" | awk '{print $1}')
-          mkdir -p out
-          sed -e "s/{VERSION}/${VERSION}/g" \
-              -e "s/{SHA512_X86_64}/${SHA512}/g" \
-              pkg/alpine/APKBUILD.in > out/APKBUILD
-          cp pkg/alpine/grft.post-install out/
-          if grep -n '{[A-Z0-9_]*}' out/APKBUILD; then echo "::error::unfilled placeholder in out/APKBUILD"; exit 1; fi
-      - name: Build .apk
-        run: |
-          adduser -D builder
-          addgroup builder abuild
-          mkdir -p /var/cache/distfiles
-          chmod a+w /var/cache/distfiles
-          cp "grft-v${{ steps.tag.outputs.version }}-x86_64-unknown-linux-musl.tar.gz" /var/cache/distfiles/
-          chown -R builder out
-          su builder -c 'abuild-keygen -a -n'
-          # Install the pubkey BEFORE building or index signing fails.
-          cp /home/builder/.abuild/*.rsa.pub /etc/apk/keys/
-          su builder -c "cd $PWD/out && abuild -F -r"
-          APK=$(find /home/builder/packages -name 'grft-*.apk' | head -1)
-          cp "$APK" .
-          sha256sum "$(basename "$APK")" > "$(basename "$APK").sha256"
-      - name: Upload .apk to release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          files: |
-            grft-*.apk
-            grft-*.apk.sha256
-          fail_on_unmatched_files: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - uses: kryptic-sh/actions/alpine-apk@v0.5.0
+        with:
+          template: pkg/alpine/APKBUILD.in
 
+  # Rehearses the release on every push to main. The changelog must hold
+  # the section for the current version. crates-publish packages every
+  # crate, runs `cargo publish --dry-run` for those not yet on crates.io, and
+  # compares a published version with its upload by content: a crate changed
+  # without a version bump only warns while every crate is published, and
+  # fails once some crate is not (a release candidate). The alpine-apk dry
+  # run builds the .apk from a stand-in tarball. No token and no `release`
+  # environment; a dry run only reads crates.io.
+  rehearse-release:
+    name: Rehearse the release
+    if: github.ref == 'refs/heads/main'
+    needs: [fmt, clippy, test, deny]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Same setting as publish-crates, so the rehearsal builds with the same
+      # flags.
+      - uses: kryptic-sh/actions/rust-setup@v0.5.0
+        with:
+          build-warnings: ''
+          cache: 'false'
+      - id: version
+        shell: bash
+        run: |
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="grft") | .version')
+          echo "tag=v$crate" >> "$GITHUB_OUTPUT"
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+      - uses: kryptic-sh/actions/github-release@v0.5.0
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+          dry-run: 'true'
+      - uses: kryptic-sh/actions/crates-publish@v0.5.0
+        with:
+          dry-run: 'true'
+      # A stand-in for the release's musl tarball: alpine-apk only installs
+      # the files, so a shell script serves as the binary.
+      - name: Build a stand-in tarball
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          mkdir stub
+          printf '#!/bin/sh\necho stub\n' > stub/grft
+          chmod 755 stub/grft
+          cp README.md LICENSE stub/
+          tar -czf "grft-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
+      - uses: kryptic-sh/actions/alpine-apk@v0.5.0
+        with:
+          dry-run: 'true'
+          tarball:
+            grft-${{ steps.version.outputs.tag
+            }}-x86_64-unknown-linux-musl.tar.gz
+          tag: ${{ steps.version.outputs.tag }}
+          version: ${{ steps.version.outputs.version }}
+          template: pkg/alpine/APKBUILD.in
+
+  # The release's own verdict: every check and release job must succeed on a
+  # tag, none of them skipped.
   tag-release-status:
     name: tag-release status
     needs:
       [
         changes,
+        preflight,
         fmt,
         clippy,
         docs,
@@ -1419,41 +1368,38 @@ jobs:
         smoke,
         oracle,
         ownership,
+        package,
         build,
         smoke-cross,
-        package,
-        publish-github-release,
+        github-release,
         publish-crates,
+        alpine,
         aur-bin,
         brew-tap,
         scoop-bucket,
-        alpine,
       ]
     # Not limited to pushes: the publish jobs run for a dispatch on a tag as
     # well, so this judges that run too.
     if: always() && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - run: |
-          RESULT='${{ toJSON(needs.*.result) }}'
-          echo "Release job results: $RESULT"
-          if ! echo "$RESULT" | jq -e 'all(. == "success")' >/dev/null; then
-            echo "Every required check and publish job must succeed on a release tag"
-            exit 1
-          fi
-          echo "All release checks and publish jobs completed successfully"
+      - uses: kryptic-sh/actions/ci-verdict@v0.5.0
+        with:
+          needs: ${{ toJSON(needs) }}
 
   # The one check to require. A job the `changes` selector left out reports as
   # skipped, which is not a failure, so a run passes when every job below
-  # succeeded or was skipped by design (t-suite, build, smoke-cross and package
-  # are, on pull requests), and the selector itself succeeded (a selector
-  # failure skips everything). The publish jobs are not listed: they run only
-  # for tags, and tag-release-status covers them.
+  # succeeded or was skipped by design (t-suite, preflight, build,
+  # smoke-cross and package are, on pull requests), and the selector itself
+  # succeeded (a selector failure skips everything). The publish jobs are not
+  # listed: they run only for tags, and tag-release-status covers them.
   ci-result:
     name: CI result
     needs:
       [
         changes,
+        preflight,
         fmt,
         clippy,
         docs,
@@ -1467,19 +1413,16 @@ jobs:
         oracle,
         ownership,
         t-suite,
+        package,
         build,
         smoke-cross,
-        package,
       ]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if ! echo "$NEEDS" | jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' >/dev/null; then
-            echo "A required check failed or was cancelled"
-            exit 1
-          fi
-          echo "Every selected check passed"
+      - uses: kryptic-sh/actions/ci-verdict@v0.5.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          allow-skipped: '*'
+          require-success: changes

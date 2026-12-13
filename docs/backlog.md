@@ -215,11 +215,84 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   stderr to close; a grandchild holding them open (a daemon a command starts)
   would block it. Nothing in the corpus does this yet.
 
+## CI and release pipeline
+
+- **A release moved onto the shared `kryptic-sh/actions` and has not run yet.**
+  `.github/workflows/ci.yml` now releases through `github-release`,
+  `crates-publish` and `alpine-apk` (pinned `v0.5.0`), with `preflight`,
+  `rehearse-release` and `ci-verdict`. Only static checks have run. The next
+  push to `main` proves the parts that run there: the `miri` action in place of
+  the hand-written job, `fuzz-replay` on `rust-setup` with
+  `working-directory: fuzz` (the toolchain file is read from the repository
+  root, one level up), `build` waiting for every check (`oracle` and `ownership`
+  included, so archives are built only after they pass), and `rehearse-release`
+  (its `alpine-apk` dry run in template mode was checked by reading `build.sh`
+  and `build-in-alpine.sh` at `v0.5.0`, not by a build; the template's own
+  download URL should not be fetched, as the stand-in tarball is already in the
+  distfile cache under the name the template gives it). Only the next tag proves
+  `github-release`, the real `crates-publish`, the real `alpine-apk` and the
+  assets: read that run's jobs and the release's assets against v0.1.1's (an
+  archive and a `.sha256` file for each of the seven targets, and the Alpine
+  `.apk` with its `.sha256`). The `clippy`, `test`, `smoke`, `oracle`,
+  `ownership` and `build` jobs keep their own `setup-rust-toolchain` steps: they
+  are macOS and Windows matrices, which `rust-setup` does not run on. `changes`
+  still picks four job groups (`rust`, `deps`, `fuzz`, `oracle`) in
+  `scripts/ci-changes.sh`, so there is no per-job list for `ci-result` to be
+  checked against; a job added with the wrong group name would read as skipped.
+  Left as it is until the groups need splitting.
+- **The Alpine package still builds from `pkg/alpine/APKBUILD.in`.** The
+  template installs `grft.post-install`, the message that grft is never
+  installed as `git`, which the generated APKBUILD of `alpine-apk` cannot
+  (compared by reading `render_generated` at `v0.5.0`: it installs the binary,
+  `LICENSE` and `README.md`, which the template does too, and nothing else). So
+  the job passes `template:` and keeps the template's `# Maintainer:` line.
+  Moving to the generated form needs the action to take a post-install script.
+- **The release environment and its secrets.** The `release` environment exists,
+  with a `v*` tag policy and no secrets. Until the owner moves them, the jobs
+  that use it (`publish-crates`, `aur-bin`, `brew-tap`, `scoop-bucket`) read the
+  repository's or organisation's. The owner runs, for each of
+  `CARGO_REGISTRY_TOKEN`, `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY`:
+  `gh secret set <NAME> --env release -R kryptic-sh/grft`, then deletes any
+  repository-level copies.
+- **The AUR, Homebrew and Scoop jobs are still hand-written in `ci.yml`.** They
+  wait for `kryptic-sh/actions` v0.6.0, which is to carry the AUR, Homebrew and
+  Scoop actions (`aur-bin`, `brew-tap` and `scoop-bucket` exist on that
+  repository's main, unreleased). Moving to `brew-tap` also needs
+  `pkg/homebrew/grft.rb.in` rewritten in the action's style: no `url` or
+  `sha256` inside `on_arm` / `on_intel` (use `if Hardware::CPU.arm?`). It would
+  have to keep its `caveats` block (the note that grft never shadows `git`),
+  which the action may not generate; not checked. Their steps are unchanged;
+  what changed is `needs` (`publish-crates` and `alpine` instead of
+  `publish-github-release`) and an explicit `if:` on a tag ref. A prerelease tag
+  needs no skip on them: `preflight` refuses any version with a `-` or `+`
+  suffix, as the old `build` step did, so no job runs for one.
+- **`publish-crates` against the old publish script.** The old script ran
+  `cargo publish` for six crates in a hand-kept `ORDER` (failing on a drift from
+  the workspace's publishable members), paused 25 s after each, and refused any
+  crate already on crates.io whose `.crate` checksum differed from this tree's.
+  `crates-publish` at `v0.5.0` works the order out from the workspace's path
+  dependencies, so a new member needs no list; makes up to six attempts on a
+  `429`, as before (the timestamp crates.io gives, else eleven minutes); and
+  treats a published crate with another checksum as unchanged when only
+  `.cargo_vcs_info.json` and `Cargo.lock` differ, which the old script failed.
+  It waits for the sparse index to list each crate it published, but for a fixed
+  600 s, and the old script never waited itself. `grft` reaches its other crates
+  through a chain of dependencies, so a slow index would show here before it
+  does in a single-crate repository. `kryptic-sh/actions` main adds a
+  configurable longer wait (`index-wait`) and retries on a 5xx and on a
+  dependency not indexed yet; it comes with the next tag, so bump the pin then.
+- **A dispatched run on a tag ref still publishes.** The publish jobs gate on
+  `startsWith(github.ref, 'refs/tags/v')`, not on the event, so a
+  `workflow_dispatch` on a tag ref publishes (a dispatch from a branch publishes
+  nothing). `github-release` refuses to overwrite assets, so a dispatch on an
+  already released tag fails there before anything else publishes.
+  `tag-release-status` is not limited to pushes, so it judges that run too.
+
 ## Not set up yet
 
 - **Release pipeline gaps, deliberate for now.** No `.deb` or `.rpm` (no channel
   consumes them), no Windows arm64 build (hrdr has none; gatr does), no
   completions or man page in the packages (grft has no `--completions` or
-  `--man`, and its command line must match git's), and the Arch and Alpine
-  container digests are refreshed by hand (Dependabot's `github-actions`
-  ecosystem does not read them).
+  `--man`, and its command line must match git's), and the Arch container digest
+  of `aur-bin` is refreshed by hand (Dependabot's `github-actions` ecosystem
+  does not read it).

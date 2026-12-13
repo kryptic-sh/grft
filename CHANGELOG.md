@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A release's notes are the changelog's section for the tag, not GitHub's
+  generated list of commits, and a tag whose changelog has no such section fails
+  before anything is built. The release carries the same files as before: the
+  archives and `.sha256` files for each target, and the Alpine `.apk`.
+
 ## [0.1.1] - 2026-12-12
 
 ### Added
