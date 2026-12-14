@@ -219,7 +219,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 - **A release moved onto the shared `kryptic-sh/actions` and has not run yet.**
   `.github/workflows/ci.yml` now releases through `github-release`,
-  `crates-publish` and `alpine-apk` (pinned `v0.5.0`), with `preflight`,
+  `crates-publish` and `alpine-apk` (pinned `v0.6.0`), with `preflight`,
   `rehearse-release` and `ci-verdict`. Only static checks have run. The next
   push to `main` proves the parts that run there: the `miri` action in place of
   the hand-written job, `fuzz-replay` on `rust-setup` with
@@ -254,33 +254,38 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   `CARGO_REGISTRY_TOKEN`, `AUR_SSH_KEY`, `BREW_SSH_KEY` and `SCOOP_SSH_KEY`:
   `gh secret set <NAME> --env release -R kryptic-sh/grft`, then deletes any
   repository-level copies.
-- **The AUR, Homebrew and Scoop jobs are still hand-written in `ci.yml`.** They
-  wait for `kryptic-sh/actions` v0.6.0, which is to carry the AUR, Homebrew and
-  Scoop actions (`aur-bin`, `brew-tap` and `scoop-bucket` exist on that
-  repository's main, unreleased). Moving to `brew-tap` also needs
-  `pkg/homebrew/grft.rb.in` rewritten in the action's style: no `url` or
-  `sha256` inside `on_arm` / `on_intel` (use `if Hardware::CPU.arm?`). It would
-  have to keep its `caveats` block (the note that grft never shadows `git`),
-  which the action may not generate; not checked. Their steps are unchanged;
-  what changed is `needs` (`publish-crates` and `alpine` instead of
-  `publish-github-release`) and an explicit `if:` on a tag ref. A prerelease tag
-  needs no skip on them: `preflight` refuses any version with a `-` or `+`
-  suffix, as the old `build` step did, so no job runs for one.
+- **The AUR and Homebrew channels render from templates, not generated.**
+  `aur-bin` and `brew-tap` can generate a file, but not what grft's carry: the
+  PKGBUILD's `install=` script (`pkg/aur/grft-bin.install`, which `aur-bin` only
+  takes as an extra file; its generated PKGBUILD has no `install=`) and the
+  formula's `caveats` block, both the note that grft never shadows `git`. Only
+  Scoop is generated, and renders the manifest `pkg/scoop/grft.json.in` did,
+  byte for byte (rendered offline from the action's `render_generated`, not by a
+  run). Moving AUR or Homebrew to generated mode needs the action to take an
+  install script or caveats text. None of the three has run yet: the next tag
+  proves the real jobs, and `rehearse-release` dry-runs them on pushes to `main`
+  while the current version has a release.
+- **The bump commit's run skips the channel dry runs.** They read the `.sha256`
+  files of the current version's release, which does not exist until its tag is
+  pushed, so the run of the bump commit (before the tag) skips them and the
+  first run that exercises them is the next push to `main` after the release. A
+  change to the packages made in a release cut is therefore first rehearsed
+  after it ships.
 - **`publish-crates` against the old publish script.** The old script ran
   `cargo publish` for six crates in a hand-kept `ORDER` (failing on a drift from
   the workspace's publishable members), paused 25 s after each, and refused any
   crate already on crates.io whose `.crate` checksum differed from this tree's.
-  `crates-publish` at `v0.5.0` works the order out from the workspace's path
+  `crates-publish` at `v0.6.0` works the order out from the workspace's path
   dependencies, so a new member needs no list; makes up to six attempts on a
   `429`, as before (the timestamp crates.io gives, else eleven minutes); and
   treats a published crate with another checksum as unchanged when only
   `.cargo_vcs_info.json` and `Cargo.lock` differ, which the old script failed.
-  It waits for the sparse index to list each crate it published, but for a fixed
-  600 s, and the old script never waited itself. `grft` reaches its other crates
+  It waits for the sparse index to list each crate it published (the
+  `index-wait` input, default 3600 s, which `ci.yml` leaves as it is), retries
+  an upload that crates.io answered with a server error, and retries when cargo
+  cannot see a dependency uploaded moments ago. `grft` reaches its other crates
   through a chain of dependencies, so a slow index would show here before it
-  does in a single-crate repository. `kryptic-sh/actions` main adds a
-  configurable longer wait (`index-wait`) and retries on a 5xx and on a
-  dependency not indexed yet; it comes with the next tag, so bump the pin then.
+  does in a single-crate repository.
 - **A dispatched run on a tag ref still publishes.** The publish jobs gate on
   `startsWith(github.ref, 'refs/tags/v')`, not on the event, so a
   `workflow_dispatch` on a tag ref publishes (a dispatch from a branch publishes
@@ -293,6 +298,4 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **Release pipeline gaps, deliberate for now.** No `.deb` or `.rpm` (no channel
   consumes them), no Windows arm64 build (hrdr has none; gatr does), no
   completions or man page in the packages (grft has no `--completions` or
-  `--man`, and its command line must match git's), and the Arch container digest
-  of `aur-bin` is refreshed by hand (Dependabot's `github-actions` ecosystem
-  does not read it).
+  `--man`, and its command line must match git's).
