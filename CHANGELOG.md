@@ -10,8 +10,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A release's notes are the changelog's section for the tag, not GitHub's
   generated list of commits, and a tag whose changelog has no such section fails
-  before anything is built. The release carries the same files as before: the
-  archives and `.sha256` files for each target, and the Alpine `.apk`.
+  before anything is built. Apart from Intel macOS's archive (see Removed), the
+  release carries the same files as before: the archives and `.sha256` files for
+  each target, and the Alpine `.apk`.
+
+### Removed
+
+- Intel macOS (`x86_64-apple-darwin`): from the next release there is no release
+  archive or `.sha256` file for it, and the Homebrew formula installs on Apple
+  Silicon only (`depends_on arch: :arm64`). macOS releases are Apple Silicon
+  only from then on.
 
 ## [0.1.1] - 2026-12-12
 

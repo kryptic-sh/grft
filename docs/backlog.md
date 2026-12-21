@@ -219,7 +219,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 - **A release moved onto the shared `kryptic-sh/actions` and has not run yet.**
   `.github/workflows/ci.yml` now releases through `github-release`,
-  `crates-publish` and `alpine-apk` (pinned by commit, `v0.6.4`), with
+  `crates-publish` and `alpine-apk` (pinned by commit, `v0.7.0`), with
   `preflight`, `rehearse-release` and `ci-verdict`. Only static checks have run.
   The next push to `main` proves the parts that run there: the `miri` action in
   place of the hand-written job, `fuzz-replay` on `rust-setup` with
@@ -232,14 +232,14 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   distfile cache under the name the template gives it). Only the next tag proves
   `github-release`, the real `crates-publish`, the real `alpine-apk` and the
   assets: read that run's jobs and the release's assets against v0.1.1's (an
-  archive and a `.sha256` file for each of the seven targets, and the Alpine
-  `.apk` with its `.sha256`). The `clippy`, `test`, `smoke`, `oracle`,
-  `ownership` and `build` jobs keep their own `setup-rust-toolchain` steps: they
-  are macOS and Windows matrices, which `rust-setup` does not run on. `changes`
-  still picks four job groups (`rust`, `deps`, `fuzz`, `oracle`) in
-  `scripts/ci-changes.sh`, so there is no per-job list for `ci-result` to be
-  checked against; a job added with the wrong group name would read as skipped.
-  Left as it is until the groups need splitting.
+  archive and a `.sha256` file for each of its targets but Intel macOS, which is
+  no longer built, and the Alpine `.apk` with its `.sha256`). The `clippy`,
+  `test`, `smoke`, `oracle`, `ownership` and `build` jobs keep their own
+  `setup-rust-toolchain` steps: they are macOS and Windows matrices, which
+  `rust-setup` does not run on. `changes` still picks four job groups (`rust`,
+  `deps`, `fuzz`, `oracle`) in `scripts/ci-changes.sh`, so there is no per-job
+  list for `ci-result` to be checked against; a job added with the wrong group
+  name would read as skipped. Left as it is until the groups need splitting.
 - **The Alpine package still builds from `pkg/alpine/APKBUILD.in`.** The
   template installs `grft.post-install`, the message that grft is never
   installed as `git`, which the generated APKBUILD of `alpine-apk` cannot
@@ -275,7 +275,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   `cargo publish` for six crates in a hand-kept `ORDER` (failing on a drift from
   the workspace's publishable members), paused 25 s after each, and refused any
   crate already on crates.io whose `.crate` checksum differed from this tree's.
-  `crates-publish` (unchanged since `v0.6.0`, so as at the `v0.6.4` pin) works
+  `crates-publish` (unchanged since `v0.6.0`, so as at the `v0.7.0` pin) works
   the order out from the workspace's path dependencies, so a new member needs no
   list; makes up to six attempts on a `429`, as before (the timestamp crates.io
   gives, else eleven minutes); and treats a published crate with another
