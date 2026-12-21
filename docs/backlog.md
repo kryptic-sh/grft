@@ -219,10 +219,10 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 - **A release moved onto the shared `kryptic-sh/actions` and has not run yet.**
   `.github/workflows/ci.yml` now releases through `github-release`,
-  `crates-publish` and `alpine-apk` (pinned `v0.6.0`), with `preflight`,
-  `rehearse-release` and `ci-verdict`. Only static checks have run. The next
-  push to `main` proves the parts that run there: the `miri` action in place of
-  the hand-written job, `fuzz-replay` on `rust-setup` with
+  `crates-publish` and `alpine-apk` (pinned by commit, `v0.6.4`), with
+  `preflight`, `rehearse-release` and `ci-verdict`. Only static checks have run.
+  The next push to `main` proves the parts that run there: the `miri` action in
+  place of the hand-written job, `fuzz-replay` on `rust-setup` with
   `working-directory: fuzz` (the toolchain file is read from the repository
   root, one level up), `build` waiting for every check (`oracle` and `ownership`
   included, so archives are built only after they pass), and `rehearse-release`
@@ -275,17 +275,17 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   `cargo publish` for six crates in a hand-kept `ORDER` (failing on a drift from
   the workspace's publishable members), paused 25 s after each, and refused any
   crate already on crates.io whose `.crate` checksum differed from this tree's.
-  `crates-publish` at `v0.6.0` works the order out from the workspace's path
-  dependencies, so a new member needs no list; makes up to six attempts on a
-  `429`, as before (the timestamp crates.io gives, else eleven minutes); and
-  treats a published crate with another checksum as unchanged when only
-  `.cargo_vcs_info.json` and `Cargo.lock` differ, which the old script failed.
-  It waits for the sparse index to list each crate it published (the
-  `index-wait` input, default 3600 s, which `ci.yml` leaves as it is), retries
-  an upload that crates.io answered with a server error, and retries when cargo
-  cannot see a dependency uploaded moments ago. `grft` reaches its other crates
-  through a chain of dependencies, so a slow index would show here before it
-  does in a single-crate repository.
+  `crates-publish` (unchanged since `v0.6.0`, so as at the `v0.6.4` pin) works
+  the order out from the workspace's path dependencies, so a new member needs no
+  list; makes up to six attempts on a `429`, as before (the timestamp crates.io
+  gives, else eleven minutes); and treats a published crate with another
+  checksum as unchanged when only `.cargo_vcs_info.json` and `Cargo.lock`
+  differ, which the old script failed. It waits for the sparse index to list
+  each crate it published (the `index-wait` input, default 3600 s, which
+  `ci.yml` leaves as it is), retries an upload that crates.io answered with a
+  server error, and retries when cargo cannot see a dependency uploaded moments
+  ago. `grft` reaches its other crates through a chain of dependencies, so a
+  slow index would show here before it does in a single-crate repository.
 - **A dispatched run on a tag ref still publishes.** The publish jobs gate on
   `startsWith(github.ref, 'refs/tags/v')`, not on the event, so a
   `workflow_dispatch` on a tag ref publishes (a dispatch from a branch publishes
