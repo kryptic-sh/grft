@@ -42,6 +42,16 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Found, not fixed
 
+- **The scheduled `config_file` fuzz target fails on a NUL in a subsection
+  name.** Every Fuzz run since at least 2026-12-17 (scheduled, on 8678c41, and
+  the push run 50850918770 on bb13146) stops on the input `[c "S\0"]y` (Base64
+  `W2MgIlMAIl15`): the parser yields an entry named `c.S` whose lookup through
+  `file.get` finds nothing, failing the round-trip assertion in `config_file` in
+  `fuzz/src/lib.rs`. git refuses a NUL inside a quoted subsection, so the likely
+  fix is that grft's parser refuses it too (or `parse_key` rejects the name);
+  not reproduced locally, and the crash input is not yet in
+  `fuzz/seeds/config_file`. It predates the CI rollout and should be fixed
+  before grft's next release.
 - **`0b` integers are now confirmed on every platform, but the comments still
   say unverified.** CI run 48988849970 passed the corpus case
   `binary_integers_as_the_c_library_reads_them` on Windows and macOS, so Git for
