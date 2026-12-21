@@ -95,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
         with:
           components: rustfmt
           cache: 'false'
@@ -132,7 +132,7 @@ jobs:
       RUSTDOCFLAGS: '-D warnings'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
       - run: cargo doc --workspace --no-deps --all-features --locked
 
   machete:
@@ -142,7 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/machete@v0.6.0
+      - uses: kryptic-sh/actions/machete@v0.6.4
 
   deny:
     name: cargo-deny
@@ -151,7 +151,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@v0.6.0
+      - uses: kryptic-sh/actions/cargo-deny@v0.6.4
 
   audit:
     name: cargo-audit
@@ -162,7 +162,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Plain `cargo audit` fails only on real vulnerabilities; unmaintained /
       # yanked advisories are warnings, matching deny.toml's policy.
-      - uses: kryptic-sh/actions/cargo-audit@v0.6.0
+      - uses: kryptic-sh/actions/cargo-audit@v0.6.4
 
   # The fuzz crate (fuzz/, its own workspace) on stable: formatted, lint
   # clean, and every committed seed and regression input through its target,
@@ -174,7 +174,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
         with:
           components: clippy,rustfmt
           working-directory: fuzz
@@ -195,7 +195,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/miri@v0.6.0
+      - uses: kryptic-sh/actions/miri@v0.6.4
         with:
           tests: '-p grft-repo'
 
@@ -571,7 +571,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -737,7 +737,7 @@ jobs:
               ;;
           esac
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: kryptic-sh/actions/github-release@v0.6.0
+        uses: kryptic-sh/actions/github-release@v0.6.4
         with:
           dry-run: 'true'
 
@@ -965,7 +965,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
       - run: cargo package --workspace --exclude grft-compat-oracle --locked
 
   # Creates the GitHub release in one step, once every build leg has passed:
@@ -996,7 +996,7 @@ jobs:
           pattern: grft-*
           merge-multiple: true
           path: dist
-      - uses: kryptic-sh/actions/github-release@v0.6.0
+      - uses: kryptic-sh/actions/github-release@v0.6.4
         with:
           files: dist/*
 
@@ -1035,7 +1035,7 @@ jobs:
           persist-credentials: false
       # crates-publish needs cargo 1.90 or later, which the stable that
       # rust-setup installs is. No cache: the verify build is a one-off.
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
         with:
           # Empty, so the toolchain action does not add its own warnings
           # setting; the workflow-level `RUSTFLAGS` still applies, so
@@ -1043,7 +1043,7 @@ jobs:
           build-warnings: ''
           cache: 'false'
       - id: crates
-        uses: kryptic-sh/actions/crates-publish@v0.6.0
+        uses: kryptic-sh/actions/crates-publish@v0.6.4
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists each version; this
@@ -1098,7 +1098,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/aur-bin@v0.6.0
+      - uses: kryptic-sh/actions/aur-bin@v0.6.4
         with:
           ssh-key: ${{ secrets.AUR_SSH_KEY }}
           template: pkg/aur/PKGBUILD-bin.in
@@ -1117,7 +1117,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/brew-tap@v0.6.0
+      - uses: kryptic-sh/actions/brew-tap@v0.6.4
         with:
           ssh-key: ${{ secrets.BREW_SSH_KEY }}
           template: pkg/homebrew/grft.rb.in
@@ -1132,7 +1132,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: kryptic-sh/actions/scoop-bucket@v0.6.0
+      - uses: kryptic-sh/actions/scoop-bucket@v0.6.4
         with:
           ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
           description: Git-compatible command line built on the grft libraries
@@ -1159,7 +1159,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/alpine-apk@v0.6.0
+      - uses: kryptic-sh/actions/alpine-apk@v0.6.4
         with:
           template: pkg/alpine/APKBUILD.in
 
@@ -1187,7 +1187,7 @@ jobs:
           persist-credentials: false
       # Same setting as publish-crates, so the rehearsal builds with the same
       # flags.
-      - uses: kryptic-sh/actions/rust-setup@v0.6.0
+      - uses: kryptic-sh/actions/rust-setup@v0.6.4
         with:
           build-warnings: ''
           cache: 'false'
@@ -1197,11 +1197,11 @@ jobs:
           crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="grft") | .version')
           echo "tag=v$crate" >> "$GITHUB_OUTPUT"
           echo "version=$crate" >> "$GITHUB_OUTPUT"
-      - uses: kryptic-sh/actions/github-release@v0.6.0
+      - uses: kryptic-sh/actions/github-release@v0.6.4
         with:
           tag: ${{ steps.version.outputs.tag }}
           dry-run: 'true'
-      - uses: kryptic-sh/actions/crates-publish@v0.6.0
+      - uses: kryptic-sh/actions/crates-publish@v0.6.4
         with:
           dry-run: 'true'
       # A stand-in for the release's musl tarball: alpine-apk only installs
@@ -1216,7 +1216,7 @@ jobs:
           chmod 755 stub/grft
           cp README.md LICENSE stub/
           tar -czf "grft-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
-      - uses: kryptic-sh/actions/alpine-apk@v0.6.0
+      - uses: kryptic-sh/actions/alpine-apk@v0.6.4
         with:
           dry-run: 'true'
           tarball:
@@ -1253,20 +1253,20 @@ jobs:
               ;;
           esac
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/aur-bin@v0.6.0
+        uses: kryptic-sh/actions/aur-bin@v0.6.4
         with:
           dry-run: 'true'
           tag: ${{ steps.version.outputs.tag }}
           template: pkg/aur/PKGBUILD-bin.in
           files: pkg/aur/LICENSE pkg/aur/.gitignore pkg/aur/grft-bin.install
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/brew-tap@v0.6.0
+        uses: kryptic-sh/actions/brew-tap@v0.6.4
         with:
           dry-run: 'true'
           tag: ${{ steps.version.outputs.tag }}
           template: pkg/homebrew/grft.rb.in
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/scoop-bucket@v0.6.0
+        uses: kryptic-sh/actions/scoop-bucket@v0.6.4
         with:
           dry-run: 'true'
           tag: ${{ steps.version.outputs.tag }}
@@ -1313,7 +1313,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: kryptic-sh/actions/ci-verdict@v0.6.0
+      - uses: kryptic-sh/actions/ci-verdict@v0.6.4
         with:
           needs: ${{ toJSON(needs) }}
 
@@ -1350,7 +1350,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: kryptic-sh/actions/ci-verdict@v0.6.0
+      - uses: kryptic-sh/actions/ci-verdict@v0.6.4
         with:
           needs: ${{ toJSON(needs) }}
           allow-skipped: '*'
