@@ -13,6 +13,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before anything is built. Apart from Intel macOS's archive (see Removed), the
   release carries the same files as before: the archives and `.sha256` files for
   each target, and the Alpine `.apk`.
+- The package description is now "Git-compatible command-line tool built on the
+  grft libraries" on crates.io (`grft`), Homebrew, Scoop and Alpine, and that
+  text followed by " (binary release)" on the AUR, all read from `Cargo.toml`.
+- The AUR package's maintainer changed from
+  `kryptic.sh <hello at kryptic dot sh>` to `mxaddict <mxaddict@kryptic.sh>`,
+  and the AUR repository's `LICENSE` is now the 0BSD license that Arch puts AUR
+  package sources under, in place of a copy of grft's MIT license; grft itself
+  is still MIT.
+- Every crate published to crates.io now carries grft's MIT `LICENSE` file.
 
 ### Removed
 

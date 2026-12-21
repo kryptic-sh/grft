@@ -1,6 +1,6 @@
 [package]
 name = "grft"
-description = "A git-compatible command line, built on the grft libraries."
+description = "Git-compatible command-line tool built on the grft libraries"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,11 @@ authors.workspace = true
 readme.workspace = true
 keywords = ["git", "vcs", "version-control", "cli"]
 categories = ["command-line-utilities", "development-tools"]
+
+# Package channel values Cargo has no field for, read by the kryptic-sh/actions
+# packaging actions (alpine-apk, aur-bin, brew-tap, scoop-bucket).
+[package.metadata.kryptic.scoop]
+notes = "grft is installed as `grft` only, never as `git`, so it never shadows the git on your system. To run it as git, link or alias it yourself."
 
 [dependencies]
 grft-command.workspace = true

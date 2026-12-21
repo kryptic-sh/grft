@@ -229,7 +229,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 - **A release moved onto the shared `kryptic-sh/actions` and has not run yet.**
   `.github/workflows/ci.yml` now releases through `github-release`,
-  `crates-publish` and `alpine-apk` (pinned by commit, `v0.7.0`), with
+  `crates-publish` and `alpine-apk` (pinned by commit, `v0.8.0`), with
   `preflight`, `rehearse-release` and `ci-verdict`. Only static checks have run.
   The next push to `main` proves the parts that run there: the `miri` action in
   place of the hand-written job, `fuzz-replay` on `rust-setup` with
@@ -255,7 +255,8 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   installed as `git`, which the generated APKBUILD of `alpine-apk` cannot
   (compared by reading `render_generated` at `v0.5.0`: it installs the binary,
   `LICENSE` and `README.md`, which the template does too, and nothing else). So
-  the job passes `template:` and keeps the template's `# Maintainer:` line.
+  the job passes `template:`; its `# Maintainer:`, description, homepage and
+  license are the action's placeholders, filled from `apps/grft/Cargo.toml`.
   Moving to the generated form needs the action to take a post-install script.
 - **The release environment and its secrets.** The `release` environment exists,
   with a `v*` tag policy and no secrets. Until the owner moves them, the jobs
@@ -271,10 +272,11 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   formula's `caveats` block, both the note that grft never shadows `git`. Only
   Scoop is generated, and renders the manifest `pkg/scoop/grft.json.in` did,
   byte for byte (rendered offline from the action's `render_generated`, not by a
-  run). Moving AUR or Homebrew to generated mode needs the action to take an
-  install script or caveats text. None of the three has run yet: the next tag
-  proves the real jobs, and `rehearse-release` dry-runs them on pushes to `main`
-  while the current version has a release.
+  run) but for the description, which is now the crate's. Moving AUR or Homebrew
+  to generated mode needs the action to take an install script or caveats text.
+  None of the three has run yet: the next tag proves the real jobs, and
+  `rehearse-release` dry-runs them on pushes to `main` while the current version
+  has a release.
 - **The bump commit's run skips the channel dry runs.** They read the `.sha256`
   files of the current version's release, which does not exist until its tag is
   pushed, so the run of the bump commit (before the tag) skips them and the
@@ -285,7 +287,7 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   `cargo publish` for six crates in a hand-kept `ORDER` (failing on a drift from
   the workspace's publishable members), paused 25 s after each, and refused any
   crate already on crates.io whose `.crate` checksum differed from this tree's.
-  `crates-publish` (unchanged since `v0.6.0`, so as at the `v0.7.0` pin) works
+  `crates-publish` (unchanged since `v0.6.0`, so as at the `v0.8.0` pin) works
   the order out from the workspace's path dependencies, so a new member needs no
   list; makes up to six attempts on a `429`, as before (the timestamp crates.io
   gives, else eleven minutes); and treats a published crate with another

@@ -1,4 +1,4 @@
-# Maintainer: mxaddict <mxaddict@kryptic.sh>
+# Maintainer: {MAINTAINER}
 #
 # Auto-generated. Source: https://github.com/kryptic-sh/grft
 # Edits made directly to a built .apk are not tracked. To change this
@@ -10,10 +10,10 @@
 pkgname=grft
 pkgver={VERSION}
 pkgrel=0
-pkgdesc="Git-compatible command line built on the grft libraries"
-url="https://github.com/kryptic-sh/grft"
+pkgdesc="{DESCRIPTION}"
+url="{HOMEPAGE}"
 arch="x86_64"
-license="MIT"
+license="{LICENSE}"
 # !check  — no test suite shipped in the binary tarball.
 # !strip  — binary is already stripped by the upstream release build
 #           (`strip = true` in the release profile).

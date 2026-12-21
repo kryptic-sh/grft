@@ -1,4 +1,4 @@
-# Maintainer: kryptic.sh <hello at kryptic dot sh>
+# Maintainer: {MAINTAINER}
 #
 # Auto-generated. Source: https://github.com/kryptic-sh/grft
 # Edits made directly to the AUR repo will be overwritten on the next
@@ -11,10 +11,10 @@ pkgname=grft-bin
 _pkgname=grft
 pkgver={VERSION}
 pkgrel=1
-pkgdesc="Git-compatible command line built on the grft libraries (binary release)"
+pkgdesc="{DESCRIPTION}"
 arch=('x86_64' 'aarch64')
-url="https://github.com/kryptic-sh/grft"
-license=('MIT')
+url="{HOMEPAGE}"
+license=({LICENSE})
 provides=("$_pkgname=$pkgver")
 conflicts=("$_pkgname")
 install=grft-bin.install
