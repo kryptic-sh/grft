@@ -101,7 +101,7 @@ GIT_BIN=/usr/bin/git cargo run -p grft-compat-oracle --bin inventory
 prints, as Markdown, every command git lists (`git --list-cmds=main`) with its
 category, how many corpus cases run it and how many of those are still known
 divergences, and how many of its long options a matching case passes. CI puts it
-in the oracle job's summary. The options come from each builtin's shell
+in the `linux` job's summary. The options come from each builtin's shell
 completion list, which leaves out short options and the revision and diff
 options shared between commands, so that count is a floor; builtins that do not
 use git's option parser have no list and are named in the report.

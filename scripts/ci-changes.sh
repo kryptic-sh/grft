@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Reads a pull request's changed paths, NUL-separated, on stdin and prints the
 # CI job groups they need, as GitHub step outputs:
-#   rust=true    rustfmt, clippy, rustdoc, machete, miri, test and smoke
-#   deps=true    the dependency audits (cargo-deny, cargo-audit)
+#   rust=true    the check job of each OS (linux, windows, macos), miri and
+#                package
+#   deps=true    the dependency audits (cargo-deny, cargo-audit) in linux
 #   fuzz=true    the fuzz crate's replay of its seeds and regressions
-#   oracle=true  the git compatibility oracle and the ownership check
+#   oracle=true  the git compatibility oracle and the ownership check in the
+#                check job of each OS
 # A path no rule names selects the rust group: a new kind of file costs a
 # full test run instead of slipping through untested.
 set -euo pipefail

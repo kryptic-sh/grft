@@ -1,12 +1,14 @@
 name: CI
 
-# fmt, clippy, tests and a smoke run on Linux, macOS and Windows, plus
-# dependency hygiene and the git compatibility oracle against a pinned git.
-# Pushes to main also build the release archives and rehearse the release; a
-# `v*` tag publishes it: the GitHub Release with its notes and every archive,
-# then crates.io and the Alpine package, then the AUR, Homebrew and Scoop. The
-# checks and release steps that have a shared action in kryptic-sh/actions use
-# it, pinned by commit with the release as a comment, which Dependabot bumps.
+# The checks that run on every OS (clippy, tests, a smoke run, and grft compared
+# with a pinned git) are one job each for Linux, macOS and Windows, with
+# formatting, rustdoc and dependency hygiene in the Linux one; the fuzz replay,
+# Miri, git's own test suite and packaging are Linux jobs of their own. Pushes
+# to main also build the release archives and rehearse the release; a `v*` tag
+# publishes it: the GitHub Release with its notes and every archive, then
+# crates.io and the Alpine package, then the AUR, Homebrew and Scoop. The checks
+# and release steps that have a shared action in kryptic-sh/actions use it,
+# pinned by commit with the release as a comment, which Dependabot bumps.
 
 on:
   pull_request:
@@ -76,13 +78,13 @@ jobs:
           {
             echo "### Job groups for this $GITHUB_EVENT_NAME run"
             echo
-            echo '- `rust` (rustfmt, clippy, rustdoc, machete, miri, test, smoke):' \
+            echo '- `rust` (linux, windows, macos, miri, package):' \
               "$(sed -n 's/^rust=//p' "$RUNNER_TEMP/selected")"
-            echo '- `deps` (cargo-deny, cargo-audit):' \
+            echo '- `deps` (cargo-deny and cargo-audit in linux):' \
               "$(sed -n 's/^deps=//p' "$RUNNER_TEMP/selected")"
             echo '- `fuzz` (fuzz targets replay):' \
               "$(sed -n 's/^fuzz=//p' "$RUNNER_TEMP/selected")"
-            echo '- `oracle` (git compatibility oracle, ownership check):' \
+            echo '- `oracle` (git oracle and ownership check in linux, windows, macos):' \
               "$(sed -n 's/^oracle=//p' "$RUNNER_TEMP/selected")"
             if [ -s "$RUNNER_TEMP/changed" ]; then
               echo
@@ -97,210 +99,99 @@ jobs:
               echo 'The pull request changes no file, so no group runs.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-  fmt:
-    name: rustfmt
+
+  # The checks that run on every OS are one job per OS, because macOS runners
+  # are scarce and a job per check queues for one each time. `rust-checks` runs
+  # clippy, the build, the tests and the doc tests; the steps after it run even
+  # when one of those failed: a smoke run, then grft compared with git, the
+  # ownership check last because it adds a user to the machine. Rustfmt,
+  # rustdoc, cargo-machete, cargo-deny, cargo-audit and the command inventory
+  # run in this job only. cargo-audit fails only on vulnerabilities; an
+  # unmaintained or yanked crate is a warning, matching deny.toml's policy.
+  #
+  # In these jobs the `deps` and `oracle` groups select steps, not a job. A
+  # skipped step shows in no verdict, so a step is left out only when its group
+  # is exactly `false`: an output that is missing or misspelled runs it.
+  linux:
+    name:
+      Linux (fmt, clippy, tests, docs, machete, deny, audit, smoke, git oracle,
+      ownership)
     needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
+    if: >-
+      needs.changes.outputs.rust == 'true' || needs.changes.outputs.deps ==
+      'true' || needs.changes.outputs.oracle == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
         with:
-          components: rustfmt
-          cache: 'false'
-      - run: cargo fmt --all --check
-
-  clippy:
-    name: clippy ${{ matrix.os }}
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          components: clippy
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run:
-          cargo clippy --workspace --all-targets --all-features --locked -- -D
-          warnings
-
-  docs:
-    name: rustdoc
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: '-D warnings'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
-      - run: cargo doc --workspace --no-deps --all-features --locked
-
-  machete:
-    name: cargo-machete (unused deps)
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/machete@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
-
-  deny:
-    name: cargo-deny
-    needs: [changes]
-    if: needs.changes.outputs.deps == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/cargo-deny@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
-
-  audit:
-    name: cargo-audit
-    needs: [changes]
-    if: needs.changes.outputs.deps == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Plain `cargo audit` fails only on real vulnerabilities; unmaintained /
-      # yanked advisories are warnings, matching deny.toml's policy.
-      - uses: kryptic-sh/actions/cargo-audit@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
-
-  # The fuzz crate (fuzz/, its own workspace) on stable: formatted, lint
-  # clean, and every committed seed and regression input through its target,
-  # so a crash a fuzzer found stays fixed. The fuzzing is fuzz.yml.
-  fuzz-replay:
-    name: fuzz targets replay
-    needs: [changes]
-    if: needs.changes.outputs.fuzz == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
-        with:
-          components: clippy,rustfmt
-          working-directory: fuzz
-      - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
-      - run:
-          cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked --
-          -D warnings
-      - run: cargo test --manifest-path fuzz/Cargo.toml --locked
-
-  # grft-repo's tests under Miri, for the unsafe around libc (and the SID
-  # copy written for Windows): what reaches a foreign call runs with a
-  # stand-in, and the tests that need the filesystem or a real foreign call
-  # are ignored under Miri, each saying why.
-  miri:
-    name: miri grft-repo
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/miri@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
-        with:
-          tests: '-p grft-repo'
-
-  test:
-    name: test ${{ matrix.os }}
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: nextest
-      - run:
-          cargo nextest run --workspace --all-features --locked --no-fail-fast
-          --no-tests=warn
-      - run: cargo test --workspace --doc --all-features --locked
-
-  smoke:
-    name: build + smoke ${{ matrix.os }}
-    needs: [changes]
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --locked -p grft
-      - run: cargo run --locked -p grft -- --version
-
-  # grft compared with git 2.56.1 on each platform. Linux and macOS build it
-  # from kernel.org's release tarball (cached); Windows takes Git for
-  # Windows' own 2.56.1 build (MinGit), the git Windows users run.
-  oracle:
-    name: git compatibility oracle ${{ matrix.os }}
-    needs: [changes]
-    if: needs.changes.outputs.oracle == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    env:
-      GIT_VERSION: '2.56.1'
-      # From kernel.org's sha256sums.asc for this release.
-      GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
-      # From the release notes of git-for-windows v2.56.1.windows.1.
-      MINGIT_SHA256: 4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd
-    defaults:
-      run:
+          all-features: 'true'
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast --no-tests=warn
+          cache-on-failure: 'false'
+          fmt: 'true'
+          doc: 'true'
+          machete: 'true'
+          deny: ${{ needs.changes.outputs.deps != 'false' }}
+          audit: ${{ needs.changes.outputs.deps != 'false' }}
+      # Builds grft on its own, without the features other workspace members
+      # turn on in shared dependencies. The oracle and the ownership check run
+      # this binary.
+      - &smoke
+        name: Build and run grft on its own
+        if: ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' }}
         shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install build dependencies
-        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -p grft
+          cargo run --locked -p grft -- --version
+      # grft is compared with one git release on each platform. Linux and macOS
+      # build it from kernel.org's release tarball (cached); Windows takes Git
+      # for Windows' own build of it (MinGit), the git Windows users run. Set
+      # here rather than on the job, so that `rust-checks` does not see it.
+      - &pin-git
+        name: Pin the git to compare with
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' }}
+        shell: bash
+        run: |
+          {
+            echo "GIT_VERSION=2.56.1"
+            # From kernel.org's sha256sums.asc for this release.
+            echo "GIT_SHA256=fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761"
+            # From the release notes of git-for-windows v2.56.1.windows.1.
+            echo "MINGIT_SHA256=4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd"
+          } >> "$GITHUB_ENV"
+      - name: Install git's build dependencies
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' }}
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
       # git has no official Linux or macOS builds, so it is built from
       # source once per OS and version, and restored from the cache after.
-      - name: Restore git ${{ env.GIT_VERSION }}
+      - &restore-git
+        name: Restore git
         id: git-cache
-        if: runner.os != 'Windows'
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/git
           key:
             git-${{ env.GIT_VERSION }}-${{ env.GIT_SHA256 }}-${{ runner.os
             }}-${{ runner.arch }}
-      - name: Build git ${{ env.GIT_VERSION }}
-        if:
-          runner.os != 'Windows' && steps.git-cache.outputs.cache-hit != 'true'
+      - &build-git
+        name: Build git
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' &&
+          steps.git-cache.outputs.cache-hit != 'true' }}
+        shell: bash
         run: |
           url="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.gz"
           curl -fsSL -o "$RUNNER_TEMP/git.tar.gz" "$url"
@@ -308,108 +199,48 @@ jobs:
           tar -xzf "$RUNNER_TEMP/git.tar.gz" -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/git-$GIT_VERSION"
           make -j"$(getconf _NPROCESSORS_ONLN)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease install
-      - name: Use the built git
-        if: runner.os != 'Windows'
+      - &use-git
+        name: Use the built git
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' }}
+        shell: bash
         run: |
           echo "GIT_BIN=$RUNNER_TEMP/git/bin/git" >> "$GITHUB_ENV"
           echo "GRFT_BIN=$GITHUB_WORKSPACE/target/debug/grft" >> "$GITHUB_ENV"
-      - name: Install Git for Windows ${{ env.GIT_VERSION }}
-        if: runner.os == 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "v$GIT_VERSION.windows.1" -R git-for-windows/git \
-            -p "MinGit-$GIT_VERSION-64-bit.zip" -O "$RUNNER_TEMP/mingit.zip"
-          echo "$MINGIT_SHA256  $RUNNER_TEMP/mingit.zip" | sha256sum -c -
-          # The image's Git Bash has no unzip.
-          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$RUNNER_TEMP/mingit.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/git")'"
-          echo "GIT_BIN=$(cygpath -w "$RUNNER_TEMP/git/cmd/git.exe")" >> "$GITHUB_ENV"
-          echo "GRFT_BIN=$(cygpath -w "$GITHUB_WORKSPACE/target/debug/grft.exe")" >> "$GITHUB_ENV"
-      - name: Check it is that git
+      # What compares grft with git runs only once this passed.
+      - &check-git
+        name: Check it is that git
+        id: reference-git
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' }}
+        shell: bash
         run: |
           "$GIT_BIN" --version
           "$GIT_BIN" --version | grep -Eqx "git version $GIT_VERSION(\.windows\.1)?"
-      - run: cargo build --locked -p grft
-      - name: Run the oracle
+      - &oracle
+        name: Run the git compatibility oracle
+        if: ${{ !cancelled() && steps.reference-git.outcome == 'success' }}
+        shell: bash
         run: |
           export ORACLE_REQUIRE_GIT=1
           cargo test --locked -p grft-compat-oracle -- --nocapture
       - name: Command inventory
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.reference-git.outcome == 'success' }}
+        shell: bash
         run:
           cargo run --locked -p grft-compat-oracle --bin inventory >>
           "$GITHUB_STEP_SUMMARY"
-
-  # git's ownership check (safe.directory) needs a repository someone else
-  # owns, which only CI can make: a second user creates repositories, and
-  # git 2.56.1 and grft must refuse them alike, with the same message, and
-  # take them alike when safe.directory names them. On Linux and macOS root
-  # is checked too, with and without SUDO_UID; on Windows a second account
-  # owns them, and the runner's own (owned by the Administrators group, as
-  # an elevated administrator's files are) must be taken.
-  ownership:
-    name: ownership check against git ${{ matrix.os }}
-    needs: [changes]
-    if: needs.changes.outputs.oracle == 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    env:
-      GIT_VERSION: '2.56.1'
-      GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
-      MINGIT_SHA256: 4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd
-    defaults:
-      run:
+      # git's ownership check (safe.directory) needs a repository someone else
+      # owns, which only CI can make: a second user creates repositories, and
+      # git and grft must refuse them alike, with the same message, and take
+      # them alike when safe.directory names them. Root is checked too, with
+      # and without SUDO_UID.
+      - &ownership
+        name: Compare git and grft on other users' repositories
+        if: ${{ !cancelled() && steps.reference-git.outcome == 'success' }}
         shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-          cache: false
-      - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev
-      # The oracle job's cache: the same key, so whichever job runs first
-      # builds git and the other restores it.
-      - name: Restore git ${{ env.GIT_VERSION }}
-        id: git-cache
-        if: runner.os != 'Windows'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/git
-          key:
-            git-${{ env.GIT_VERSION }}-${{ env.GIT_SHA256 }}-${{ runner.os
-            }}-${{ runner.arch }}
-      - name: Build git ${{ env.GIT_VERSION }}
-        if:
-          runner.os != 'Windows' && steps.git-cache.outputs.cache-hit != 'true'
-        run: |
-          url="https://mirrors.edge.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/git.tar.gz" "$url"
-          echo "$GIT_SHA256  $RUNNER_TEMP/git.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/git.tar.gz" -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/git-$GIT_VERSION"
-          make -j"$(getconf _NPROCESSORS_ONLN)" prefix="$RUNNER_TEMP/git" NO_GETTEXT=YesPlease NO_TCLTK=YesPlease install
-      - name: Install Git for Windows ${{ env.GIT_VERSION }}
-        if: runner.os == 'Windows'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "v$GIT_VERSION.windows.1" -R git-for-windows/git \
-            -p "MinGit-$GIT_VERSION-64-bit.zip" -O "$RUNNER_TEMP/mingit.zip"
-          echo "$MINGIT_SHA256  $RUNNER_TEMP/mingit.zip" | sha256sum -c -
-          # The image's Git Bash has no unzip.
-          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$RUNNER_TEMP/mingit.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/mingit")'"
-      - run: cargo build --locked -p grft
-      - name: Compare git and grft on other users' repositories
-        if: runner.os != 'Windows'
         run: |
           set -eux
           if [ "$(uname)" = Darwin ]; then
@@ -485,8 +316,48 @@ jobs:
           grep -q 'detected dubious ownership' "$dir/git.err"
           compare "sudo env HOME=$HOME GIT_CONFIG_NOSYSTEM=1 GRFT_GIT=$git" -C "$dir/theirs" rev-parse --git-dir
           grep -q 'detected dubious ownership' "$dir/git.err"
+
+  # The `linux` job's checks that depend on the OS. Here a second account owns
+  # the repositories of the ownership check, and the runner's own (owned by the
+  # Administrators group, as an elevated administrator's files are) must be
+  # taken.
+  windows:
+    name: Windows (clippy, tests, smoke, git oracle, ownership)
+    needs: [changes]
+    if: >-
+      needs.changes.outputs.rust == 'true' || needs.changes.outputs.oracle ==
+      'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        with:
+          all-features: 'true'
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast --no-tests=warn
+          cache-on-failure: 'false'
+      - *smoke
+      - *pin-git
+      - name: Install Git for Windows
+        if: >-
+          ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' &&
+          needs.changes.outputs.oracle != 'false' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$GIT_VERSION.windows.1" -R git-for-windows/git \
+            -p "MinGit-$GIT_VERSION-64-bit.zip" -O "$RUNNER_TEMP/mingit.zip"
+          echo "$MINGIT_SHA256  $RUNNER_TEMP/mingit.zip" | sha256sum -c -
+          # The image's Git Bash has no unzip.
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$RUNNER_TEMP/mingit.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/git")'"
+          echo "GIT_BIN=$(cygpath -w "$RUNNER_TEMP/git/cmd/git.exe")" >> "$GITHUB_ENV"
+          echo "GRFT_BIN=$(cygpath -w "$GITHUB_WORKSPACE/target/debug/grft.exe")" >> "$GITHUB_ENV"
+      - *check-git
+      - *oracle
       - name: Compare git and grft on another account's repositories
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.reference-git.outcome == 'success' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -494,7 +365,7 @@ jobs:
           # repositories.
           $dir = 'C:\Users\Public\grft-own'
           New-Item -ItemType Directory -Force $dir | Out-Null
-          Copy-Item -Recurse "$env:RUNNER_TEMP\mingit" "$dir\git"
+          Copy-Item -Recurse "$env:RUNNER_TEMP\git" "$dir\git"
           Copy-Item target\debug\grft.exe "$dir\grft.exe"
           $git = "$dir\git\cmd\git.exe"
           & $git --version
@@ -554,6 +425,67 @@ jobs:
           }
           net user $name /delete | Out-Null
 
+  # The `linux` job's checks that depend on the OS.
+  macos:
+    name: macOS (clippy, tests, smoke, git oracle, ownership)
+    needs: [changes]
+    if: >-
+      needs.changes.outputs.rust == 'true' || needs.changes.outputs.oracle ==
+      'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checks
+        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        with:
+          all-features: 'true'
+          extra-clippy-args: --all-features
+          nextest-args: --no-fail-fast --no-tests=warn
+          cache-on-failure: 'false'
+      - *smoke
+      - *pin-git
+      - *restore-git
+      - *build-git
+      - *use-git
+      - *check-git
+      - *oracle
+      - *ownership
+
+  # The fuzz crate (fuzz/, its own workspace) on stable: formatted, lint
+  # clean, and every committed seed and regression input through its target,
+  # so a crash a fuzzer found stays fixed. The fuzzing is fuzz.yml.
+  fuzz-replay:
+    name: fuzz targets replay
+    needs: [changes]
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        with:
+          components: clippy,rustfmt
+          working-directory: fuzz
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
+      - run:
+          cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked --
+          -D warnings
+      - run: cargo test --manifest-path fuzz/Cargo.toml --locked
+
+  # grft-repo's tests under Miri, for the unsafe around libc (and the SID
+  # copy written for Windows): what reaches a foreign call runs with a
+  # stand-in, and the tests that need the filesystem or a real foreign call
+  # are ignored under Miri, each saying why.
+  miri:
+    name: miri grft-repo
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: kryptic-sh/actions/miri@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        with:
+          tests: '-p grft-repo'
+
   # git's own test suite (t/) run against grft installed as `git`. Most
   # scripts fail or die early until grft implements the commands they use
   # (test-lib needs `git init` before a script's first test); the point is
@@ -568,7 +500,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      # The release and checksum the oracle job builds.
+      # The release and checksum the `linux` and `macos` jobs build.
       GIT_VERSION: '2.56.1'
       GIT_SHA256: fd0c0495427dc9ac445fdced8e36bb5eb6f233a14da5db3c6dfd8dcfa7f85761
       # How long one script may run before it is sent TERM, and how long
@@ -768,23 +700,7 @@ jobs:
   # Every package installs the binary as `grft` only, never as `git`.
   build:
     name: Build ${{ matrix.target }} (dry run; publishes on v* tags)
-    needs:
-      [
-        preflight,
-        fmt,
-        clippy,
-        docs,
-        machete,
-        deny,
-        audit,
-        fuzz-replay,
-        miri,
-        test,
-        smoke,
-        oracle,
-        ownership,
-        package,
-      ]
+    needs: [preflight, linux, windows, macos, fuzz-replay, miri, package]
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     permissions:
@@ -1013,18 +929,11 @@ jobs:
     name: Publish to crates.io
     needs:
       [
-        fmt,
-        clippy,
-        docs,
-        machete,
-        deny,
-        audit,
+        linux,
+        windows,
+        macos,
         fuzz-replay,
         miri,
-        test,
-        smoke,
-        oracle,
-        ownership,
         package,
         build,
         smoke-cross,
@@ -1186,7 +1095,7 @@ jobs:
   rehearse-release:
     name: Rehearse the release (dry run; publishes on v* tags)
     if: github.ref == 'refs/heads/main'
-    needs: [fmt, clippy, test, deny]
+    needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -1289,18 +1198,11 @@ jobs:
       [
         changes,
         preflight,
-        fmt,
-        clippy,
-        docs,
-        machete,
-        deny,
-        audit,
+        linux,
+        windows,
+        macos,
         fuzz-replay,
         miri,
-        test,
-        smoke,
-        oracle,
-        ownership,
         package,
         build,
         smoke-cross,
@@ -1334,18 +1236,11 @@ jobs:
       [
         changes,
         preflight,
-        fmt,
-        clippy,
-        docs,
-        machete,
-        deny,
-        audit,
+        linux,
+        windows,
+        macos,
         fuzz-replay,
         miri,
-        test,
-        smoke,
-        oracle,
-        ownership,
         t-suite,
         package,
         build,

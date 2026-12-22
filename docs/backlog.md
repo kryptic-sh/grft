@@ -34,7 +34,8 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 - **A crate-only pull request has not run yet.** The `changes` selector was seen
   on pushes to `main`, on a tag and on a docs-only pull request (#6); a pull
-  request touching only a crate should skip `deny` and `audit`.
+  request touching only a crate should skip cargo-deny and cargo-audit in the
+  `linux` job.
 - **The CI selector's crate groups are coarse:** a change under any `crates/*`
   or `apps/*` selects `rust`, `fuzz` and `oracle` alike; they are not narrowed
   to the crates they depend on. Per-crate reverse-dependency selection would
@@ -140,8 +141,12 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   prefix.
 - **Protected config gaps on Windows:** grft does not derive `HOME` when it is
   unset as Git for Windows does, refuses every `~user`, and compares
-  `safe.directory` entries case-sensitively; the administrator and `HOME`
-  ownership exceptions are unverified until the `ownership` CI job runs.
+  `safe.directory` entries case-sensitively. Two ownership exceptions in
+  `user/windows.rs` are not shown to work: no step opens a repository at `HOME`
+  itself (the `windows` CI job's ownership step only points `HOME` at an empty
+  directory), and for files owned by the Administrators group that step has git
+  and grft both accept the runner's own repository without printing its owner,
+  so it does not show that the exception is what let it through.
 - **`-c` and unknown commands, `--config-env`:** git reads `-c` for an unknown
   command too (to look up aliases); grft does not yet, and `--config-env` is not
   implemented.
@@ -227,29 +232,23 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## CI and release pipeline
 
-- **A release moved onto the shared `kryptic-sh/actions` and has not run yet.**
-  `.github/workflows/ci.yml` now releases through `github-release`,
-  `crates-publish` and `alpine-apk` (pinned by commit, `v0.8.0`), with
-  `preflight`, `rehearse-release` and `ci-verdict`. Only static checks have run.
-  The next push to `main` proves the parts that run there: the `miri` action in
-  place of the hand-written job, `fuzz-replay` on `rust-setup` with
-  `working-directory: fuzz` (the toolchain file is read from the repository
-  root, one level up), `build` waiting for every check (`oracle` and `ownership`
-  included, so archives are built only after they pass), and `rehearse-release`
-  (its `alpine-apk` dry run in template mode was checked by reading `build.sh`
-  and `build-in-alpine.sh` at `v0.5.0`, not by a build; the template's own
-  download URL should not be fetched, as the stand-in tarball is already in the
-  distfile cache under the name the template gives it). Only the next tag proves
-  `github-release`, the real `crates-publish`, the real `alpine-apk` and the
-  assets: read that run's jobs and the release's assets against v0.1.1's (an
-  archive and a `.sha256` file for each of its targets but Intel macOS, which is
-  no longer built, and the Alpine `.apk` with its `.sha256`). The `clippy`,
-  `test`, `smoke`, `oracle`, `ownership` and `build` jobs keep their own
-  `setup-rust-toolchain` steps: they are macOS and Windows matrices, which
-  `rust-setup` does not run on. `changes` still picks four job groups (`rust`,
-  `deps`, `fuzz`, `oracle`) in `scripts/ci-changes.sh`, so there is no per-job
-  list for `ci-result` to be checked against; a job added with the wrong group
-  name would read as skipped. Left as it is until the groups need splitting.
+- **No tag has run the release jobs on the shared `kryptic-sh/actions` yet.**
+  `rehearse-release` dry-runs them on `main`; only the next tag proves the real
+  `github-release`, `crates-publish` and `alpine-apk` (pinned in
+  `.github/workflows/ci.yml`) and the assets: read that run's jobs and the
+  release's assets against v0.1.1's (an archive and a `.sha256` file for each of
+  its targets but Intel macOS, which is no longer built, and the Alpine `.apk`
+  with its `.sha256`).
+- **The verdict jobs cannot check what `changes` selected.** `changes` picks
+  four job groups (`rust`, `deps`, `fuzz`, `oracle`) in `scripts/ci-changes.sh`,
+  so there is no per-job list for `ci-result` to be checked against; a job added
+  with the wrong group name would read as skipped. Inside the `linux`, `windows`
+  and `macos` jobs the `deps` and `oracle` groups select steps, which
+  `ci-result` and `tag-release-status` cannot see at all, so those steps are
+  skipped only when the group is exactly `false`. Left as it is until the groups
+  need splitting.
+- **The `build` job keeps its own `setup-rust-toolchain` steps:** it was left
+  alone when the check jobs moved to `rust-checks`.
 - **The Alpine package still builds from `pkg/alpine/APKBUILD.in`.** The
   template installs `grft.post-install`, the message that grft is never
   installed as `git`, which the generated APKBUILD of `alpine-apk` cannot
