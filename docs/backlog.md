@@ -95,8 +95,9 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   the new API, which only Windows CI compiles.
 - **`grft-hash` API left for the slices that need it:** `io::Write` for `Hasher`
   (streaming a file or a loose object), a short-ID form for abbreviation, and an
-  object type for `hash_object`, which takes the type as bytes for now. The
-  crate is unpublished, so changing these costs nothing yet.
+  object type for `hash_object`, which takes the type as bytes for now. It is on
+  crates.io since 0.1.1: additions are compatible, but changing the type
+  `hash_object` takes is breaking and needs a minor bump.
 
 - **`git config --get` needs lookup-key validation made public.** grft-config
   turns a key git refuses into "no match"; `config --get` must print git's
