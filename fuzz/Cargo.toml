@@ -16,9 +16,9 @@ cargo-fuzz = true
 path = "src/lib.rs"
 
 [dependencies]
-grft-config = { version = "0.1.0", path = "../crates/grft-config" }
-grft-hash = { version = "0.1.0", path = "../crates/grft-hash" }
-grft-repo = { version = "0.1.0", path = "../crates/grft-repo" }
+grft-config = { version = "0.2.0", path = "../crates/grft-config" }
+grft-hash = { version = "0.2.0", path = "../crates/grft-hash" }
+grft-repo = { version = "0.2.0", path = "../crates/grft-repo" }
 libfuzzer-sys = "0.4.13"
 
 [[bin]]

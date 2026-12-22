@@ -6,7 +6,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["ref"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -15,11 +15,11 @@ authors = ["mxaddict <mxaddict@kryptic.sh>"]
 readme = "README.md"
 
 [workspace.dependencies]
-grft-command = { version = "0.1.1", path = "crates/grft-command" }
-grft-core = { version = "0.1.1", path = "crates/grft-core" }
-grft-config = { version = "0.1.1", path = "crates/grft-config" }
-grft-hash = { version = "0.1.1", path = "crates/grft-hash" }
-grft-repo = { version = "0.1.1", path = "crates/grft-repo" }
+grft-command = { version = "0.2.0", path = "crates/grft-command" }
+grft-core = { version = "0.2.0", path = "crates/grft-core" }
+grft-config = { version = "0.2.0", path = "crates/grft-config" }
+grft-hash = { version = "0.2.0", path = "crates/grft-hash" }
+grft-repo = { version = "0.2.0", path = "crates/grft-repo" }
 
 [workspace.lints.clippy]
 or_fun_call = "deny"

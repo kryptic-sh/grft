@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Added
 
 - `grft --completions <SHELL>` prints a completion script (bash, zsh, fish,
@@ -13,18 +15,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `grft --man-dir <DIR>` writes `grft.1`, `grft-version.1` and
   `grft-rev-parse.1` into an existing directory. They list what grft implements
   so far. git has none of these flags, so each is taken only as the whole
-  command line; anywhere else it is an unknown option, as before.
+  command line; anywhere else it is handled as before.
 - The AUR, Homebrew and Alpine packages install the bash, zsh and fish
   completions and the man pages; the Scoop manifest's notes say how to enable
   the PowerShell completions.
 
 ### Changed
 
-- A release's notes are the changelog's section for the tag, not GitHub's
-  generated list of commits, and a tag whose changelog has no such section fails
-  before anything is built. Apart from Intel macOS's archive (see Removed), the
-  release carries the same files as before: the archives and `.sha256` files for
-  each target, and the Alpine `.apk`.
+- A GitHub release's notes are now the changelog's section for its tag, not
+  GitHub's generated notes (the merged pull requests and a link comparing the
+  tags), and a tag whose changelog has no such section fails before anything is
+  built. Apart from Intel macOS's archive (see Removed), a release carries the
+  same files as before: an archive and a `.sha256` file for each remaining
+  target, and the Alpine `.apk` with its `.sha256`.
 - The package description is now "Git-compatible command-line tool built on the
   grft libraries" on crates.io (`grft`), Homebrew, Scoop and Alpine, and that
   text followed by " (binary release)" on the AUR, all read from `Cargo.toml`.
@@ -37,10 +40,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
-- Intel macOS (`x86_64-apple-darwin`): from the next release there is no release
-  archive or `.sha256` file for it, and the Homebrew formula installs on Apple
-  Silicon only (`depends_on arch: :arm64`). macOS releases are Apple Silicon
-  only from then on.
+- **Breaking:** Intel macOS (`x86_64-apple-darwin`): from this release there is
+  no release archive or `.sha256` file for it, and the Homebrew formula installs
+  on Apple Silicon only (`depends_on arch: :arm64`).
+  `cargo install grft --locked` (Rust 1.95 or later) builds it from source on an
+  Intel Mac, but nothing in CI builds or runs grft there any more.
 
 ## [0.1.1] - 2026-12-12
 
@@ -367,6 +371,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   release grft is compatible with. `grft_core::GIT_VERSION` names that release
   and `grft_core::version_line()` builds the line.
 
-[Unreleased]: https://github.com/kryptic-sh/grft/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/kryptic-sh/grft/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kryptic-sh/grft/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kryptic-sh/grft/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kryptic-sh/grft/releases/tag/v0.1.0
