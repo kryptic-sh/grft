@@ -73,6 +73,33 @@ fn a_key_git_refuses_matches_nothing() {
     }
 }
 
+/// A file, a key, and the name of the entry git finds for it.
+type Case = (&'static [u8], &'static [u8], Option<&'static [u8]>);
+
+#[test]
+fn a_name_cut_at_a_nul_is_looked_up_like_any_other_key() {
+    // `git config --file f --get <key>`: exit 0 where git finds the entry,
+    // exit 1 where it does not. A lookup lowercases the last part of its
+    // key, which in a cut name is a piece of the subsection.
+    let cases: &[Case] = &[
+        (b"[c \"S\0\"]y", b"c.S", None),
+        (b"[c \"S\0\"]y", b"c.s", None),
+        (b"[c \"s\0\"]y", b"c.s", Some(b"c.s")),
+        (b"[c \"s\0\"]y", b"c.S", Some(b"c.s")),
+    ];
+    for &(data, key, git) in cases {
+        let f = file(data, "f");
+        let ours = f.get(key).map(Entry::name);
+        assert_eq!(
+            ours.as_deref(),
+            git,
+            "{} in {}",
+            String::from_utf8_lossy(key),
+            String::from_utf8_lossy(data)
+        );
+    }
+}
+
 #[test]
 fn every_value_of_a_multi_valued_key_in_order() {
     let f = file(LOOKUPS, "f");

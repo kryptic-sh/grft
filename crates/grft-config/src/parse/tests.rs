@@ -161,6 +161,9 @@ const CASES: &[Case] = &[
     (b"[a]\nk = x\0y\nl = 2\n", Ok(b"a.k\nx\0a.l\n2\0")),
     // a NUL in a subsection ends the name
     (b"[a \"b\0c\"]\nk = 1\n", Ok(b"a.b\n1\0")),
+    // a name cut at a NUL keeps the subsection's case in its last part
+    (b"[c \"S\0\"]y", Ok(b"c.S\0")),
+    (b"[c \"s\0\"]y", Ok(b"c.s\0")),
     // an empty file
     (b"", Ok(b"")),
     // only a newline
@@ -183,6 +186,10 @@ const CASES: &[Case] = &[
     (b"[a]\nk\r", Err((b"", 2))),
     // an underscore in a section
     (b"[a-b_c]\nk = 1\n", Err((b"", 1))),
+    // a NUL in a section
+    (b"[c\0d]\nk = v\n", Err((b"", 1))),
+    // a NUL in a key
+    (b"[c]\nk\0y = v\n", Err((b"", 2))),
     // UTF-8 in a section
     (b"[\xc3\xa9]\nk=1\n", Err((b"", 1))),
     // an empty section

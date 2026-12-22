@@ -43,16 +43,19 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Found, not fixed
 
-- **The scheduled `config_file` fuzz target fails on a NUL in a subsection
-  name.** Every Fuzz run since at least 2026-12-17 (scheduled, on 8678c41, and
-  the push run 50850918770 on bb13146) stops on the input `[c "S\0"]y` (Base64
-  `W2MgIlMAIl15`): the parser yields an entry named `c.S` whose lookup through
-  `file.get` finds nothing, failing the round-trip assertion in `config_file` in
-  `fuzz/src/lib.rs`. git refuses a NUL inside a quoted subsection, so the likely
-  fix is that grft's parser refuses it too (or `parse_key` rejects the name);
-  not reproduced locally, and the crash input is not yet in
-  `fuzz/seeds/config_file`. It predates the CI rollout and should be fixed
-  before grft's next release.
+- **git's cached config lookups add a name cut at a NUL to a lowercased key
+  already set.** git 2.56.1, `\0` a real NUL: after `[core] editor = vim` (in
+  the same file or an earlier one), `[core "Editor\0"]y = nano` makes
+  `git var GIT_EDITOR` print `nano`; alone it leaves the default, and before
+  `editor = vim` it prints `vim`. With no value (`y`) after it, `git var`,
+  `rev-parse --git-dir` and `status` fail with
+  `missing value for 'core.editor'`. `git config --get-all core.editor` prints
+  only `vim`, and `--list` shows `core.Editor`. `ConfigFile::get` agrees with
+  `config --get`, but the repository settings check (`Reader::finish` in
+  `grft-repo/src/settings.rs`) matches names exactly, so by reading the code
+  grft accepts the repository git refuses (not run). Presumably git's configset
+  normalises a name to find an existing key but stores a new one as written
+  (git's source not checked).
 - **`0b` integers are now confirmed on every platform, but the comments still
   say unverified.** CI run 48988849970 passed the corpus case
   `binary_integers_as_the_c_library_reads_them` on Windows and macOS, so Git for

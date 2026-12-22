@@ -414,6 +414,25 @@ name = "a_bad_core_bare"
 setup = ["init -q", "config core.bare maybe"]
 run = "rev-parse --git-dir"
 
+# A NUL in a subsection ends the name there, the subsection's case kept:
+# `core.bare` with no value makes the repository bare, `core.Bare` is no
+# setting at all.
+[[cases]]
+name = "a_config_name_cut_at_a_nul_keeps_its_case"
+formats = ["sha1"]
+setup = [
+  "init -q lower",
+  "init -q capital",
+  { write = "lower/.git/config", content = "[core]\n\trepositoryformatversion = 0\n[core \"bare\u0000\"]y\n" },
+  { write = "capital/.git/config", content = "[core]\n\trepositoryformatversion = 0\n[core \"Bare\u0000\"]y\n" },
+]
+run = [
+  "-C lower rev-parse --is-bare-repository --is-inside-work-tree",
+  "-C capital rev-parse --is-bare-repository --is-inside-work-tree",
+]
+expect_status = 0
+expect_stdout = "false\ntrue\n"
+
 # git writes the config it is given; the line git cannot read is the sixth.
 [[cases]]
 name = "a_bad_config_line"

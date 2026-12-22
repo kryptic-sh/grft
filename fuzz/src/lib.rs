@@ -41,7 +41,8 @@ const LOOKUPS_CHECKED: usize = 64;
 /// values are C strings), lies on lines that never go back, splits back
 /// into its section, subsection and variable name, gives a value or an
 /// error for every typed reading, and is found by its own name, which is
-/// the name it is stored under.
+/// the name it is stored under, unless a NUL cut it there and left
+/// capitals that a lookup lowercases.
 pub fn config_file(data: &[u8]) {
     let path = Path::new("fuzz");
     let mut walked = Vec::new();
@@ -95,12 +96,55 @@ pub fn config_file(data: &[u8]) {
         }
         // A name git would refuse as a key (an entry before any section,
         // say) is looked up by nothing; every other is found, and what is
-        // found is stored under that same normalised name.
-        if i < LOOKUPS_CHECKED && parse_key(&name).is_ok() {
+        // found is stored under that same normalised name. Only a name cut
+        // at a NUL may differ from its normalised form: it ends in a piece
+        // of the subsection, whose case was kept. As in git, looking it up
+        // finds what is stored under the lowercased name, if anything. The
+        // entry does not say it was cut, so the header that cut it is looked
+        // for in the input.
+        if i < LOOKUPS_CHECKED
+            && let Ok(key) = parse_key(&name)
+        {
             let found = file.get(&name);
-            assert_eq!(found.map(Entry::name), Some(name.clone()), "{entry:?}");
+            if key == name {
+                assert_eq!(found.map(Entry::name), Some(name.clone()), "{entry:?}");
+            } else {
+                assert!(cut_from_header(data, &name), "{entry:?}");
+                let stored = file.entries().iter().rfind(|e| e.name() == key);
+                assert_eq!(found, stored, "{entry:?}");
+            }
         }
     }
+}
+
+/// Whether `data` holds a subsection header that a NUL cuts to `name`:
+/// `[`, the section, whitespace, `"`, and the subsection up to the NUL,
+/// backslashes aside (a subsection's escapes are dropped as it is read).
+/// One written inside a value or a comment counts too.
+fn cut_from_header(data: &[u8], name: &[u8]) -> bool {
+    let unescaped =
+        |bytes: &[u8]| -> Vec<u8> { bytes.iter().copied().filter(|&b| b != b'\\').collect() };
+    let (data, name) = (unescaped(data), unescaped(name));
+    let mut pieces = data.split(|&b| b == 0);
+    // No NUL follows the last piece.
+    pieces.next_back();
+    pieces.any(|piece| {
+        (0..piece.len())
+            .filter(|&quote| piece[quote] == b'"')
+            .any(|quote| {
+                let before = piece[..quote].trim_ascii_end();
+                let section = name
+                    .strip_suffix(&piece[quote + 1..])
+                    .and_then(|rest| rest.strip_suffix(b"."));
+                before.len() < quote
+                    && section.is_some_and(|section| {
+                        before.len().checked_sub(section.len()).is_some_and(|at| {
+                            before[..at].ends_with(b"[")
+                                && before[at..].to_ascii_lowercase() == section
+                        })
+                    })
+            })
+    })
 }
 
 /// Object IDs from hex and from raw bytes, in both formats: what parses
