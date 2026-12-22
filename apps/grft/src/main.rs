@@ -1,10 +1,18 @@
 //! The `grft` command line: argv, the environment and the standard streams
-//! handed to [`grft_command::run`], whose answer is the exit code.
+//! handed to [`grft_command::run`], whose answer is the exit code. The flags
+//! the packages build their completions and man pages with are answered here
+//! first, in `docs`.
+
+mod docs;
 
 use std::io::{BufWriter, IsTerminal, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Before the environment and the config files are read.
+    if let Some(request) = docs::Request::from_args(std::env::args_os().skip(1)) {
+        return request.run();
+    }
     let env = grft_command::Environment::from_process();
     let stdout = std::io::stdout();
     let mut stderr = std::io::stderr().lock();

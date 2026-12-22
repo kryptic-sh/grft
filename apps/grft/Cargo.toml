@@ -12,15 +12,25 @@ keywords = ["git", "vcs", "version-control", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
 # Package channel values Cargo has no field for, read by the kryptic-sh/actions
-# packaging actions (alpine-apk, aur-bin, brew-tap, scoop-bucket).
+# packaging actions (alpine-apk, aur-bin, brew-tap, scoop-bucket). The AUR,
+# Alpine and Homebrew templates in pkg/ install the completions and man pages
+# themselves; the first two keys say what a generated file would install.
+[package.metadata.kryptic]
+completions = true # `grft --completions bash|zsh|fish`
+man = "dir" # `grft --man-dir <DIR>`, a page per command
+
 [package.metadata.kryptic.scoop]
-notes = "grft is installed as `grft` only, never as `git`, so it never shadows the git on your system. To run it as git, link or alias it yourself."
+notes = "grft is installed as `grft` only, never as `git`, so it never shadows the git on your system. To run it as git, link or alias it yourself. Enable PowerShell completions: add 'grft --completions powershell | Out-String | Invoke-Expression' to your $PROFILE."
 
 [dependencies]
+clap = { version = "4.6.10", default-features = false, features = ["std"] }
+clap_complete = "4.6.12"
+clap_mangen = "0.3.4"
 grft-command.workspace = true
 
 [dev-dependencies]
 grft-core.workspace = true
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

@@ -222,3 +222,88 @@ fn a_copy_of_grft_cannot_say_where_the_system_file_is() {
         "{stderr}"
     );
 }
+
+/// grft with `GRFT_GIT` set to what makes every command of git's fatal, to
+/// show that the flags for packaging read no config.
+fn grft_without_a_git(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_grft"))
+        .args(args)
+        .env_remove("GIT_CONFIG_NOSYSTEM")
+        .env_remove("GIT_CONFIG_SYSTEM")
+        .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GRFT_GIT", "git")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn completions_print_a_script_for_every_shell() {
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        let out = grft_without_a_git(&["--completions", shell]);
+        assert!(out.status.success(), "{shell}");
+        assert!(out.stderr.is_empty(), "{shell}");
+        let script = String::from_utf8(out.stdout).unwrap();
+        assert!(script.contains("rev-parse"), "{shell}: {script}");
+    }
+}
+
+#[test]
+fn man_prints_the_root_page() {
+    let out = grft_without_a_git(&["--man"]);
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    let page = String::from_utf8(out.stdout).unwrap();
+    assert!(page.starts_with(".ie "), "{page}");
+    assert!(page.contains("\n.TH grft 1 "), "{page}");
+}
+
+#[test]
+fn man_dir_writes_the_pages_and_says_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = grft_without_a_git(&["--man-dir", dir.path().to_str().unwrap()]);
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(out.stderr.is_empty());
+    assert!(dir.path().join("grft-rev-parse.1").is_file());
+}
+
+#[test]
+fn man_dir_that_is_not_a_directory_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    for target in [missing.to_str().unwrap(), ""] {
+        let out = grft_without_a_git(&["--man-dir", target]);
+        assert_eq!(out.status.code(), Some(1), "{target:?}");
+        assert!(out.stdout.is_empty());
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.starts_with(&format!("grft: cannot write man pages into '{target}': ")),
+            "{stderr}"
+        );
+    }
+    assert!(!missing.exists());
+}
+
+/// Anything more, or less, than a flag and its value is git's command line,
+/// where these are unknown options.
+#[test]
+fn the_packaging_flags_are_taken_only_as_the_whole_line() {
+    for args in [
+        &["--man", "x"][..],
+        &["--man", "--version"],
+        &["--completions"],
+        &["--completions", "tcsh"],
+        &["--completions", "bash", "--man"],
+        &["--man-dir"],
+        &["-C", ".", "--man"],
+    ] {
+        let out = grft(args);
+        assert_eq!(out.status.code(), Some(129), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert!(
+            out.stderr.starts_with(b"unknown option: --"),
+            "{args:?}: {:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

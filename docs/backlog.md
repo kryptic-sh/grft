@@ -180,6 +180,11 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Coverage gaps
 
+- **The Homebrew formula's completion and man page steps have never run**, and
+  the APKBUILD's have run only on the rehearsal's stand-in binary: `brew style`
+  reads the formula and nothing installs it. The AUR template's `package()` runs
+  in the `linux` job.
+
 - **Slice 5's Windows and macOS sides are compiled only by CI:** the
   `GetVolumeInformationW` root (`C:\`) in `user/windows.rs` has no test, and the
   `%(prefix)/` include case in the corpus reaches the work directory by `..`
@@ -252,11 +257,12 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 - **The Alpine package still builds from `pkg/alpine/APKBUILD.in`.** The
   template installs `grft.post-install`, the message that grft is never
   installed as `git`, which the generated APKBUILD of `alpine-apk` cannot
-  (compared by reading `render_generated` at `v0.5.0`: it installs the binary,
-  `LICENSE` and `README.md`, which the template does too, and nothing else). So
-  the job passes `template:`; its `# Maintainer:`, description, homepage and
-  license are the action's placeholders, filled from `apps/grft/Cargo.toml`.
-  Moving to the generated form needs the action to take a post-install script.
+  (compared by reading `render_generated` at `v0.9.0`: it installs the binary,
+  `LICENSE`, `README.md`, the completions and the man pages, which the template
+  does too, and nothing else). So the job passes `template:`; its
+  `# Maintainer:`, description, homepage and license are the action's
+  placeholders, filled from `apps/grft/Cargo.toml`. Moving to the generated form
+  needs the action to take a post-install script.
 - **The release environment and its secrets.** The `release` environment exists,
   with a `v*` tag policy and no secrets. Until the owner moves them, the jobs
   that use it (`publish-crates`, `aur-bin`, `brew-tap`, `scoop-bucket`) read the
@@ -273,9 +279,11 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   byte for byte (rendered offline from the action's `render_generated`, not by a
   run) but for the description, which is now the crate's. Moving AUR or Homebrew
   to generated mode needs the action to take an install script or caveats text.
-  None of the three has run yet: the next tag proves the real jobs, and
-  `rehearse-release` dry-runs them on pushes to `main` while the current version
-  has a release.
+  The real jobs succeeded on tag `v0.1.1` (run 48995727407) with their steps
+  inline; the versions on the shared actions have not run on a tag, so the next
+  tag proves them. `rehearse-release` dry-runs them on pushes to `main` while
+  the current version has a release, and all three dry runs passed in CI
+  run 50888058849.
 - **The bump commit's run skips the channel dry runs.** They read the `.sha256`
   files of the current version's release, which does not exist until its tag is
   pushed, so the run of the bump commit (before the tag) skips them and the
@@ -307,6 +315,4 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 ## Not set up yet
 
 - **Release pipeline gaps, deliberate for now.** No `.deb` or `.rpm` (no channel
-  consumes them), no Windows arm64 build (hrdr has none; gatr does), no
-  completions or man page in the packages (grft has no `--completions` or
-  `--man`, and its command line must match git's).
+  consumes them) and no Windows arm64 build (hrdr has none; gatr does).

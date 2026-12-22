@@ -10,22 +10,49 @@ use grft_core::repo::config::Locations;
 use grft_core::repo::path;
 use grft_core::repo::{self, DiscoverError, Discovery, Options, Repository};
 
-use crate::{Context, FATAL, not_implemented};
+use crate::{Context, FATAL, named, not_implemented};
 
-/// The options this answers.
-const ANSWERED: &[&[u8]] = &[
-    b"--git-dir",
-    b"--absolute-git-dir",
-    b"--git-common-dir",
-    b"--show-toplevel",
-    b"--show-prefix",
-    b"--show-cdup",
-    b"--is-inside-git-dir",
-    b"--is-inside-work-tree",
-    b"--is-bare-repository",
-    b"--is-shallow-repository",
-    b"--show-ref-format",
+/// A question about the repository this answers.
+#[derive(Clone, Copy)]
+enum Question {
+    GitDir,
+    AbsoluteGitDir,
+    GitCommonDir,
+    ShowToplevel,
+    ShowPrefix,
+    ShowCdup,
+    IsInsideGitDir,
+    IsInsideWorkTree,
+    IsBareRepository,
+    IsShallowRepository,
+    ShowRefFormat,
+}
+
+/// The options this answers, besides [`SHOW_OBJECT_FORMAT`].
+const ANSWERED: &[(&str, Question)] = &[
+    ("--git-dir", Question::GitDir),
+    ("--absolute-git-dir", Question::AbsoluteGitDir),
+    ("--git-common-dir", Question::GitCommonDir),
+    ("--show-toplevel", Question::ShowToplevel),
+    ("--show-prefix", Question::ShowPrefix),
+    ("--show-cdup", Question::ShowCdup),
+    ("--is-inside-git-dir", Question::IsInsideGitDir),
+    ("--is-inside-work-tree", Question::IsInsideWorkTree),
+    ("--is-bare-repository", Question::IsBareRepository),
+    ("--is-shallow-repository", Question::IsShallowRepository),
+    ("--show-ref-format", Question::ShowRefFormat),
 ];
+
+/// The option answered with and without a value after `=`.
+const SHOW_OBJECT_FORMAT: &str = "--show-object-format";
+
+/// Every option this answers, for [`crate::command_names`].
+pub fn option_names() -> impl Iterator<Item = &'static str> {
+    ANSWERED
+        .iter()
+        .map(|&(name, _)| name)
+        .chain([SHOW_OBJECT_FORMAT])
+}
 
 /// Options git's rev-parse handles itself, exactly as written, which grft
 /// does not answer yet.
@@ -98,7 +125,9 @@ fn answerable(args: &[OsString]) -> bool {
         if !arg.starts_with(b"-") {
             return false;
         }
-        if ANSWERED.contains(&arg) || with_value(arg, b"--show-object-format").is_some() {
+        if named(ANSWERED, arg).is_some()
+            || with_value(arg, SHOW_OBJECT_FORMAT.as_bytes()).is_some()
+        {
             return true;
         }
         let git_handles = NOT_YET.contains(&arg)
@@ -183,21 +212,23 @@ fn answer(arg: &[u8], repo: &Repository, out: &mut dyn Write) -> Result<(), Stri
         let _ = out.write_all(b"\n");
     };
     let yes_no = |b: bool| if b { &b"true"[..] } else { &b"false"[..] };
-    match arg {
-        b"--git-dir" => line(&repo.reported_git_dir().map_err(|e| e.to_string())?),
-        b"--absolute-git-dir" => line(&repo.absolute_git_dir().map_err(|e| e.to_string())?),
-        b"--git-common-dir" => {
+    match named(ANSWERED, arg) {
+        Some(Question::GitDir) => line(&repo.reported_git_dir().map_err(|e| e.to_string())?),
+        Some(Question::AbsoluteGitDir) => {
+            line(&repo.absolute_git_dir().map_err(|e| e.to_string())?)
+        }
+        Some(Question::GitCommonDir) => {
             line(&path::relative_path(
                 repo.common_dir(),
                 repo.prefix().unwrap_or_default(),
             ));
         }
-        b"--show-toplevel" => match repo.work_tree() {
+        Some(Question::ShowToplevel) => match repo.work_tree() {
             Some(tree) => line(tree),
             None => return Err("this operation must be run in a work tree".into()),
         },
-        b"--show-prefix" => line(repo.prefix().unwrap_or_default()),
-        b"--show-cdup" => {
+        Some(Question::ShowPrefix) => line(repo.prefix().unwrap_or_default()),
+        Some(Question::ShowCdup) => {
             if repo.is_inside_work_tree().map_err(|e| e.to_string())? {
                 let depth = repo
                     .prefix()
@@ -210,17 +241,19 @@ fn answer(arg: &[u8], repo: &Repository, out: &mut dyn Write) -> Result<(), Stri
                 line(tree);
             }
         }
-        b"--is-inside-git-dir" => {
+        Some(Question::IsInsideGitDir) => {
             line(yes_no(repo.is_inside_git_dir().map_err(|e| e.to_string())?))
         }
-        b"--is-inside-work-tree" => line(yes_no(
+        Some(Question::IsInsideWorkTree) => line(yes_no(
             repo.is_inside_work_tree().map_err(|e| e.to_string())?,
         )),
-        b"--is-bare-repository" => line(yes_no(repo.is_bare())),
-        b"--is-shallow-repository" => line(yes_no(repo.is_shallow().map_err(|e| e.to_string())?)),
-        b"--show-ref-format" => line(repo.ref_storage().name().as_bytes()),
-        _ => {
-            if let Some(mode) = with_value(arg, b"--show-object-format") {
+        Some(Question::IsBareRepository) => line(yes_no(repo.is_bare())),
+        Some(Question::IsShallowRepository) => {
+            line(yes_no(repo.is_shallow().map_err(|e| e.to_string())?))
+        }
+        Some(Question::ShowRefFormat) => line(repo.ref_storage().name().as_bytes()),
+        None => {
+            if let Some(mode) = with_value(arg, SHOW_OBJECT_FORMAT.as_bytes()) {
                 match mode.unwrap_or(b"storage") {
                     b"storage" | b"input" | b"output" => {
                         line(repo.object_format().name().as_bytes())

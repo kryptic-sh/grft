@@ -1,0 +1,335 @@
+//! `--completions <SHELL>`, `--man` and `--man-dir <DIR>`, which the packages
+//! run for the files they install. git has none of them, so each is taken
+//! only as the whole command line; every other line goes to
+//! [`grft_command::run`] untouched.
+//!
+//! The scripts and pages come from a clap model of what grft implements. The
+//! model parses nothing: `run` reads its arguments by hand, as git does.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Arg, ArgAction, Command};
+use clap_complete::Shell;
+
+/// The three flags, without their `--`.
+const COMPLETIONS: &str = "completions";
+const MAN: &str = "man";
+const MAN_DIR: &str = "man-dir";
+
+/// A command line that asks for one of these files.
+pub enum Request {
+    Completions(Shell),
+    Man,
+    ManDir(PathBuf),
+}
+
+impl Request {
+    /// What `args`, the command line after the program name, asks for; `None`
+    /// leaves it to git's parsing.
+    pub fn from_args(args: impl IntoIterator<Item = OsString>) -> Option<Self> {
+        // The longest request is a flag and its value: a third argument
+        // makes the line something else.
+        let args: Vec<OsString> = args.into_iter().take(3).collect();
+        let (flag, values) = args.split_first()?;
+        match (flag.to_str()?.strip_prefix("--")?, values) {
+            (COMPLETIONS, [shell]) => shell.to_str()?.parse().ok().map(Self::Completions),
+            (MAN, []) => Some(Self::Man),
+            (MAN_DIR, [dir]) => Some(Self::ManDir(dir.into())),
+            _ => None,
+        }
+    }
+
+    /// Print or write what was asked for.
+    pub fn run(&self) -> ExitCode {
+        match self.answer() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                let _ = writeln!(io::stderr().lock(), "grft: {e}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    fn answer(&self) -> io::Result<()> {
+        match self {
+            Self::Completions(shell) => print(&completions(*shell)),
+            Self::Man => man().and_then(|page| print(&page)),
+            Self::ManDir(dir) => write_man_pages(dir).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("cannot write man pages into '{}': {e}", dir.display()),
+                )
+            }),
+        }
+    }
+}
+
+fn print(bytes: &[u8]) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(bytes)?;
+    stdout.flush()
+}
+
+fn completions(shell: Shell) -> Vec<u8> {
+    // `generate` panics on a failed write, such as to a closed pipe, so it
+    // writes into a buffer.
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut command(), "grft", &mut script);
+    script
+}
+
+/// The root page, `grft.1`.
+fn man() -> io::Result<Vec<u8>> {
+    let mut page = Vec::new();
+    clap_mangen::Man::new(command()).render(&mut page)?;
+    Ok(page)
+}
+
+/// `grft.1` and a `grft-<command>.1` per command, into the directory `dir`.
+fn write_man_pages(dir: &Path) -> io::Result<()> {
+    // An empty `dir` would join to bare file names, in the working directory.
+    if !dir.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "not a directory",
+        ));
+    }
+    clap_mangen::generate_to(command(), dir)
+}
+
+/// What grft implements, as clap describes a command line. This module's tests
+/// check the names against the parser's tables, and which global options take a
+/// value against the parser. They cannot see an option the parser handles only
+/// in the arm for names outside its tables, such as a new `=`-only spelling.
+fn command() -> Command {
+    Command::new("grft")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about(env!("CARGO_PKG_DESCRIPTION"))
+        .long_about(
+            "grft is a git-compatible command line. The options and commands listed here \
+             are the ones implemented so far; grft refuses the rest of git's.",
+        )
+        .disable_help_flag(true)
+        .disable_help_subcommand(true)
+        .disable_version_flag(true)
+        .arg(
+            value("C", "path", "Change into <path> before doing anything else")
+                .short('C')
+                .action(ArgAction::Append),
+        )
+        .arg(
+            value("c", "name=value", "Set a configuration value for this run")
+                .short('c')
+                .action(ArgAction::Append),
+        )
+        .arg(value("git-dir", "path", "Use <path> as the git directory").long("git-dir"))
+        .arg(value("work-tree", "path", "Use <path> as the work tree").long("work-tree"))
+        .arg(flag(
+            "bare",
+            "Treat the repository as bare, with no work tree",
+        ))
+        .arg(flag(
+            "exec-path",
+            "Print the directory of git's helper programs",
+        ))
+        .arg(flag("version", "Print the version").short('v'))
+        .arg(
+            value(
+                COMPLETIONS,
+                "SHELL",
+                "Print the completion script for SHELL; only as the whole command line",
+            )
+            .long(COMPLETIONS)
+            .value_parser(clap::value_parser!(Shell)),
+        )
+        .arg(flag(
+            MAN,
+            "Print the man page; only as the whole command line",
+        ))
+        .arg(
+            value(
+                MAN_DIR,
+                "DIR",
+                "Write every man page into DIR; only as the whole command line",
+            )
+            .long(MAN_DIR),
+        )
+        .subcommand(Command::new("version").about("Print the version"))
+        .subcommand(rev_parse())
+}
+
+fn rev_parse() -> Command {
+    Command::new("rev-parse")
+        .about("Answer questions about the repository")
+        .arg(flag("git-dir", "Print the git directory"))
+        .arg(flag(
+            "absolute-git-dir",
+            "Print the git directory as an absolute path",
+        ))
+        .arg(flag(
+            "git-common-dir",
+            "Print the directory the work trees share",
+        ))
+        .arg(flag(
+            "show-toplevel",
+            "Print the root directory of the work tree",
+        ))
+        .arg(flag(
+            "show-prefix",
+            "Print the current directory's path within the work tree",
+        ))
+        .arg(flag(
+            "show-cdup",
+            "Print the way up to the root of the work tree",
+        ))
+        .arg(flag(
+            "is-inside-git-dir",
+            "Print whether this is inside the git directory",
+        ))
+        .arg(flag(
+            "is-inside-work-tree",
+            "Print whether this is inside a work tree",
+        ))
+        .arg(flag(
+            "is-bare-repository",
+            "Print whether the repository is bare",
+        ))
+        .arg(flag(
+            "is-shallow-repository",
+            "Print whether the repository is shallow",
+        ))
+        .arg(flag("show-ref-format", "Print how the refs are stored"))
+        .arg(
+            value(
+                "show-object-format",
+                "mode",
+                "Print the hash algorithm of the object IDs",
+            )
+            .long("show-object-format")
+            .num_args(0..=1)
+            .require_equals(true)
+            .value_parser(["storage", "input", "output", "compat"]),
+        )
+}
+
+/// An option `--<name>` that takes no value.
+fn flag(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .help(help)
+        .action(ArgAction::SetTrue)
+}
+
+/// An option that takes a value; the caller names it on the command line.
+fn value(id: &'static str, value_name: &'static str, help: &'static str) -> Arg {
+    Arg::new(id)
+        .value_name(value_name)
+        .help(help)
+        .action(ArgAction::Set)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+
+    use grft_command::Environment;
+
+    use super::*;
+
+    /// The names `arg` is given by.
+    fn names(arg: &Arg) -> impl Iterator<Item = String> {
+        let long = arg.get_long().map(|long| format!("--{long}"));
+        let short = arg.get_short().map(|short| format!("-{short}"));
+        long.into_iter().chain(short)
+    }
+
+    /// The names of all of `command`'s options.
+    fn options(command: &Command) -> BTreeSet<String> {
+        command.get_arguments().flat_map(names).collect()
+    }
+
+    /// The page of `command` and of every command under it.
+    fn pages(command: &Command, into: &mut BTreeSet<String>) {
+        let name = command
+            .get_display_name()
+            .unwrap_or_else(|| command.get_name());
+        assert!(into.insert(format!("{name}.1")), "two pages named {name}");
+        for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+            pages(sub, into);
+        }
+    }
+
+    #[test]
+    fn the_model_is_a_valid_command() {
+        command().debug_assert();
+    }
+
+    #[test]
+    fn the_model_lists_what_the_parser_takes() {
+        let command = command();
+        let mut global: BTreeSet<String> = grft_command::global_option_names()
+            .map(String::from)
+            .collect();
+        global.extend([COMPLETIONS, MAN, MAN_DIR].map(|name| format!("--{name}")));
+        assert_eq!(options(&command), global);
+        let model: BTreeMap<&str, BTreeSet<String>> = command
+            .get_subcommands()
+            .map(|sub| (sub.get_name(), options(sub)))
+            .collect();
+        let parser: BTreeMap<&str, BTreeSet<String>> = grft_command::command_names()
+            .map(|(name, options)| (name, options.into_iter().map(String::from).collect()))
+            .collect();
+        assert_eq!(model, parser);
+    }
+
+    /// A global option that takes a value is a usage error on its own.
+    #[test]
+    fn the_model_takes_a_value_where_the_parser_does() {
+        let command = command();
+        // No config file to read, and an exec path without asking git.
+        let env = Environment::new(
+            [("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_EXEC_PATH", "/x")]
+                .map(|(name, value)| (name.into(), value.into())),
+            Ok(PathBuf::from("/")),
+        );
+        for name in grft_command::global_option_names() {
+            let arg = command
+                .get_arguments()
+                .find(|arg| names(arg).any(|n| n == name))
+                .unwrap();
+            let argv = ["grft", name].map(OsString::from);
+            let code = grft_command::run(argv, &env, &mut Vec::new(), &mut Vec::new());
+            assert_eq!(
+                code == 129,
+                arg.get_action().takes_values(),
+                "{name}: {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn man_dir_writes_a_page_per_command_and_the_root_page_is_man() {
+        let dir = tempfile::tempdir().unwrap();
+        Request::ManDir(dir.path().into()).answer().unwrap();
+        let written: BTreeSet<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        let mut tree = command();
+        tree.build();
+        let mut expected = BTreeSet::new();
+        pages(&tree, &mut expected);
+        assert_eq!(written, expected);
+        for page in &written {
+            assert!(
+                !fs::read(dir.path().join(page)).unwrap().is_empty(),
+                "{page}"
+            );
+        }
+        assert_eq!(fs::read(dir.path().join("grft.1")).unwrap(), man().unwrap());
+    }
+}

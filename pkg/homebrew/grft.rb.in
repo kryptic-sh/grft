@@ -21,6 +21,39 @@ class Grft < Formula
   # `grft`, so it never shadows the git Homebrew or macOS provides.
   def install
     bin.install "grft"
+
+    # Default shells and shell_parameter_format: bash, zsh and fish, with the
+    # shell name appended: `grft --completions bash|zsh|fish`.
+    generate_completions_from_executable(bin/"grft", "--completions")
+    # A binary that exits 0 and prints nothing leaves an empty file.
+    [
+      bash_completion/"grft",
+      zsh_completion/"_grft",
+      fish_completion/"grft.fish",
+    ].each do |file|
+      raise "#{file} is empty" unless file.size?
+    end
+    # Every man page `<binary> --man-dir` writes, each in its own section.
+    %w[grft].each do |binary|
+      man_dir = buildpath/"man-dir"/binary
+      man_dir.mkpath
+      system bin/binary, "--man-dir", man_dir
+      raise "#{binary}: --man-dir wrote no #{binary}.1" unless (man_dir/"#{binary}.1").size?
+
+      man_dir.children.sort.each do |page|
+        file = page.basename.to_s
+        section = file[/\A[^.].*\.([1-9])\z/m, 1]
+        is_page = page.file? && !page.symlink? && page.size?
+        raise "#{binary}: --man-dir wrote '#{file}', which is not a man page" if section.nil? || !is_page
+
+        section_dir = man/"man#{section}"
+        if (section_dir/file).exist?
+          raise "#{binary}: --man-dir wrote '#{file}', which another binary already installed"
+        end
+
+        section_dir.install page
+      end
+    end
   end
 
   def caveats

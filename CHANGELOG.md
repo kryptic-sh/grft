@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `grft --completions <SHELL>` prints a completion script (bash, zsh, fish,
+  powershell or elvish), `grft --man` prints `grft.1`, and
+  `grft --man-dir <DIR>` writes `grft.1`, `grft-version.1` and
+  `grft-rev-parse.1` into an existing directory. They list what grft implements
+  so far. git has none of these flags, so each is taken only as the whole
+  command line; anywhere else it is an unknown option, as before.
+- The AUR, Homebrew and Alpine packages install the bash, zsh and fish
+  completions and the man pages; the Scoop manifest's notes say how to enable
+  the PowerShell completions.
+
 ### Changed
 
 - A release's notes are the changelog's section for the tag, not GitHub's

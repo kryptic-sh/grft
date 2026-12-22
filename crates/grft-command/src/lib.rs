@@ -39,6 +39,78 @@ usage: git [-v | --version] [-h | --help] [-C <path>] [-c <name>=<value>]
            <command> [<args>]
 ";
 
+/// A global option [`run`] takes before the command.
+#[derive(Clone, Copy)]
+enum GlobalOption {
+    ChangeDir,
+    Config,
+    GitDir,
+    WorkTree,
+    Bare,
+    ExecPath,
+}
+
+/// The global options [`run`] implements, by name. Some also take their
+/// value after `=`, which `run` reads apart from this table.
+const GLOBAL_OPTIONS: &[(&str, GlobalOption)] = &[
+    ("-C", GlobalOption::ChangeDir),
+    ("-c", GlobalOption::Config),
+    ("--git-dir", GlobalOption::GitDir),
+    ("--work-tree", GlobalOption::WorkTree),
+    ("--bare", GlobalOption::Bare),
+    ("--exec-path", GlobalOption::ExecPath),
+];
+
+/// What runs once the global options are read.
+#[derive(Clone, Copy)]
+enum Builtin {
+    Version,
+    RevParse,
+}
+
+/// The commands [`run`] implements, by name. git runs `--version` and `-v`
+/// as its `version` command.
+const COMMANDS: &[(&str, Builtin)] = &[
+    ("version", Builtin::Version),
+    ("--version", Builtin::Version),
+    ("-v", Builtin::Version),
+    ("rev-parse", Builtin::RevParse),
+];
+
+/// What `name` stands for in a table of names.
+fn named<T: Copy>(table: &[(&str, T)], name: &[u8]) -> Option<T> {
+    table
+        .iter()
+        .find(|(entry, _)| entry.as_bytes() == name)
+        .map(|&(_, value)| value)
+}
+
+/// The global options [`run`] takes, from its tables. The `grft` binary's
+/// man pages and completions are checked against these.
+#[doc(hidden)]
+pub fn global_option_names() -> impl Iterator<Item = &'static str> {
+    let flags = COMMANDS.iter().map(|&(name, _)| name);
+    GLOBAL_OPTIONS
+        .iter()
+        .map(|&(name, _)| name)
+        .chain(flags.filter(|name| name.starts_with('-')))
+}
+
+/// The commands [`run`] takes and the options each answers, likewise.
+#[doc(hidden)]
+pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
+    COMMANDS
+        .iter()
+        .filter(|(name, _)| !name.starts_with('-'))
+        .map(|&(name, command)| {
+            let options = match command {
+                Builtin::Version => Vec::new(),
+                Builtin::RevParse => rev_parse::option_names().collect(),
+            };
+            (name, options)
+        })
+}
+
 /// What a command needs from the global options before it: the
 /// environment they leave (variables set, directory changed), and
 /// `--bare`, which is not a variable.
@@ -75,7 +147,10 @@ pub fn run(
     let mut i = 0;
     while let Some(arg) = args.get(i) {
         let arg = arg.as_encoded_bytes();
-        if !arg.starts_with(b"-") || matches!(arg, b"--help" | b"-h" | b"--version" | b"-v") {
+        if !arg.starts_with(b"-")
+            || matches!(arg, b"--help" | b"-h")
+            || named(COMMANDS, arg).is_some()
+        {
             break;
         }
         // The value of an option given as a separate argument.
@@ -92,12 +167,19 @@ pub fn run(
                 Err(USAGE)
             }
         };
-        let step = match arg {
-            b"--git-dir" => value("--git-dir").map(|v| cx.env.set_var(vars::GIT_DIR, v)),
-            b"--work-tree" => value("--work-tree").map(|v| cx.env.set_var(vars::GIT_WORK_TREE, v)),
-            b"-C" => value("-C").and_then(|dir| change_dir(&mut cx.env, &dir, stderr)),
-            b"--bare" => bare(&mut cx, stderr),
-            b"-c" => match args.get(i + 1) {
+        let step = match named(GLOBAL_OPTIONS, arg) {
+            Some(GlobalOption::GitDir) => {
+                value("--git-dir").map(|v| cx.env.set_var(vars::GIT_DIR, v))
+            }
+            Some(GlobalOption::WorkTree) => {
+                value("--work-tree").map(|v| cx.env.set_var(vars::GIT_WORK_TREE, v))
+            }
+            Some(GlobalOption::ChangeDir) => {
+                value("-C").and_then(|dir| change_dir(&mut cx.env, &dir, stderr))
+            }
+            Some(GlobalOption::Bare) => bare(&mut cx, stderr),
+            Some(GlobalOption::ExecPath) => return exec_path(&cx.env, stdout, stderr),
+            Some(GlobalOption::Config) => match args.get(i + 1) {
                 Some(arg) => {
                     i += 1;
                     let parameters = cx
@@ -113,7 +195,7 @@ pub fn run(
                     Err(USAGE)
                 }
             },
-            _ => {
+            None => {
                 if let Some(dir) = arg.strip_prefix(b"--git-dir=") {
                     cx.env.set_var(vars::GIT_DIR, os(dir));
                 } else if let Some(dir) = arg.strip_prefix(b"--work-tree=") {
@@ -145,17 +227,19 @@ pub fn run(
         }
         i += 1;
     }
-    let command = args.get(i).map(|a| a.as_encoded_bytes());
+    let command = args
+        .get(i)
+        .and_then(|a| named(COMMANDS, a.as_encoded_bytes()));
     match command {
-        Some(b"--version" | b"-v" | b"version") => {
+        Some(Builtin::Version) => {
             // git exits 0 without a word when stdout cannot take the line
             // (a full disk, a closed pipe), so the write's result decides
             // nothing.
             let _ = writeln!(stdout, "{}", grft_core::version_line());
             0
         }
-        Some(b"rev-parse") => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
-        _ => not_implemented(stderr),
+        Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
+        None => not_implemented(stderr),
     }
 }
 

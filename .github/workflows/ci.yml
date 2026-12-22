@@ -124,7 +124,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: checks
-        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        uses: kryptic-sh/actions/rust-checks@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           all-features: 'true'
           extra-clippy-args: --all-features
@@ -145,6 +145,41 @@ jobs:
         run: |
           cargo build --locked -p grft
           cargo run --locked -p grft -- --version
+      # The flags the packages run on the released binary.
+      - &smoke-docs
+        name: Smoke --completions, --man and --man-dir
+        if: ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for shell in bash zsh fish powershell; do
+            out=$(cargo run --locked -q -p grft -- --completions "$shell")
+            test -n "$out"
+          done
+          out=$(cargo run --locked -q -p grft -- --man)
+          grep -q '^\.TH grft 1 ' <<<"$out"
+          man_dir=$(mktemp -d)
+          cargo run --locked -q -p grft -- --man-dir "$man_dir"
+          test -s "$man_dir/grft.1"
+          test -s "$man_dir/grft-rev-parse.1"
+      # The AUR template's package() as makepkg would run it, on the binary
+      # just built: the release jobs only render the template.
+      - name: Run the AUR package's install steps
+        if: ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          srcdir=$(mktemp -d)
+          pkgdir=$(mktemp -d)
+          cp target/debug/grft README.md LICENSE "$srcdir/"
+          . pkg/aur/PKGBUILD-bin.in
+          package
+          for path in man/man1/grft.1 man/man1/grft-rev-parse.1 \
+            bash-completion/completions/grft zsh/site-functions/_grft \
+            fish/vendor_completions.d/grft.fish; do
+            test -s "$pkgdir/usr/share/$path" ||
+              { echo "::error::the package has no /usr/share/$path"; exit 1; }
+          done
       # grft is compared with one git release on each platform. Linux and macOS
       # build it from kernel.org's release tarball (cached); Windows takes Git
       # for Windows' own build of it (MinGit), the git Windows users run. Set
@@ -331,13 +366,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: checks
-        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        uses: kryptic-sh/actions/rust-checks@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           all-features: 'true'
           extra-clippy-args: --all-features
           nextest-args: --no-fail-fast --no-tests=warn
           cache-on-failure: 'false'
       - *smoke
+      - *smoke-docs
+      # The line the Scoop notes give for `$PROFILE`, as written there.
+      - name: Smoke the PowerShell completions
+        if: ${{ !cancelled() && steps.checks.outputs.setup-ok == 'true' }}
+        shell: pwsh
+        run: |
+          $script = cargo run --locked -q -p grft -- --completions powershell | Out-String
+          if ($script -notmatch 'Register-ArgumentCompleter') { Write-Error "--completions powershell returned no completer"; exit 1 }
+          Invoke-Expression $script
       - *pin-git
       - name: Install Git for Windows
         if: >-
@@ -436,13 +480,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: checks
-        uses: kryptic-sh/actions/rust-checks@65098181195a7b93a1ff7e4c8ce8c8332a4591e5 # v0.8.1
+        uses: kryptic-sh/actions/rust-checks@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           all-features: 'true'
           extra-clippy-args: --all-features
           nextest-args: --no-fail-fast --no-tests=warn
           cache-on-failure: 'false'
       - *smoke
+      - *smoke-docs
       - *pin-git
       - *restore-git
       - *build-git
@@ -461,7 +506,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           components: clippy,rustfmt
           working-directory: fuzz
@@ -482,7 +527,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/miri@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/miri@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           tests: '-p grft-repo'
 
@@ -512,7 +557,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -678,7 +723,7 @@ jobs:
               ;;
           esac
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: kryptic-sh/actions/github-release@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        uses: kryptic-sh/actions/github-release@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           dry-run: 'true'
 
@@ -888,7 +933,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
       - run: cargo package --workspace --exclude grft-compat-oracle --locked
 
   # Creates the GitHub release in one step, once every build leg has passed:
@@ -919,7 +964,7 @@ jobs:
           pattern: grft-*
           merge-multiple: true
           path: dist
-      - uses: kryptic-sh/actions/github-release@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/github-release@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           files: dist/*
 
@@ -951,7 +996,7 @@ jobs:
           persist-credentials: false
       # crates-publish needs cargo 1.90 or later, which the stable that
       # rust-setup installs is. No cache: the verify build is a one-off.
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           # Empty, so the toolchain action does not add its own warnings
           # setting; the workflow-level `RUSTFLAGS` still applies, so
@@ -959,7 +1004,7 @@ jobs:
           build-warnings: ''
           cache: 'false'
       - id: crates
-        uses: kryptic-sh/actions/crates-publish@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        uses: kryptic-sh/actions/crates-publish@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
       # The action returns once the sparse index lists each version; this
@@ -1017,7 +1062,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/aur-bin@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/aur-bin@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           ssh-key: ${{ secrets.AUR_SSH_KEY }}
           template: pkg/aur/PKGBUILD-bin.in
@@ -1037,7 +1082,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/brew-tap@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/brew-tap@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           ssh-key: ${{ secrets.BREW_SSH_KEY }}
           template: pkg/homebrew/grft.rb.in
@@ -1056,7 +1101,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/scoop-bucket@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/scoop-bucket@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           ssh-key: ${{ secrets.SCOOP_SSH_KEY }}
 
@@ -1078,7 +1123,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kryptic-sh/actions/alpine-apk@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/alpine-apk@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           template: pkg/alpine/APKBUILD.in
 
@@ -1106,7 +1151,7 @@ jobs:
           persist-credentials: false
       # Same setting as publish-crates, so the rehearsal builds with the same
       # flags.
-      - uses: kryptic-sh/actions/rust-setup@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/rust-setup@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           build-warnings: ''
           cache: 'false'
@@ -1116,26 +1161,34 @@ jobs:
           crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="grft") | .version')
           echo "tag=v$crate" >> "$GITHUB_OUTPUT"
           echo "version=$crate" >> "$GITHUB_OUTPUT"
-      - uses: kryptic-sh/actions/github-release@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/github-release@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           tag: ${{ steps.version.outputs.tag }}
           dry-run: 'true'
-      - uses: kryptic-sh/actions/crates-publish@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/crates-publish@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           dry-run: 'true'
-      # A stand-in for the release's musl tarball: alpine-apk only installs
-      # the files, so a shell script serves as the binary.
+      # A stand-in for the release's musl tarball: the APKBUILD installs the
+      # files and runs the binary for the completions and man pages, so a
+      # shell script that prints a line, or writes a page, serves as it.
       - name: Build a stand-in tarball
         env:
           TAG: ${{ steps.version.outputs.tag }}
         shell: bash
         run: |
           mkdir stub
-          printf '#!/bin/sh\necho stub\n' > stub/grft
+          cat > stub/grft <<'STUB'
+          #!/bin/sh
+          if [ "$1" = --man-dir ]; then
+            echo stub > "$2/grft.1"
+          else
+            echo stub
+          fi
+          STUB
           chmod 755 stub/grft
           cp README.md LICENSE stub/
           tar -czf "grft-$TAG-x86_64-unknown-linux-musl.tar.gz" -C stub .
-      - uses: kryptic-sh/actions/alpine-apk@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/alpine-apk@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           dry-run: 'true'
           tarball:
@@ -1172,20 +1225,20 @@ jobs:
               ;;
           esac
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/aur-bin@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        uses: kryptic-sh/actions/aur-bin@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           dry-run: 'true'
           tag: ${{ steps.version.outputs.tag }}
           template: pkg/aur/PKGBUILD-bin.in
           files: pkg/aur/.gitignore pkg/aur/grft-bin.install
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/brew-tap@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        uses: kryptic-sh/actions/brew-tap@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           dry-run: 'true'
           tag: ${{ steps.version.outputs.tag }}
           template: pkg/homebrew/grft.rb.in
       - if: steps.released.outputs.exists == 'true'
-        uses: kryptic-sh/actions/scoop-bucket@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+        uses: kryptic-sh/actions/scoop-bucket@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           dry-run: 'true'
           tag: ${{ steps.version.outputs.tag }}
@@ -1219,7 +1272,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: kryptic-sh/actions/ci-verdict@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/ci-verdict@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           needs: ${{ toJSON(needs) }}
 
@@ -1251,7 +1304,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: kryptic-sh/actions/ci-verdict@2444ef9723f0130f769495ee9ab1d23aaffb07e0 # v0.8.0
+      - uses: kryptic-sh/actions/ci-verdict@501f4ba05ab261fc2d767cca3dc1a9d11c2c7a79 # v0.9.0
         with:
           needs: ${{ toJSON(needs) }}
           allow-skipped: '*'

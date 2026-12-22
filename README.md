@@ -32,6 +32,15 @@ cargo build --release
 ./target/release/grft --version
 ```
 
+`grft --completions <SHELL>` prints a completion script (bash, zsh, fish,
+powershell or elvish), `grft --man` the man page, and `grft --man-dir <DIR>`
+writes a page for grft and each command into an existing directory. git has none
+of these, so each is taken only as the whole command line. The AUR, Homebrew and
+Alpine packages install the bash, zsh and fish completions and the pages; with
+Scoop, enable PowerShell completions by adding
+`grft --completions powershell | Out-String | Invoke-Expression` to your
+`$PROFILE`.
+
 MSRV is Rust 1.95.
 
 ## Contributing
