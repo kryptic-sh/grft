@@ -14,3 +14,4 @@ git's own CLI.
 | 05  | [05-write-path.md](05-write-path.md)     | planned | Objects, refs, index and the commands that make commits |
 | 06  | [06-later-phases.md](06-later-phases.md) | outline | Diff, merging, network, maintenance, the rest, release  |
 | 07  | CI and release                           | done    | CI aligned with the org, and the release pipeline       |
+| 08  | [08-refactor.md](08-refactor.md)         | planned | File seams, long functions, names and Rust idiom        |
