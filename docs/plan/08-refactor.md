@@ -113,7 +113,7 @@ The shared clippy lints are on for every workspace member. What is left:
   `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM` and `GIT_DIR` as literals where
   constants exist. `discover::vars` and `config::vars` each define `HOME`.
 - `discover::config_bool` builds a fake config file to read one boolean.
-  `grft-config` has `parse_bool` and does not export it (also in the backlog).
+  `grft-config` has `parse_bool` and does not export it.
 
 **Types**
 
@@ -196,8 +196,8 @@ comparing with the old function, plus the unit tests and the oracle.
    `settings/error.rs` (140) and `settings/check.rs` (450: `Kind`, the key
    tables, `check`, `fsync_warnings`, `size`). Must keep
    `grft_repo::settings::{check_config, CONFIG_READ_MAX, SettingError}`, which
-   the fuzz crate and users name. Then cut `check`. Updates `docs/backlog.md`
-   where it names what moved (`settings::CONFIG_READ_MAX`).
+   the fuzz crate and users name. Then cut `check`. Updates the docs that name
+   what moved (`settings::CONFIG_READ_MAX` in [the overview](../overview.md)).
 3. `path.rs`: `path/realpath.rs` (220) and `os_error.rs` (40). Must keep
    `path::{realpath, Missing, RealpathError, MAX_SYMLINKS, os_error_message}`.
    `os_error_message` has a `cfg(windows)` block only CI compiles. Then cut
@@ -269,17 +269,19 @@ comparing with the old function, plus the unit tests and the oracle.
     - `the_installed_git_answers` in `grft-core/src/install.rs`, which reads the
       variable and returns early by itself.
 
-    Also `ci.yml`, `AGENTS.md`, the oracle's README, `docs/backlog.md`
-    ("Coverage gaps" names `GIT_BIN`) and a new backlog entry to remove the
-    refusal after the next release. Proven by each old name alone failing, at
-    every reader of it, and by the oracle log on all three OSes saying 0
-    skipped, with the same pass count as before.
+    Also `ci.yml`, `AGENTS.md`, the oracle's README,
+    [the test harness item](../backlog/test-harness-gaps.md) (it names
+    `GIT_BIN`) and a new backlog item to remove the refusal after the next
+    release. Proven by each old name alone failing, at every reader of it, and
+    by the oracle log on all three OSes saying 0 skipped, with the same pass
+    count as before.
 
 14. The CI and fuzz workflow variables. Proven by the job logs; search for each
     old name afterwards.
 15. The `_BYTES` and `_CHARS` constants and `ExecPathError`, with the fuzz
-    crate. Updates `docs/backlog.md` (`settings::CONFIG_READ_MAX`,
-    `READ_LIMIT`). `Breaking`.
+    crate. Updates the docs that name them (`settings::CONFIG_READ_MAX` in
+    [the overview](../overview.md), `READ_LIMIT` in
+    [the unprobed behaviour](../backlog/unprobed-git-behaviour.md)). `Breaking`.
 16. The private names and the test names. Test count must not change.
 
 ### Idiom
@@ -289,7 +291,7 @@ proof, plus what is said here.
 
 17. `grft-config`: a small public module with one `isspace` and one `strtoul`;
     export `parse_bool` and delete `config_bool`. Delete the unused `allow` on
-    `parse_sudo_uid` here. Closes the backlog's boolean entry.
+    `parse_sudo_uid` here.
 18. `grft-repo` and `grft-core`: the other duplicates and the variable literals.
 19. `Options`' booleans, the `CommonDir` return, `include::read`'s struct. The
     public changes are `Breaking`.
@@ -317,11 +319,11 @@ proof, plus what is said here.
   `cargo doc`. Run it with `--document-private-items` before and after a move.
 - **The fuzz crate** is outside the workspace and imports public paths. Every
   slice that touches `grft-config`, `grft-hash` or `grft-repo` runs its gate.
-- **Docs that name files:** the backlog names `settings.rs`, `value.rs`,
-  `user/windows.rs` and `discover.rs`; `AGENTS.md` speaks of "the smoke and
-  ownership steps in `ci.yml`"; `CONTRIBUTING.md` draws the repository layout.
-  The templates under `pkg/` say `ci.yml` republishes, which slice 10 makes
-  wrong.
+- **Docs that name files:** the backlog names `exec_path.rs`, `install.rs`,
+  `value.rs`, `settings.rs` and `user/windows.rs`; `AGENTS.md` speaks of "the
+  smoke and ownership steps in `ci.yml`"; `CONTRIBUTING.md` draws the repository
+  layout. The templates under `pkg/` say `ci.yml` republishes, which slice 10
+  makes wrong.
 - **Test filters:** no CI step or `.config/nextest.toml` selects a test by name.
   `include_bytes!` is used once (`hasher.rs`), and no slice moves it.
 
@@ -346,11 +348,15 @@ workflow YAML itself, and, at a tag, the publish jobs.
   6 (`cat-file`) adds to `grft-command`'s dispatch: plan slice 6 first. Its
   slice 8 (refs) takes `head.rs`: plan slice 1 first. Its slice 9 grows
   `rev_parse` and its slice 11 grows config: plan slices 2 and 17 first.
-- **Reviews owed on phase 04 slices 1 to 3** (backlog) cover `exec_path.rs`,
-  `grft-hash` and `grft-config`. Do them before plan slices 8 and 17.
-- **Behaviour fixes in the backlog** stay apart. The config name cut at a NUL is
-  in `Reader::finish`: after slice 2. The stale "not implemented" message: after
-  slice 6. Byte-exact error messages change the error types: after slice 21.
+- **[Reviews owed on phase 04 slices 1 to 3](../backlog/phase-04-reviews-owed.md)**
+  cover `exec_path.rs`, `grft-hash` and `grft-config`. Do them before plan
+  slices 8 and 17.
+- **Behaviour fixes in the backlog** stay apart.
+  [The config name cut at a NUL](../backlog/config-name-cut-at-nul.md) is in
+  `Reader::finish`: after slice 2.
+  [The stale "not implemented" message](../backlog/stale-wording.md): after
+  slice 6. [Byte-exact error messages](../backlog/config-error-bytes.md) change
+  the error types: after slice 21.
 - [Phase 05](05-write-path.md) and [phase 06](06-later-phases.md) start later.
 
 ## Left alone

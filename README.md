@@ -16,18 +16,19 @@ repository (`--git-dir`, `--show-toplevel` and the like), with `-C`, `-c`,
 `--git-dir`, `--work-tree` and `--bare`; every other git command is refused as
 not implemented. The library crates cover object IDs and hashing, config files,
 and finding and opening a repository. The build order is in
-[the plan](docs/plan/00-index.md), and open questions are in
-[docs/backlog.md](docs/backlog.md).
+[the plans](docs/plan/README.md), and open work is in
+[the backlog](docs/backlog/README.md).
 
 ## What it is for
 
-- **A library** (`grft-*` crates) that other programs use to work with git
+- **A library** (`grft-*` crates) for other programs to use to work with git
   repositories directly from Rust: objects, packs, refs, the index, merges,
   config, hooks and the network protocols.
-- **A CLI** (`grft`) that is only an interface over the library. It parses git's
-  command line and calls the library; it holds no git logic of its own. Started
-  under the name `git` (a symlink or a copy), it is meant to be a drop-in
-  replacement, with the same output, exit codes and on-disk formats.
+- **A CLI** (`grft`) that is only an interface over the library. It hands git's
+  command line to the library (`grft-command` parses it); it holds no git logic
+  of its own. Started under the name `git` (a symlink or a copy), it is meant to
+  be a drop-in replacement, with the same output, exit codes and on-disk
+  formats.
 
 ## Building
 

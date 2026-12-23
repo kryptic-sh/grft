@@ -20,6 +20,15 @@ Creating repositories, objects, refs and the index, enough to make commits.
 `commit`, `status`, `tag`, `branch`, `reset`, `checkout` / `switch` / `restore`
 (without merging).
 
+## The oracle's snapshot
+
+The snapshot compares refs, reflogs, objects by content, `ls-files --stage`, the
+repository's `config` file, `fsck` and the files outside `.git`. Not compared:
+index extensions and stat data, how refs are stored (loose or packed), the
+contents of nested repositories' `.git` (submodules, a repository `init`ed in a
+subdirectory), worktrees' private directories, and hooks. Each command that
+writes one of them adds its section to `grft-compat-oracle`'s `snapshot`.
+
 ## Done when
 
 These commands match git across the corpus, and git's `t/` suite has enough to

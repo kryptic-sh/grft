@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for taking a look. The project is in early development; the plan in
-[docs/plan/](docs/plan/00-index.md) shows the build order and where help fits.
+[docs/plan/](docs/plan/README.md) shows the build order and where help fits.
 
 ## Commit style
 
