@@ -184,10 +184,13 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## Coverage gaps
 
-- **The Homebrew formula's completion and man page steps have never run**, and
-  the APKBUILD's have run only on the rehearsal's stand-in binary: `brew style`
-  reads the formula and nothing installs it. The AUR template's `package()` runs
-  in the `linux` job.
+- **The "not implemented" message is stale.** `not_implemented` in
+  `grft-command` prints "no git commands are implemented yet", though `version`
+  and parts of `rev-parse` are. Name the command that isn't, and update the
+  tests that pin the text in `apps/grft/tests/cli.rs` and `grft-command`.
+- **The Homebrew formula's completion and man page steps have never run**, as
+  nothing installs it: `brew style` only reads the formula. The AUR template's
+  `package()` runs in the `linux` job.
 
 - **Slice 5's Windows and macOS sides are compiled only by CI:** the
   `GetVolumeInformationW` root (`C:\`) in `user/windows.rs` has no test, and the
@@ -241,13 +244,6 @@ verified. Delete an entry when it ships; `git log` keeps the history.
 
 ## CI and release pipeline
 
-- **No tag has run the release jobs on the shared `kryptic-sh/actions` yet.**
-  `rehearse-release` dry-runs them on `main`; only the next tag proves the real
-  `github-release`, `crates-publish` and `alpine-apk` (pinned in
-  `.github/workflows/ci.yml`) and the assets: read that run's jobs and the
-  release's assets against v0.1.1's (an archive and a `.sha256` file for each of
-  its targets but Intel macOS, which is no longer built, and the Alpine `.apk`
-  with its `.sha256`).
 - **The verdict jobs cannot check what `changes` selected.** `changes` picks
   four job groups (`rust`, `deps`, `fuzz`, `oracle`) in `scripts/ci-changes.sh`,
   so there is no per-job list for `ci-result` to be checked against; a job added
@@ -284,10 +280,9 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   run) but for the description, which is now the crate's. Moving AUR or Homebrew
   to generated mode needs the action to take an install script or caveats text.
   The real jobs succeeded on tag `v0.1.1` (run 48995727407) with their steps
-  inline; the versions on the shared actions have not run on a tag, so the next
-  tag proves them. `rehearse-release` dry-runs them on pushes to `main` while
-  the current version has a release, and all three dry runs passed in CI
-  run 50888058849.
+  inline, and on tag `v0.2.0` (run 51178289625) through the shared actions.
+  `rehearse-release` dry-runs them on pushes to `main` while the current version
+  has a release, and all three dry runs passed in CI run 50888058849.
 - **The bump commit's run skips the channel dry runs.** They read the `.sha256`
   files of the current version's release, which does not exist until its tag is
   pushed, so the run of the bump commit (before the tag) skips them and the
