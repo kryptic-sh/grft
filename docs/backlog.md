@@ -3,6 +3,33 @@
 Work raised and not finished, decisions still open, and gaps in what has been
 verified. Delete an entry when it ships; `git log` keeps the history.
 
+## Write a refactor plan: file sizes, seams and names (asked by the owner, 2026-12-23)
+
+`AGENTS.md` now carries the org-wide rules on file size, seams, splitting and
+naming. Write the plan that brings this repo in line with them, as
+`docs/plan/NN-file-splits.md`, listed in `docs/plan/00-index.md`. No split
+starts before the plan is reviewed.
+
+No file is past the limits (1,500 production or 3,000 test lines) at `de62775`,
+so the plan may turn out to be a short list, or to find nothing to do.
+
+Between 1,000 and 1,500 production lines, to check for a second responsibility:
+`crates/grft-repo/src/discover.rs` (1,173).
+
+The plan needs:
+
+- **Seams.** Read each file whole and list its responsibilities; name each new
+  module for what it owns. The line counts say where to look, not where to cut.
+- **Long functions** that need cutting at their steps, whatever their file's
+  size (not measured yet).
+- **Names** that break the naming rules, listed from a read of the config keys,
+  environment variables, CLI flags, constants, tests and modules. Seen so far:
+  the oracle's `GIT_BIN` and `ORACLE_REQUIRE_GIT` lack the `GRFT_` prefix; the
+  rest is not checked. Existing names that break the rules are renamed too, each
+  in a commit of its own.
+- **Order:** one slice per file, set against the other open plans and branches
+  that touch the same files.
+
 ## Decisions for the owner
 
 - **Make `CI result` a required check?** `main` has no branch protection, and
@@ -183,6 +210,10 @@ verified. Delete an entry when it ships; `git log` keeps the history.
   no worse; a total-read cap would make it better but differ from git.
 
 ## Coverage gaps
+
+- **`the_installed_git_answers` never asks a git in CI.** The test in
+  `grft-core/src/install.rs` returns early without `GIT_BIN`, which `ci.yml`
+  exports only after the step that runs it.
 
 - **The "not implemented" message is stale.** `not_implemented` in
   `grft-command` prints "no git commands are implemented yet", though `version`
