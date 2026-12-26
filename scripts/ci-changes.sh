@@ -20,13 +20,13 @@ while IFS= read -r -d '' path || [ -n "$path" ]; do
   case "$path" in
     # Nothing a pull request job builds or reads: prose and project notes.
     docs/* | CHANGELOG.md | README.md | LICENSE | AGENTS.md | CONTRIBUTING.md | \
-      SECURITY.md) ;;
+      SECURITY.md | .git-blame-ignore-revs) ;;
     # The workflows, this selector, the dependency graph and its policy, the
     # toolchain, the lint, format and test settings, and the checkout rules
     # (.gitattributes decides how seeds, regressions and test data are
     # written out): everything. The selector is here so a pull request that
     # breaks it cannot skip its own checks.
-    .github/* | scripts/ci-changes.sh | \
+    .cargo/* | .github/* | scripts/ci-changes.sh | \
       Cargo.lock | */Cargo.lock | Cargo.toml | */Cargo.toml | deny.toml | \
       clippy.toml | rustfmt.toml | .config/* | .gitattributes | \
       rust-toolchain | rust-toolchain.toml)

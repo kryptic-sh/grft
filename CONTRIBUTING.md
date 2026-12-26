@@ -26,7 +26,7 @@ body.
 ## Development
 
 ```sh
-cargo fmt --all
+cargo fmtv
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps

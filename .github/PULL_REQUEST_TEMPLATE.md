@@ -8,7 +8,7 @@
 
 <!-- How was this verified? Which git version was it compared against? -->
 
-- [ ] `cargo fmt --all`
+- [ ] `cargo fmtv`
 - [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - [ ] `cargo test --workspace --all-features`
 - [ ] Public API change documented in `CHANGELOG.md`

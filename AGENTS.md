@@ -12,12 +12,12 @@ Plans are listed in [docs/plan/README.md](docs/plan/README.md), open work in
 - Pull the latest changes before each slice of work, preserving local changes.
 - Commit and push each completed slice to `main`.
 - Run what CI runs before pushing:
-  - `cargo fmt --all -- --check`
+  - `cargo fmtv --check`
   - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
   - `cargo nextest run --workspace --all-features --locked`
   - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`
   - the fuzz crate, its own workspace that `--all` and `--workspace` do not
-    reach: `cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check`,
+    reach: `(cd fuzz && cargo fmtv --check)`,
     `cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings`,
     `cargo test --manifest-path fuzz/Cargo.toml --locked`
   - the oracle against git 2.56.1:
@@ -280,6 +280,14 @@ Rust code is always idiomatic.
 
 - Write code that rustfmt and clippy leave alone, and follow the Rust API
   Guidelines. Use the newest stable edition the MSRV allows.
+- Imports have one item per line, through the alias
+  `fmtv = "fmt --all -- --config imports_layout=Vertical"` in
+  `.cargo/config.toml`: format with `cargo fmtv`, check with
+  `cargo fmtv --check`, and never run a plain `cargo fmt`, which undoes it.
+  Stable ignores the option in `rustfmt.toml`, so pass the same `--config` to a
+  bare `rustfmt`. For a separate workspace, run the alias inside it. An existing
+  repository keeps plain `cargo fmt` until a commit of its own adds the alias,
+  reformats and switches CI.
 - The shared clippy lints go in `[workspace.lints.clippy]`, with
   `lints.workspace = true` in each member (`[lints.clippy]` for a single crate),
   beside any the repository adds: `deny` for `or_fun_call` and
