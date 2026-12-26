@@ -1,4 +1,4 @@
-# Review phase 04 slices 1 to 3
+# Review read path slices 1 to 3
 
 2026-11-28
 
@@ -8,5 +8,5 @@ went to `main` without a review that came back clean.
 
 Each needs a reviewer pass over the code as it is now (`exec_path.rs`,
 `grft-hash`, `grft-config`), looped until it finds no blockers and no nits.
-[The refactor plan](../plan/08-refactor.md) wants this done before it moves that
+[The refactor plan](../plan/refactor.md) wants this done before it moves that
 code.

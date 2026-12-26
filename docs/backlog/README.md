@@ -13,7 +13,7 @@ deletes its file and its line.
 
 ## Next
 
-- [Review phase 04 slices 1 to 3](phase-04-reviews-owed.md)
+- [Review read path slices 1 to 3](read-path-reviews-owed.md)
 
 ## Compatibility with git
 

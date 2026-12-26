@@ -1,4 +1,4 @@
-# 04 — Read path
+# Read path
 
 Reading a repository, which every other command stands on. Nothing here writes
 to the repository.

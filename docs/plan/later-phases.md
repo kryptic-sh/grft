@@ -1,11 +1,11 @@
-# 06 — Later phases
+# Later phases
 
 Outlined, not yet planned in detail. The order follows the consumers
 ([overview](../overview.md#consumers)): after the CLI's read and write paths,
 what krypt and hjkl need (network clone and fetch, checkout, status, diff,
-blame, stash) comes before the rest. Each gets its own file, numbered in build
-order, when the one before it is under way; this file is deleted once all of
-them have.
+blame, stash) comes before the rest. Each gets its own file, added to the
+[list](README.md) in build order, when the one before it is under way; this file
+is deleted once all of them have.
 
 - **Diff:** tree and blob diffs (Myers, patience, histogram), rename and copy
   detection, every output format, `diff`, `diff-tree`, `diff-index`,

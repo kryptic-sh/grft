@@ -1,4 +1,4 @@
-# 08 — Refactor: files, seams, names and Rust idiom
+# Refactor: files, seams, names and Rust idiom
 
 **Status:** planned (2026-12-23), at the owner's request. Nothing is done, and
 nothing starts until the owner says so.
@@ -344,11 +344,11 @@ workflow YAML itself, and, at a tag, the publish jobs.
 
 - **Open branches:** only three Dependabot pull requests. All touch `ci.yml`,
   two also `fuzz.yml`. Land them before slices 9, 10 and 14.
-- **[Phase 04](04-read-path.md) goes on after the moves in its way.** Its slice
-  6 (`cat-file`) adds to `grft-command`'s dispatch: plan slice 6 first. Its
-  slice 8 (refs) takes `head.rs`: plan slice 1 first. Its slice 9 grows
+- **The [read path](read-path.md) goes on after the moves in its way.** Its
+  slice 6 (`cat-file`) adds to `grft-command`'s dispatch: plan slice 6 first.
+  Its slice 8 (refs) takes `head.rs`: plan slice 1 first. Its slice 9 grows
   `rev_parse` and its slice 11 grows config: plan slices 2 and 17 first.
-- **[Reviews owed on phase 04 slices 1 to 3](../backlog/phase-04-reviews-owed.md)**
+- **[Reviews owed on read path slices 1 to 3](../backlog/read-path-reviews-owed.md)**
   cover `exec_path.rs`, `grft-hash` and `grft-config`. Do them before plan
   slices 8 and 17.
 - **Behaviour fixes in the backlog** stay apart.
@@ -357,7 +357,8 @@ workflow YAML itself, and, at a tag, the publish jobs.
   [The stale "not implemented" message](../backlog/stale-wording.md): after
   slice 6. [Byte-exact error messages](../backlog/config-error-bytes.md) change
   the error types: after slice 21.
-- [Phase 05](05-write-path.md) and [phase 06](06-later-phases.md) start later.
+- The [write path](write-path.md) and the [later phases](later-phases.md) start
+  later.
 
 ## Left alone
 

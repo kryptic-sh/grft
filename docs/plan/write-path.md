@@ -1,4 +1,4 @@
-# 05 — Write path
+# Write path
 
 Creating repositories, objects, refs and the index, enough to make commits.
 

@@ -63,13 +63,13 @@ Confirmed by the owner on 2026-11-28; the plans are written against them.
   ([the oracle](../crates/grft-compat-oracle/README.md)); it gives feedback from
   the first command. git's own `t/` suite, run with grft installed as `git`, is
   to be the end measure; CI runs it already, and it says little until the
-  [write path](plan/05-write-path.md) can set up its fixtures.
+  [write path](plan/write-path.md) can set up its fixtures.
 - **SHA-1 and SHA-256 from the design up.** The object ID type carries its hash
   algorithm, and each format reader is to take it from the repository, so that
   SHA-256 needs no second code path, landing in the same phase as each format.
   Today `extensions.objectFormat` is read and object IDs are hashed; the object,
-  pack, ref and index readers are not built ([read path](plan/04-read-path.md),
-  [write path](plan/05-write-path.md)).
+  pack, ref and index readers are not built ([read path](plan/read-path.md),
+  [write path](plan/write-path.md)).
 - **Built in-house.** No gitoxide crates: grft exists to replace gitoxide, so it
   cannot have gitoxide at its core. General-purpose crates (zlib, SHA-1/SHA-256,
   a TOML parser for the corpus) are fine, each one a decision recorded when it
@@ -83,7 +83,7 @@ Confirmed by the owner on 2026-11-28; the plans are written against them.
   (`safe.directory`) and, on Unix, an exact execute-permission check.
 - **Errors are `thiserror` enums per crate**, as tmxr, krypt and hjkl do, for
   now: a shared org crate is not decided. `grft-command` still passes `String`s
-  inside ([refactor plan](plan/08-refactor.md)).
+  inside ([refactor plan](plan/refactor.md)).
 - **The version line is git's, with grft's after it:**
   `git version 2.56.1 (grft <version>)`. Tools that read git's version number
   get the release grft matches, and the binary still says what it is.

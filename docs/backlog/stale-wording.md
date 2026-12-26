@@ -14,4 +14,4 @@
   (`rev_parse_resolves_head_then_its_tree`) and "no command is parsed yet" (two
   cases), though commands are parsed and `rev-parse` is partly answered.
 - The crate doc in `grft-config/src/lib.rs` cites the read path plan for config
-  writing, which is the write path's (`docs/plan/05-write-path.md`).
+  writing, which is the write path's (`docs/plan/write-path.md`).

@@ -4,7 +4,7 @@
 
 Every piece of git behaviour lives in a library crate: deciding an exit code
 today, parsing a revision and formatting `log` output when the
-[read path](plan/04-read-path.md) builds them. `grft-command` takes argv, the
+[read path](plan/read-path.md) builds them. `grft-command` takes argv, the
 environment and two writers and returns the exit code; `apps/grft` collects
 those from the process, and answers only the flags git lacks (`--completions`,
 `--man`, `--man-dir`). The test of the split: another program could reproduce
@@ -43,7 +43,7 @@ case-insensitive filesystems and `core.autocrlf` are to be handled the way git
 handles them on each. Today grft only checks the value of `core.autocrlf`, and
 discovery compares paths case-sensitively
 ([item](backlog/discovery-and-safe-directory-differences.md)); work-tree files
-come with the [write path](plan/05-write-path.md).
+come with the [write path](plan/write-path.md).
 
 ## Command dispatch
 
@@ -51,6 +51,6 @@ Run as `grft` or as `git`, grft behaves the same. It reads `-C`, `-c`,
 `--git-dir`, `--work-tree`, `--bare` and `--exec-path` before the subcommand and
 refuses git's other global options ([item](backlog/unimplemented-options.md)).
 
-Planned in [later phases](plan/06-later-phases.md): `git-<command>` names
+Planned in [later phases](plan/later-phases.md): `git-<command>` names
 (`git-upload-pack`, as the transports invoke them) dispatch to that command, and
 external `git-<name>` programs and aliases run as git runs them.

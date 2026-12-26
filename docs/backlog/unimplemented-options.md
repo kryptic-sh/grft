@@ -4,7 +4,7 @@
 
 All of these answer "not implemented", or are not read. The revision options
 `rev-parse` refuses come with the revisions slice of
-[the read path](../plan/04-read-path.md).
+[the read path](../plan/read-path.md).
 
 - `--exec-path=<dir>`, git's global option that sets the exec path for the
   command that follows.

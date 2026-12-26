@@ -13,7 +13,7 @@
 //! which order git reads them is `grft-repo`'s, which has the environment
 //! and the filesystem, and so are `include` and `includeIf` (its `include`
 //! module, matching conditions with this crate's [`wildmatch`]). Writing is
-//! not here yet (`docs/plan/04-read-path.md`).
+//! not here yet (`docs/plan/read-path.md`).
 //!
 //! ```
 //! use std::path::Path;
