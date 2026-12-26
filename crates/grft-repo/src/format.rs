@@ -6,7 +6,13 @@
 use std::fmt;
 use std::path::Path;
 
-use grft_config::{Entry, Origin, ParseError, Parser, ValueError};
+use grft_config::{
+    Entry,
+    Origin,
+    ParseError,
+    Parser,
+    ValueError,
+};
 use grft_hash::ObjectFormat;
 
 /// The newest repository format version git 2.56.1 reads.

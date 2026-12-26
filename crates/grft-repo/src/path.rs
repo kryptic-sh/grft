@@ -10,7 +10,10 @@ use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 /// Whether `b` separates path components: `/`, and on Windows `\` too.
 pub const fn is_dir_sep(b: u8) -> bool {

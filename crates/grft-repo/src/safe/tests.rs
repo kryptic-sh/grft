@@ -9,7 +9,10 @@ use std::path::Path;
 use super::*;
 use crate::discover::Options;
 use crate::environment::Environment;
-use crate::search::{Found, Location};
+use crate::search::{
+    Found,
+    Location,
+};
 
 /// A repository made by `git init` at `<tmp>/r`, with `r/sub`, and the real
 /// path of `<tmp>`.

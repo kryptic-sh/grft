@@ -7,11 +7,21 @@
 //! model parses nothing: `run` reads its arguments by hand, as git does.
 
 use std::ffi::OsString;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io::{
+    self,
+    Write,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::process::ExitCode;
 
-use clap::{Arg, ArgAction, Command};
+use clap::{
+    Arg,
+    ArgAction,
+    Command,
+};
 use clap_complete::Shell;
 
 /// The three flags, without their `--`.
@@ -233,7 +243,10 @@ fn value(id: &'static str, value_name: &'static str, help: &'static str) -> Arg 
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::{
+        BTreeMap,
+        BTreeSet,
+    };
     use std::fs;
 
     use grft_command::Environment;

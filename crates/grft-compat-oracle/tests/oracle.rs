@@ -2,11 +2,21 @@
 //! it pins), or skip where it cannot run. With `ORACLE_REQUIRE_GIT` set, as
 //! CI sets it, a missing git fails instead of skipping.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use grft_compat_oracle::{
-    CaseResult, KNOWN_DIVERGENCES, Status, corpus_dir, corpus_files, git_program, grft_program,
-    load_corpus, run_corpus,
+    CaseResult,
+    KNOWN_DIVERGENCES,
+    Status,
+    corpus_dir,
+    corpus_files,
+    git_program,
+    grft_program,
+    load_corpus,
+    run_corpus,
 };
 
 fn git() -> Option<PathBuf> {

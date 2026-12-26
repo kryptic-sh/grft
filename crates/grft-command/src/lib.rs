@@ -12,16 +12,30 @@
 
 mod rev_parse;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{
+    OsStr,
+    OsString,
+};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use grft_core::config::command_line::{GIT_CONFIG_PARAMETERS, push_parameter};
+use grft_core::config::command_line::{
+    GIT_CONFIG_PARAMETERS,
+    push_parameter,
+};
 pub use grft_core::environment::Environment;
 use grft_core::repo::DiscoverError;
-use grft_core::repo::config::{self, Locations};
-use grft_core::repo::{self, path, report_line, vars};
+use grft_core::repo::config::{
+    self,
+    Locations,
+};
+use grft_core::repo::{
+    self,
+    path,
+    report_line,
+    vars,
+};
 
 /// git's exit code for a fatal error.
 const FATAL: u8 = 128;

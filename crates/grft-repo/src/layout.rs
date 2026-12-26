@@ -1,10 +1,16 @@
 //! What a git directory looks like on disk, as git recognizes one.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{
+    self,
+    Read,
+};
 
 use crate::gitfile;
-use crate::path::{self, Missing};
+use crate::path::{
+    self,
+    Missing,
+};
 use crate::user;
 
 /// The variables that move parts of a repository: `GIT_COMMON_DIR` and

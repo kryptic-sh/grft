@@ -8,13 +8,22 @@
 //! options and the revision and diff options a command takes through
 //! git's shared parsers, so the option counts are a floor, not the whole.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::sandbox::Sandbox;
 use crate::{
-    Corpus, KNOWN_DIVERGENCES, ObjectFormat, corpus_dir, corpus_files, load_corpus, process,
+    Corpus,
+    KNOWN_DIVERGENCES,
+    ObjectFormat,
+    corpus_dir,
+    corpus_files,
+    load_corpus,
+    process,
 };
 
 /// git's command categories (`command-list.txt`), in the order its own
@@ -219,7 +228,11 @@ impl Inventory {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, long_options, option_name};
+    use super::{
+        Command,
+        long_options,
+        option_name,
+    };
 
     #[test]
     fn an_option_is_named_without_its_value() {

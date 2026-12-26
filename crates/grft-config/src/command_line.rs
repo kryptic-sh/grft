@@ -8,8 +8,15 @@
 
 use std::sync::Arc;
 
-use crate::key::{KeyError, parse_key};
-use crate::{Entry, Lossy, Origin};
+use crate::key::{
+    KeyError,
+    parse_key,
+};
+use crate::{
+    Entry,
+    Lossy,
+    Origin,
+};
 
 /// The variable `-c` adds to.
 pub const GIT_CONFIG_PARAMETERS: &str = "GIT_CONFIG_PARAMETERS";

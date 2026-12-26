@@ -9,7 +9,10 @@ use std::iter::FusedIterator;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::{Entry, Origin};
+use crate::{
+    Entry,
+    Origin,
+};
 
 /// Why config could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

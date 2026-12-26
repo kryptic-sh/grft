@@ -8,13 +8,39 @@
 
 use std::path::Path;
 
-use grft_config::command_line::{command_line as read_command_line, push_parameter};
-use grft_config::{ConfigFile, Entry, ParseError, Parser, parse_key};
-use grft_hash::{ObjectFormat, ObjectId, ObjectIdError};
-use grft_repo::gitfile::{GitfileSyntax, parse_commondir, parse_gitfile};
-use grft_repo::safe::{Interpolation, bare_allowed, safe_directory_values, shell_word};
+use grft_config::command_line::{
+    command_line as read_command_line,
+    push_parameter,
+};
+use grft_config::{
+    ConfigFile,
+    Entry,
+    ParseError,
+    Parser,
+    parse_key,
+};
+use grft_hash::{
+    ObjectFormat,
+    ObjectId,
+    ObjectIdError,
+};
+use grft_repo::gitfile::{
+    GitfileSyntax,
+    parse_commondir,
+    parse_gitfile,
+};
+use grft_repo::safe::{
+    Interpolation,
+    bare_allowed,
+    safe_directory_values,
+    shell_word,
+};
 use grft_repo::settings::check_config;
-use grft_repo::{Discovery, Format, report_line};
+use grft_repo::{
+    Discovery,
+    Format,
+    report_line,
+};
 
 /// A target's body: the fuzzer's bytes in.
 pub type Target = fn(&[u8]);
@@ -410,7 +436,10 @@ pub fn safe_directory(data: &[u8]) {
 /// exactly itself, folding case only adds matches where there is no set or
 /// escape, and `<dir>/**` takes what is below `<dir>/`.
 pub fn wildmatch(data: &[u8]) {
-    use grft_config::wildmatch::{Flags, wildmatch};
+    use grft_config::wildmatch::{
+        Flags,
+        wildmatch,
+    };
     let started = std::time::Instant::now();
     let (pattern, text) = match data.iter().position(|&b| b == 0) {
         Some(i) => (&data[..i], &data[i + 1..]),

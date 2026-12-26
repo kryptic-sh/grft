@@ -19,14 +19,33 @@
 
 use std::io;
 
-use grft_config::wildmatch::{Flags, wildmatch};
-use grft_config::{CommandLineError, Entry, Parser};
+use grft_config::wildmatch::{
+    Flags,
+    wildmatch,
+};
+use grft_config::{
+    CommandLineError,
+    Entry,
+    Parser,
+};
 
-use crate::config::{Loaded, Scope};
-use crate::discover::{DiscoverError, Warning};
-use crate::path::{self, Missing};
+use crate::config::{
+    Loaded,
+    Scope,
+};
+use crate::discover::{
+    DiscoverError,
+    Warning,
+};
+use crate::path::{
+    self,
+    Missing,
+};
 use crate::safe::Interpolation;
-use crate::settings::{ConfigFile, SettingError};
+use crate::settings::{
+    ConfigFile,
+    SettingError,
+};
 use crate::user;
 
 /// How many files deep includes may go: git refuses the eleventh.

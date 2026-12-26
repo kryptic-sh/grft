@@ -35,12 +35,28 @@ mod parse;
 mod value;
 pub mod wildmatch;
 
-pub use command_line::{CommandLineError, command_line};
-pub use file::{ConfigFile, Entry};
-pub use key::{KeyError, parse_key};
+pub use command_line::{
+    CommandLineError,
+    command_line,
+};
+pub use file::{
+    ConfigFile,
+    Entry,
+};
+pub use key::{
+    KeyError,
+    parse_key,
+};
 pub use origin::Origin;
-pub use parse::{ParseError, Parser};
-pub use value::{NumberReason, ValueError, parse_uint};
+pub use parse::{
+    ParseError,
+    Parser,
+};
+pub use value::{
+    NumberReason,
+    ValueError,
+    parse_uint,
+};
 
 /// Bytes in a message, as UTF-8 where they are.
 struct Lossy<'a>(&'a [u8]);

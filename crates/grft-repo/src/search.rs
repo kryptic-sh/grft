@@ -5,10 +5,23 @@
 use std::fs;
 use std::io;
 
-use crate::discover::{DOT_GIT, DiscoverError, GIT_DIR_MAX, Options, vars};
-use crate::gitfile::{self, GitfileError, GitfileSyntax};
+use crate::discover::{
+    DOT_GIT,
+    DiscoverError,
+    GIT_DIR_MAX,
+    Options,
+    vars,
+};
+use crate::gitfile::{
+    self,
+    GitfileError,
+    GitfileSyntax,
+};
 use crate::layout;
-use crate::path::{self, Missing};
+use crate::path::{
+    self,
+    Missing,
+};
 
 /// How the git dir was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

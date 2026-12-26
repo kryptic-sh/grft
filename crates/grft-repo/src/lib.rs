@@ -29,11 +29,36 @@ pub mod settings;
 pub mod user;
 
 pub use discover::{
-    BadBoolean, DOT_GIT, DiscoverError, Discovery, GIT_DIR_MAX, Options, REPORT_LINE_MAX,
-    Repository, SHALLOW_PIECE_MAX, ShallowError, Warning, discover, discover_with_warnings, report,
-    report_line, vars,
+    BadBoolean,
+    DOT_GIT,
+    DiscoverError,
+    Discovery,
+    GIT_DIR_MAX,
+    Options,
+    REPORT_LINE_MAX,
+    Repository,
+    SHALLOW_PIECE_MAX,
+    ShallowError,
+    Warning,
+    discover,
+    discover_with_warnings,
+    report,
+    report_line,
+    vars,
 };
 pub use environment::Environment;
-pub use format::{EntryProblem, Format, FormatError, RefStorage};
-pub use search::{ceilings, longest_ceiling};
-pub use settings::{SettingError, SettingProblem, VariableSource};
+pub use format::{
+    EntryProblem,
+    Format,
+    FormatError,
+    RefStorage,
+};
+pub use search::{
+    ceilings,
+    longest_ceiling,
+};
+pub use settings::{
+    SettingError,
+    SettingProblem,
+    VariableSource,
+};

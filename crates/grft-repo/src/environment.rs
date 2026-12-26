@@ -1,9 +1,15 @@
 //! The environment a command runs in, held as a value so a caller (a test,
 //! a program embedding grft) can give one other than the process's own.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{
+    OsStr,
+    OsString,
+};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::sync::Arc;
 
 /// The environment a command runs in: its variables and working directory,

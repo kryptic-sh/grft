@@ -7,7 +7,10 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::process::Command;
 
 use tempfile::TempDir;
@@ -176,7 +179,11 @@ fn symlink(link: &Path, _source: &Path, target: &Path) -> std::io::Result<()> {
 /// original is.
 #[cfg(windows)]
 fn symlink(link: &Path, source: &Path, target: &Path) -> std::io::Result<()> {
-    use std::os::windows::fs::{FileTypeExt, symlink_dir, symlink_file};
+    use std::os::windows::fs::{
+        FileTypeExt,
+        symlink_dir,
+        symlink_file,
+    };
     if fs::symlink_metadata(source)?.file_type().is_symlink_dir() {
         symlink_dir(link, target)
     } else {

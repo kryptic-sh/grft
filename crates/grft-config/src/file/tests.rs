@@ -3,7 +3,14 @@
 
 use std::path::Path;
 
-use crate::{ConfigFile, Entry, NumberReason, Origin, Parser, ValueError};
+use crate::{
+    ConfigFile,
+    Entry,
+    NumberReason,
+    Origin,
+    Parser,
+    ValueError,
+};
 
 fn file(data: &[u8], path: &str) -> ConfigFile {
     ConfigFile::parse(data, Path::new(path)).unwrap()

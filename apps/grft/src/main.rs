@@ -5,7 +5,11 @@
 
 mod docs;
 
-use std::io::{BufWriter, IsTerminal, Write};
+use std::io::{
+    BufWriter,
+    IsTerminal,
+    Write,
+};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

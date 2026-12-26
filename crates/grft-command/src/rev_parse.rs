@@ -8,9 +8,20 @@ use std::io::Write;
 
 use grft_core::repo::config::Locations;
 use grft_core::repo::path;
-use grft_core::repo::{self, DiscoverError, Discovery, Options, Repository};
+use grft_core::repo::{
+    self,
+    DiscoverError,
+    Discovery,
+    Options,
+    Repository,
+};
 
-use crate::{Context, FATAL, named, not_implemented};
+use crate::{
+    Context,
+    FATAL,
+    named,
+    not_implemented,
+};
 
 /// A question about the repository this answers.
 #[derive(Clone, Copy)]

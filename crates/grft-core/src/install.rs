@@ -9,7 +9,12 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use crate::environment::Environment;
-use crate::exec_path::{self, ExecPathError, GRFT_FINDING_EXEC_PATH, GRFT_GIT};
+use crate::exec_path::{
+    self,
+    ExecPathError,
+    GRFT_FINDING_EXEC_PATH,
+    GRFT_GIT,
+};
 
 /// The installed git's own system config file (`git var
 /// GIT_CONFIG_SYSTEM`, `/etc/gitconfig` for a git installed under `/usr`),

@@ -28,11 +28,22 @@
 
 use std::ffi::OsStr;
 
-use grft_config::{CommandLineError, Entry, command_line::GIT_CONFIG_COUNT};
+use grft_config::{
+    CommandLineError,
+    Entry,
+    command_line::GIT_CONFIG_COUNT,
+};
 
-use crate::discover::{DiscoverError, Warning};
+use crate::discover::{
+    DiscoverError,
+    Warning,
+};
 use crate::environment::Environment;
-use crate::include::{self, IncludeContext, Source};
+use crate::include::{
+    self,
+    IncludeContext,
+    Source,
+};
 use crate::path;
 use crate::safe::Interpolation;
 use crate::settings::ConfigFile;

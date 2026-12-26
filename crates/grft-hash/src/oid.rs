@@ -145,8 +145,15 @@ impl fmt::Debug for ObjectId {
 
 #[cfg(test)]
 mod tests {
-    use super::{ObjectId, ObjectIdError};
-    use crate::ObjectFormat::{self, Sha1, Sha256};
+    use super::{
+        ObjectId,
+        ObjectIdError,
+    };
+    use crate::ObjectFormat::{
+        self,
+        Sha1,
+        Sha256,
+    };
 
     // `printf 'hello\n' | git hash-object --stdin`, in a sha1 and a sha256
     // repository.

@@ -18,11 +18,17 @@ mod words;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use serde::Deserialize;
 
-pub use process::{COMMAND_TIMEOUT, Output};
+pub use process::{
+    COMMAND_TIMEOUT,
+    Output,
+};
 pub use words::split_words;
 
 use sandbox::Sandbox;

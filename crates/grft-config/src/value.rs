@@ -1,6 +1,9 @@
 //! git's boolean and integer values.
 
-use crate::{Lossy, Origin};
+use crate::{
+    Lossy,
+    Origin,
+};
 
 /// A value that is not of the type asked for, with git's message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

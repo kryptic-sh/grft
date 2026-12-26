@@ -6,7 +6,10 @@
 //! delta choices legitimately differ between implementations. The files
 //! outside `.git` are compared as they are.
 
-use std::fmt::{self, Write as _};
+use std::fmt::{
+    self,
+    Write as _,
+};
 use std::fs;
 use std::path::Path;
 

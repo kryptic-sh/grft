@@ -9,5 +9,12 @@ mod hasher;
 mod oid;
 
 pub use format::ObjectFormat;
-pub use hasher::{HashError, Hasher, hash_object};
-pub use oid::{ObjectId, ObjectIdError};
+pub use hasher::{
+    HashError,
+    Hasher,
+    hash_object,
+};
+pub use oid::{
+    ObjectId,
+    ObjectIdError,
+};

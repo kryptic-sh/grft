@@ -7,11 +7,30 @@
 
 use grft_config::Entry;
 
-use crate::config::{self, Loaded};
-use crate::discover::{DOT_GIT, DiscoverError, Options, Warning, vars};
-use crate::path::{self, Missing};
-use crate::search::{Found, Location};
-use crate::settings::{SettingError, SettingProblem, VariableSource};
+use crate::config::{
+    self,
+    Loaded,
+};
+use crate::discover::{
+    DOT_GIT,
+    DiscoverError,
+    Options,
+    Warning,
+    vars,
+};
+use crate::path::{
+    self,
+    Missing,
+};
+use crate::search::{
+    Found,
+    Location,
+};
+use crate::settings::{
+    SettingError,
+    SettingProblem,
+    VariableSource,
+};
 use crate::user;
 
 /// The checks git makes on a repository the search found, before it

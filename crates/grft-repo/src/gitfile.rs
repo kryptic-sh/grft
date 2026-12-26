@@ -3,10 +3,16 @@
 //! submodules write it) and a linked worktree's `commondir`.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{
+    self,
+    Read,
+};
 
 use crate::layout;
-use crate::path::{self, Missing};
+use crate::path::{
+    self,
+    Missing,
+};
 
 /// The largest gitfile git reads: anything bigger is no gitfile.
 pub const GITFILE_MAX: u64 = 1 << 20;

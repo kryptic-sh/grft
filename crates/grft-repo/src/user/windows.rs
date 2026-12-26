@@ -9,20 +9,46 @@ use std::ffi::c_void;
 use std::fmt::Write;
 use std::ptr;
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    CloseHandle,
+    ERROR_SUCCESS,
+    HANDLE,
+    LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+    ConvertSidToStringSidW,
+    GetNamedSecurityInfoW,
+    SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    CheckTokenMembership, DACL_SECURITY_INFORMATION, EqualSid, GetTokenInformation, IsValidSid,
-    IsWellKnownSid, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SID_NAME_USE, TOKEN_ELEVATION_TYPE, TOKEN_LINKED_TOKEN, TOKEN_QUERY, TOKEN_USER,
-    TokenElevationType, TokenElevationTypeLimited, TokenLinkedToken, TokenUser,
-    WinBuiltinAdministratorsSid, WinWorldSid,
+    CheckTokenMembership,
+    DACL_SECURITY_INFORMATION,
+    EqualSid,
+    GetTokenInformation,
+    IsValidSid,
+    IsWellKnownSid,
+    LookupAccountSidW,
+    OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR,
+    PSID,
+    SID_NAME_USE,
+    TOKEN_ELEVATION_TYPE,
+    TOKEN_LINKED_TOKEN,
+    TOKEN_QUERY,
+    TOKEN_USER,
+    TokenElevationType,
+    TokenElevationTypeLimited,
+    TokenLinkedToken,
+    TokenUser,
+    WinBuiltinAdministratorsSid,
+    WinWorldSid,
 };
 use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
 use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess,
+    OpenProcessToken,
+};
 
 use super::OwnerContext;
 use crate::path;

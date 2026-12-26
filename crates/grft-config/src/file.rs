@@ -5,8 +5,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::key::parse_key;
-use crate::value::{NumberReason, ValueError, parse_bool, parse_int};
-use crate::{Origin, ParseError, Parser};
+use crate::value::{
+    NumberReason,
+    ValueError,
+    parse_bool,
+    parse_int,
+};
+use crate::{
+    Origin,
+    ParseError,
+    Parser,
+};
 
 /// One config file's entries, in file order.
 #[derive(Debug, Clone, PartialEq, Eq)]

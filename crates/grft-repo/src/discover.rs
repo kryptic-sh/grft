@@ -11,23 +11,67 @@
 //! it goes; grft never changes the process's directory, and
 //! [`Repository::cwd`] reports where git would be.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{
+    OsStr,
+    OsString,
+};
 use std::fs;
-use std::io::{self, BufRead, Read};
+use std::io::{
+    self,
+    BufRead,
+    Read,
+};
 use std::path::Path;
 
-use grft_config::{CommandLineError, Entry, ParseError, Parser, ValueError};
+use grft_config::{
+    CommandLineError,
+    Entry,
+    ParseError,
+    Parser,
+    ValueError,
+};
 use grft_hash::ObjectFormat;
 
-use crate::config::{self, Locations, Scope};
+use crate::config::{
+    self,
+    Locations,
+    Scope,
+};
 use crate::environment::Environment;
-use crate::format::{Format, FormatError, RefStorage};
-use crate::include::{IncludeContext, IncludeProblem, RepoContext};
-use crate::layout::{self, CommonDirError, Overrides};
-use crate::path::{self, Missing, RealpathError};
-use crate::safe::{self, Interpolation};
-use crate::search::{self, Found, Location};
-use crate::settings::{ConfigFile, Reader, SettingError};
+use crate::format::{
+    Format,
+    FormatError,
+    RefStorage,
+};
+use crate::include::{
+    IncludeContext,
+    IncludeProblem,
+    RepoContext,
+};
+use crate::layout::{
+    self,
+    CommonDirError,
+    Overrides,
+};
+use crate::path::{
+    self,
+    Missing,
+    RealpathError,
+};
+use crate::safe::{
+    self,
+    Interpolation,
+};
+use crate::search::{
+    self,
+    Found,
+    Location,
+};
+use crate::settings::{
+    ConfigFile,
+    Reader,
+    SettingError,
+};
 use crate::user::OwnerContext;
 
 /// The longest `GIT_DIR` git 2.56.1 takes, in bytes: one of 4057 is

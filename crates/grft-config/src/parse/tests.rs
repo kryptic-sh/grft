@@ -7,7 +7,12 @@
 use std::path::Path;
 
 use super::READ_LIMIT;
-use crate::{ConfigFile, Origin, ParseError, Parser};
+use crate::{
+    ConfigFile,
+    Origin,
+    ParseError,
+    Parser,
+};
 
 /// What git prints for the entries: each as `name\nvalue\0`, or `name\0`
 /// for a variable with no `=`.

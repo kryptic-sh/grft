@@ -7,9 +7,19 @@
 //! often on `PATH` as `git` itself.
 
 use std::ffi::OsString;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::io::{
+    self,
+    Write,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::process::{
+    Command,
+    ExitStatus,
+    Stdio,
+};
 
 use crate::environment::Environment;
 

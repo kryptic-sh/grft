@@ -1,7 +1,10 @@
 use sha1_checked::CollisionResult;
 use sha2::Digest;
 
-use crate::{ObjectFormat, ObjectId};
+use crate::{
+    ObjectFormat,
+    ObjectId,
+};
 
 /// Why hashing gave no ID.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -89,8 +92,16 @@ pub fn hash_object(
 
 #[cfg(test)]
 mod tests {
-    use super::{HashError, Hasher, hash_object};
-    use crate::ObjectFormat::{self, Sha1, Sha256};
+    use super::{
+        HashError,
+        Hasher,
+        hash_object,
+    };
+    use crate::ObjectFormat::{
+        self,
+        Sha1,
+        Sha256,
+    };
     use crate::ObjectId;
 
     fn id(format: ObjectFormat, hex: &str) -> ObjectId {

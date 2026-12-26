@@ -9,15 +9,35 @@
 //! checked here.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{
+    self,
+    Read,
+};
 use std::path::Path;
 
-use grft_config::{CommandLineError, Entry, NumberReason, ValueError};
+use grft_config::{
+    CommandLineError,
+    Entry,
+    NumberReason,
+    ValueError,
+};
 
-use crate::config::{self, Loaded, Locations, Scope};
-use crate::discover::{DiscoverError, Warning};
+use crate::config::{
+    self,
+    Loaded,
+    Locations,
+    Scope,
+};
+use crate::discover::{
+    DiscoverError,
+    Warning,
+};
 use crate::format::EntryProblem;
-use crate::include::{self, IncludeContext, Source};
+use crate::include::{
+    self,
+    IncludeContext,
+    Source,
+};
 use crate::path;
 
 /// The most of one config file grft reads. git reads up to 2147483647

@@ -1,9 +1,18 @@
 //! Running one command to completion, with a deadline.
 
-use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::io::{
+    Read,
+    Write,
+};
+use std::process::{
+    Command,
+    Stdio,
+};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{
+    Duration,
+    Instant,
+};
 
 /// How long one command may run before it is killed and the case errors: a
 /// hang is a failure to report, not a reason to stall the suite.
