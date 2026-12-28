@@ -6,14 +6,18 @@
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
 //! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
-//! `count-objects` (`-v`, `-H`), `rev-parse`'s questions about the repository,
+//! `count-objects` (`-v`, `-H`), `for-each-ref`, `rev-parse` (repository
+//! questions and reference resolution), `show-ref`, `symbolic-ref` (reading),
 //! and `verify-pack` (`-v`, `-s`, `--object-format`). Anything else exits 1 with
 //! an error saying it is not implemented. Before any of it, as git does, the
 //! system and global config files are read ([`grft_core::repo::config`]).
 
 mod cat_file;
 mod count_objects;
+mod for_each_ref;
 mod rev_parse;
+mod show_ref;
+mod symbolic_ref;
 mod verify_pack;
 
 use std::ffi::{
@@ -29,6 +33,19 @@ use grft_core::config::command_line::{
     push_parameter,
 };
 pub use grft_core::environment::Environment;
+use grft_core::hash::{
+    ObjectFormat,
+    ObjectId,
+};
+use grft_core::object::{
+    ObjectType,
+    Tag,
+};
+use grft_core::odb::{
+    Odb,
+    OdbError,
+};
+use grft_core::refs::RefStore;
 use grft_core::repo::config::{
     self,
     Locations,
@@ -38,6 +55,7 @@ use grft_core::repo::{
     DiscoverError,
     Discovery,
     Options,
+    Repository,
     path,
     report_line,
     vars,
@@ -87,7 +105,10 @@ enum Builtin {
     Version,
     CatFile,
     CountObjects,
+    ForEachRef,
     RevParse,
+    ShowRef,
+    SymbolicRef,
     VerifyPack,
 }
 
@@ -99,7 +120,10 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("-v", Builtin::Version),
     ("cat-file", Builtin::CatFile),
     ("count-objects", Builtin::CountObjects),
+    ("for-each-ref", Builtin::ForEachRef),
     ("rev-parse", Builtin::RevParse),
+    ("show-ref", Builtin::ShowRef),
+    ("symbolic-ref", Builtin::SymbolicRef),
     ("verify-pack", Builtin::VerifyPack),
 ];
 
@@ -133,7 +157,10 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
                 Builtin::Version => Vec::new(),
                 Builtin::CatFile => cat_file::option_names().collect(),
                 Builtin::CountObjects => count_objects::option_names().collect(),
+                Builtin::ForEachRef => for_each_ref::option_names().collect(),
                 Builtin::RevParse => rev_parse::option_names().collect(),
+                Builtin::ShowRef => show_ref::option_names().collect(),
+                Builtin::SymbolicRef => symbolic_ref::option_names().collect(),
                 Builtin::VerifyPack => verify_pack::option_names().collect(),
             };
             (name, options)
@@ -269,7 +296,10 @@ pub fn run(
         }
         Some(Builtin::CatFile) => cat_file::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::CountObjects) => count_objects::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::ForEachRef) => for_each_ref::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::ShowRef) => show_ref::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::SymbolicRef) => symbolic_ref::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::VerifyPack) => verify_pack::run(&args[i + 1..], &cx, stdout, stderr),
         None => not_implemented(stderr, args.get(i).map(|a| a.as_encoded_bytes())),
     }
@@ -503,6 +533,89 @@ pub(crate) fn objects_dir(
             )
         })?;
     Ok(ObjectsDir { fs_path, display })
+}
+
+/// Maximum number of nested annotated tags peeled before stopping.
+const MAX_TAG_PEEL_DEPTH: usize = 64;
+
+/// Default abbreviated object ID length when `--abbrev` or `--short` is passed
+/// without a specific count.
+pub(crate) const DEFAULT_ABBREV_LEN: usize = 7;
+
+/// Minimum abbreviated object ID length git accepts.
+pub(crate) const MIN_ABBREV_LEN: usize = 4;
+
+/// Opens the repository's reference store.
+pub(crate) fn ref_store(repo: &Repository) -> Result<RefStore, String> {
+    let to_fs_path = |raw: &[u8]| -> Result<std::path::PathBuf, String> {
+        let joined = path::join(repo.cwd(), raw);
+        path::to_os(&joined)
+            .map(std::borrow::Cow::into_owned)
+            .map_err(|e| {
+                format!(
+                    "Invalid path '{}': {}",
+                    String::from_utf8_lossy(&joined),
+                    path::os_error_message(&e)
+                )
+            })
+    };
+    let git_dir = to_fs_path(repo.git_dir())?;
+    let common_dir = to_fs_path(repo.common_dir())?;
+    Ok(RefStore::open(git_dir, common_dir, repo.object_format()))
+}
+
+/// Opens the repository's object database (respecting `GIT_OBJECT_DIRECTORY`).
+pub(crate) fn open_odb(repo: &Repository, env: &Environment) -> Result<Odb, String> {
+    let dir = objects_dir(repo, env)?;
+    Ok(Odb::open(dir.fs_path, repo.object_format()))
+}
+
+/// Peels an annotated tag chain starting at `oid`, returning `Some(target)` if
+/// `oid` is an annotated tag, or `None` if `oid` is a non-tag or missing.
+pub(crate) fn peel_tag(
+    odb: &Odb,
+    format: ObjectFormat,
+    oid: ObjectId,
+) -> Result<Option<ObjectId>, String> {
+    let mut current = oid;
+    let mut depth = 0usize;
+    loop {
+        let obj = match odb.read_object(&current) {
+            Ok(obj) => obj,
+            Err(OdbError::NotFound(_)) => {
+                return if depth == 0 {
+                    Ok(None)
+                } else {
+                    Err(format!("missing object {current}"))
+                };
+            }
+            Err(err) => return Err(err.to_string()),
+        };
+        if obj.kind != ObjectType::Tag {
+            return Ok((depth > 0).then_some(current));
+        }
+        depth += 1;
+        if depth > MAX_TAG_PEEL_DEPTH {
+            return Err("tag peel depth exceeded".to_owned());
+        }
+        let tag = Tag::parse(format, &obj.data).map_err(|e| e.to_string())?;
+        current = tag.object;
+    }
+}
+
+/// Formats `oid` as lowercase hex, truncated to `abbrev` characters when set.
+pub(crate) fn format_oid(oid: &ObjectId, abbrev: Option<usize>) -> String {
+    let hex = oid.to_string();
+    match abbrev {
+        Some(len) if len < hex.len() => hex[..len].to_owned(),
+        _ => hex,
+    }
+}
+
+/// Writes `fatal: <message>\n` to `stderr` and returns [`FATAL`].
+pub(crate) fn fatal_bytes(stderr: &mut dyn Write, message: &[u8]) -> u8 {
+    let _ = stderr.write_all(&report_line("fatal", message));
+    FATAL
 }
 
 fn not_implemented(stderr: &mut dyn Write, what: Option<&[u8]>) -> u8 {

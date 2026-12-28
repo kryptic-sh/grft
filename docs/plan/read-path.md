@@ -18,18 +18,16 @@ to the repository.
 
 ## Slices
 
-Slices 1 to 7 have shipped (`--exec-path` and the `t/` runner, object IDs and
+Slices 1 to 8 have shipped (`--exec-path` and the `t/` runner, object IDs and
 hashing, config file syntax, discovery and `rev-parse`, `safe.directory`,
 objects, loose storage and `cat-file`, packs, delta resolution, `verify-pack`
-and `count-objects`); the rest keep their numbers. What
+and `count-objects`, refs, `show-ref`, `for-each-ref`, `symbolic-ref`
+(reading), and `rev-parse` for refs); the rest keep their numbers. What
 `rev-parse` still refuses of slice 4 is in
 [the unimplemented options](../backlog/unimplemented-options.md). In build
 order, each one coder brief and one review, each ending with its corpus cases
 matching git in both object formats:
 
-8. **Refs**: loose refs, `packed-refs`, symbolic refs, `HEAD` and the
-   pseudo-refs, reflogs. Commands: `show-ref`, `for-each-ref`, `symbolic-ref`
-   (reading), `rev-parse` for refs.
 9. **Revisions**: the `gitrevisions` syntax (`~`, `^`, `@{...}`, `:/`,
    `<rev>:<path>`, ranges), with `rev-parse` covering it, and `ls-tree`. Short
    IDs need a form of their own in `grft-hash`. git 2.56.1 also resolves a SHA-1

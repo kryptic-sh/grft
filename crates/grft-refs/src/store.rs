@@ -34,6 +34,19 @@ use crate::{
     ResolvedRef,
 };
 
+/// Result of resolving an abbreviated or full reference name via DWIM lookup,
+/// including whether more than one DWIM candidate resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DwimMatch {
+    /// The highest-priority resolved reference in git's DWIM order.
+    pub resolved: ResolvedRef,
+    /// Whether at least one additional DWIM rule also resolved to a reference.
+    pub ambiguous: bool,
+}
+
+/// DWIM lookup rules in git's priority order (`0..6`).
+const DWIM_RULE_COUNT: usize = 6;
+
 /// Maximum bytes read from a single loose reference file.
 const MAX_LOOSE_REF_BYTES: usize = 64 * 1024;
 
@@ -194,28 +207,86 @@ impl RefStore {
             });
         }
 
-        const PREFIXES: [&[u8]; 5] = [
-            b"",
-            b"refs/",
-            b"refs/tags/",
-            b"refs/heads/",
-            b"refs/remotes/",
-        ];
-        for prefix in PREFIXES {
-            let mut candidate = Vec::with_capacity(prefix.len() + name.len());
-            candidate.extend_from_slice(prefix);
-            candidate.extend_from_slice(name);
+        for rule in 0..DWIM_RULE_COUNT {
+            let candidate = dwim_candidate(rule, name);
             if let Some(resolved) = self.resolve(&candidate)? {
                 return Ok(Some(resolved));
             }
         }
+        Ok(None)
+    }
 
-        let mut remote_head =
-            Vec::with_capacity(b"refs/remotes/".len() + name.len() + b"/HEAD".len());
-        remote_head.extend_from_slice(b"refs/remotes/");
-        remote_head.extend_from_slice(name);
-        remote_head.extend_from_slice(b"/HEAD");
-        self.resolve(&remote_head)
+    /// Resolves `name` via git's 6-step DWIM lookup order and also reports
+    /// whether more than one DWIM rule matched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RefError::InvalidRefname`] if `name` is invalid, or any
+    /// reading/parsing error from [`Self::resolve`].
+    pub fn resolve_dwim_detailed(&self, name: &[u8]) -> Result<Option<DwimMatch>, RefError> {
+        if !is_valid_refname(name) {
+            return Err(RefError::InvalidRefname {
+                name: name.to_vec(),
+            });
+        }
+
+        let mut first: Option<ResolvedRef> = None;
+        let mut ambiguous = false;
+        for rule in 0..DWIM_RULE_COUNT {
+            let candidate = dwim_candidate(rule, name);
+            if let Some(resolved) = self.resolve(&candidate)? {
+                if first.is_none() {
+                    first = Some(resolved);
+                } else {
+                    ambiguous = true;
+                    break;
+                }
+            }
+        }
+        Ok(first.map(|resolved| DwimMatch {
+            resolved,
+            ambiguous,
+        }))
+    }
+
+    /// Shortens a full reference name to the shortest unambiguous form using
+    /// git's DWIM rules in reverse order.
+    ///
+    /// When `strict` is `true` (as in `git for-each-ref` and
+    /// `git rev-parse --abbrev-ref=strict`), any match in another DWIM rule
+    /// makes the shortened form ambiguous. When `strict` is `false` (as in
+    /// `git symbolic-ref --short` and `git rev-parse --abbrev-ref=loose`), only
+    /// higher-priority DWIM rules prevent shortening.
+    ///
+    /// # Errors
+    ///
+    /// Returns any reading or parsing error encountered while checking
+    /// conflicting DWIM candidates.
+    pub fn shorten_ref(&self, name: &[u8], strict: bool) -> Result<Vec<u8>, RefError> {
+        for rule in (1..DWIM_RULE_COUNT).rev() {
+            let Some(short) = extract_dwim_short(rule, name) else {
+                continue;
+            };
+            if !is_valid_refname(short) {
+                continue;
+            }
+            let conflict_end = if strict { DWIM_RULE_COUNT } else { rule };
+            let mut conflicts = false;
+            for other in 0..conflict_end {
+                if other == rule {
+                    continue;
+                }
+                let candidate = dwim_candidate(other, short);
+                if self.resolve(&candidate)?.is_some() {
+                    conflicts = true;
+                    break;
+                }
+            }
+            if !conflicts {
+                return Ok(short.to_vec());
+            }
+        }
+        Ok(name.to_vec())
     }
 
     /// Collects all references under `refs/` sorted by byte name.
@@ -473,6 +544,43 @@ fn os_to_bytes(path: &Path) -> Vec<u8> {
     } else {
         raw.to_vec()
     }
+}
+
+fn dwim_candidate(rule: usize, name: &[u8]) -> Vec<u8> {
+    const PREFIXES: [&[u8]; 5] = [
+        b"",
+        b"refs/",
+        b"refs/tags/",
+        b"refs/heads/",
+        b"refs/remotes/",
+    ];
+    if let Some(prefix) = PREFIXES.get(rule) {
+        let mut candidate = Vec::with_capacity(prefix.len() + name.len());
+        candidate.extend_from_slice(prefix);
+        candidate.extend_from_slice(name);
+        candidate
+    } else {
+        let mut candidate =
+            Vec::with_capacity(b"refs/remotes/".len() + name.len() + b"/HEAD".len());
+        candidate.extend_from_slice(b"refs/remotes/");
+        candidate.extend_from_slice(name);
+        candidate.extend_from_slice(b"/HEAD");
+        candidate
+    }
+}
+
+fn extract_dwim_short(rule: usize, full: &[u8]) -> Option<&[u8]> {
+    let short = match rule {
+        5 => full
+            .strip_prefix(b"refs/remotes/")?
+            .strip_suffix(b"/HEAD")?,
+        4 => full.strip_prefix(b"refs/remotes/")?,
+        3 => full.strip_prefix(b"refs/heads/")?,
+        2 => full.strip_prefix(b"refs/tags/")?,
+        1 => full.strip_prefix(b"refs/")?,
+        _ => return None,
+    };
+    (!short.is_empty()).then_some(short)
 }
 
 #[cfg(test)]

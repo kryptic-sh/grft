@@ -244,7 +244,10 @@ fn completions_print_a_script_for_every_shell() {
         let script = String::from_utf8(out.stdout).unwrap();
         assert!(script.contains("cat-file"), "{shell}: {script}");
         assert!(script.contains("count-objects"), "{shell}: {script}");
+        assert!(script.contains("for-each-ref"), "{shell}: {script}");
         assert!(script.contains("rev-parse"), "{shell}: {script}");
+        assert!(script.contains("show-ref"), "{shell}: {script}");
+        assert!(script.contains("symbolic-ref"), "{shell}: {script}");
         assert!(script.contains("verify-pack"), "{shell}: {script}");
     }
 }
@@ -268,7 +271,10 @@ fn man_dir_writes_the_pages_and_says_nothing() {
     assert!(out.stderr.is_empty());
     assert!(dir.path().join("grft-cat-file.1").is_file());
     assert!(dir.path().join("grft-count-objects.1").is_file());
+    assert!(dir.path().join("grft-for-each-ref.1").is_file());
     assert!(dir.path().join("grft-rev-parse.1").is_file());
+    assert!(dir.path().join("grft-show-ref.1").is_file());
+    assert!(dir.path().join("grft-symbolic-ref.1").is_file());
     assert!(dir.path().join("grft-verify-pack.1").is_file());
 }
 

@@ -1,0 +1,446 @@
+# `git show-ref`, `git for-each-ref`, `git symbolic-ref` (reading), and `git rev-parse` for refs in both SHA-1 and SHA-256.
+
+[[cases]]
+name = "show_ref_empty_repo_and_unborn_head"
+setup = ["init -q -b main"]
+run = [
+  "show-ref",
+  "show-ref --head",
+  "show-ref --branches",
+  "show-ref --tags",
+  "show-ref --verify HEAD",
+  "show-ref --verify -q HEAD",
+  "show-ref --exists HEAD",
+  "show-ref --exists refs/heads/main",
+  "show-ref --exists -q refs/heads/main",
+]
+
+[[cases]]
+name = "show_ref_loose_packed_tags_symrefs_and_abbrev"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "one\n" },
+  "add a.txt",
+  "commit -q -m one",
+  "checkout -q -b feat/topic",
+  { write = "b.txt", content = "two\n" },
+  "add b.txt",
+  "commit -q -m two",
+  "checkout -q main",
+  "tag v0",
+  "tag -a v1 -m 'tag v1'",
+  "tag -a v1-nested -m 'nested tag' v1",
+  "update-ref refs/remotes/origin/main HEAD",
+  "symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+  "pack-refs --all",
+  "branch loose-only feat/topic",
+  "symbolic-ref refs/heads/alias refs/heads/main",
+  "symbolic-ref refs/heads/dangling refs/heads/nonexistent",
+]
+run = [
+  "show-ref",
+  "show-ref --head",
+  "show-ref --heads",
+  "show-ref --branches",
+  "show-ref --tags",
+  "show-ref --branches --tags",
+  "show-ref --head --tags",
+  "show-ref --head --tags nonexistent",
+  "show-ref -d",
+  "show-ref --dereference --head",
+  "show-ref -s",
+  "show-ref --hash=7",
+  "show-ref -s -d",
+  "show-ref --hash=7 -d",
+  "show-ref --abbrev",
+  "show-ref --abbrev=7",
+  "show-ref --abbrev=2",
+  "show-ref --abbrev=0",
+  "show-ref --abbrev=7 --no-abbrev",
+  "show-ref --abbrev=7 --no-hash",
+  "show-ref -s7",
+  "show-ref -ds7",
+  "show-ref --abbrev=-1",
+  "show-ref -q",
+  "show-ref -q missing",
+]
+
+[[cases]]
+name = "show_ref_patterns_verify_and_exists"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  "branch feat/topic",
+  "tag -a v1 -m 'tag v1'",
+  "symbolic-ref refs/heads/dangling refs/heads/nonexistent",
+]
+run = [
+  "show-ref main",
+  "show-ref heads/main",
+  "show-ref refs/heads/main",
+  "show-ref feat/topic",
+  "show-ref topic",
+  "show-ref /main",
+  "show-ref main/",
+  "show-ref missing",
+  "show-ref -- main",
+  "show-ref -- --head",
+  "show-ref --verify HEAD",
+  "show-ref --verify refs/heads/main",
+  "show-ref --verify -s refs/tags/v1",
+  "show-ref --verify -d refs/tags/v1",
+  "show-ref --verify -s -d refs/tags/v1",
+  "show-ref --verify --abbrev=7 refs/heads/main",
+  "show-ref --verify main",
+  "show-ref --verify refs/heads/dangling",
+  "show-ref --verify -q refs/heads/dangling",
+  "show-ref --verify refs/heads/main refs/heads/missing",
+  "show-ref --verify",
+  "show-ref --exists HEAD",
+  "show-ref --exists refs/heads/main",
+  "show-ref --exists refs/heads/dangling",
+  "show-ref --exists refs/heads/missing",
+  "show-ref --exists -q refs/heads/missing",
+  "show-ref --exists main",
+  "show-ref --exists refs/heads/../bad",
+  "show-ref --exists",
+  "show-ref --exists a b",
+  "show-ref --verify --exists HEAD",
+]
+
+[[cases]]
+name = "show_ref_errors_and_outside_repo"
+run = [
+  "show-ref",
+  "show-ref --verify",
+  "show-ref --unknown",
+  "show-ref -h",
+]
+
+[[cases]]
+name = "show_ref_usage_errors_in_repo"
+setup = ["init -q -b main"]
+run = [
+  "show-ref -h",
+  "show-ref --unknown",
+  "show-ref -x",
+  "show-ref --hash=abc",
+  "show-ref --abbrev=abc",
+  "show-ref -sd",
+]
+
+[[cases]]
+name = "refs_broken_null_and_missing_objects_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  { write = ".git/refs/heads/ghost", content = "2222222222222222222222222222222222222222\n" },
+  { write = ".git/refs/heads/nullref", content = "0000000000000000000000000000000000000000\n" },
+]
+run = [
+  "show-ref",
+  "show-ref --verify refs/heads/ghost",
+  "show-ref --verify -q refs/heads/ghost",
+  "show-ref --verify refs/heads/nullref",
+  "show-ref --exists refs/heads/ghost",
+  "show-ref --exists refs/heads/nullref",
+  "for-each-ref refs/heads/ghost",
+  "for-each-ref '--format=%(refname) %(objectname)' refs/heads/ghost",
+  "for-each-ref '--format=%(refname) %(objectname)' refs/heads/nullref",
+  "rev-parse refs/heads/ghost",
+  "rev-parse refs/heads/nullref",
+  "rev-parse --verify refs/heads/nullref",
+]
+
+[[cases]]
+name = "refs_broken_null_and_missing_objects_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  { write = ".git/refs/heads/ghost", content = "2222222222222222222222222222222222222222222222222222222222222222\n" },
+  { write = ".git/refs/heads/nullref", content = "0000000000000000000000000000000000000000000000000000000000000000\n" },
+]
+run = [
+  "show-ref",
+  "show-ref --verify refs/heads/ghost",
+  "show-ref --exists refs/heads/nullref",
+  "for-each-ref refs/heads/ghost",
+  "for-each-ref '--format=%(refname) %(objectname)' refs/heads/nullref",
+  "rev-parse refs/heads/ghost",
+  "rev-parse refs/heads/nullref",
+]
+
+[[cases]]
+name = "for_each_ref_formats_patterns_sort_and_count"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  "checkout -q -b feat/topic",
+  { write = "b.txt", content = "longer commit\n" },
+  "add b.txt",
+  "commit -q -m 'second longer message'",
+  "checkout -q main",
+  "branch a/b",
+  "branch a/c/d",
+  "branch ab",
+  "tag v0",
+  "tag -a v1 -m 'tag v1'",
+  "update-ref refs/remotes/origin/main HEAD",
+  "symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+  "symbolic-ref refs/heads/alias refs/heads/main",
+  "symbolic-ref refs/heads/dangling refs/heads/nonexistent",
+]
+run = [
+  "for-each-ref",
+  "for-each-ref refs/heads",
+  "for-each-ref refs/heads/",
+  "for-each-ref refs/heads/a",
+  "for-each-ref refs/heads/a/",
+  "for-each-ref 'refs/heads/a/*'",
+  "for-each-ref 'refs/heads/a/**'",
+  "for-each-ref 'refs/heads/[ab]*'",
+  "for-each-ref 'refs/tags/v*'",
+  "for-each-ref refs/head",
+  "for-each-ref main",
+  "for-each-ref --count=2",
+  "for-each-ref --count 2",
+  "for-each-ref --count=0",
+  "for-each-ref --count=1k",
+  "for-each-ref --count=1 --no-count",
+  "for-each-ref --sort=-refname",
+  "for-each-ref --sort=objectname",
+  "for-each-ref --sort=objectsize '--format=%(objectsize) %(refname)'",
+  "for-each-ref --sort=-objectsize --sort=refname '--format=%(objectsize) %(refname)'",
+  "for-each-ref --sort=refname --sort=-objecttype '--format=%(objecttype) %(refname)'",
+  "for-each-ref '--format=%(refname) %(refname:short) %(refname:lstrip=1) %(refname:strip=2) %(refname:lstrip=-1) %(objectname) %(objectname:short) %(objectname:short=4) %(objecttype) %(objectsize) [%(symref)] [%(symref:short)] [%(HEAD)] %% %00 %0a'",
+  "for-each-ref --format=%(objecttype) --format=%(refname)",
+  "for-each-ref --format=%(refname) -- refs/heads/main",
+]
+
+[[cases]]
+name = "for_each_ref_empty_detached_and_errors"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  "checkout -q --detach HEAD",
+]
+run = [
+  "for-each-ref '--format=%(HEAD) %(refname)'",
+  "for-each-ref -h",
+  "for-each-ref --unknown",
+  "for-each-ref -x",
+  "for-each-ref --sort=badkey",
+  "for-each-ref --format=%(badatom)",
+  "for-each-ref --format=%(refname",
+  "for-each-ref '--format=foo %(refname'",
+  "for-each-ref --format=%(refname:lstrip=abc)",
+  "for-each-ref --format=%(objectname:short=0)",
+  "for-each-ref --format=%(objectname:short=abc)",
+  "for-each-ref --count=-1",
+  "for-each-ref --count=-abc",
+  "for-each-ref --count=abc",
+]
+
+[[cases]]
+name = "for_each_ref_empty_and_outside_repo"
+run = [
+  "for-each-ref",
+  "for-each-ref -h",
+  "for-each-ref --unknown",
+]
+
+[[cases]]
+name = "symbolic_ref_reading_unborn_chained_short_and_detached"
+setup = [
+  "init -q -b main",
+]
+run = [
+  "symbolic-ref HEAD",
+  "symbolic-ref --short HEAD",
+  "symbolic-ref refs/heads/missing",
+  "symbolic-ref -q refs/heads/missing",
+  "symbolic-ref refs/heads/../bad",
+  "symbolic-ref -q refs/heads/../bad",
+  "symbolic-ref -h",
+  "symbolic-ref",
+  "symbolic-ref --unknown",
+  "symbolic-ref -x",
+  "symbolic-ref a b c",
+]
+
+[[cases]]
+name = "symbolic_ref_reading_attached_chained_ambiguous_and_detached"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  "tag main",
+  "symbolic-ref refs/heads/chain2 refs/heads/main",
+  "symbolic-ref refs/heads/chain1 refs/heads/chain2",
+  "symbolic-ref refs/heads/sym_tag refs/tags/main",
+  "symbolic-ref refs/heads/dangling refs/heads/nonexistent",
+  "update-ref refs/custom/x HEAD",
+  "symbolic-ref refs/heads/sym_custom refs/custom/x",
+  "update-ref refs/heads/custom/x HEAD",
+]
+run = [
+  "symbolic-ref HEAD",
+  "symbolic-ref --short HEAD",
+  "symbolic-ref --no-short --short HEAD",
+  "symbolic-ref --short --no-short HEAD",
+  "symbolic-ref refs/heads/chain1",
+  "symbolic-ref --no-recurse refs/heads/chain1",
+  "symbolic-ref --short refs/heads/chain1",
+  "symbolic-ref --short refs/heads/sym_tag",
+  "symbolic-ref --short refs/heads/sym_custom",
+  "symbolic-ref refs/heads/dangling",
+  "symbolic-ref --short refs/heads/dangling",
+  "symbolic-ref refs/heads/main",
+  "symbolic-ref -q refs/heads/main",
+  "symbolic-ref --quiet refs/heads/main",
+]
+
+[[cases]]
+name = "symbolic_ref_detached_head_and_outside_repo"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  "checkout -q --detach HEAD",
+]
+run = [
+  "symbolic-ref HEAD",
+  "symbolic-ref -q HEAD",
+  "symbolic-ref --quiet HEAD",
+  "symbolic-ref --short HEAD",
+]
+
+[[cases]]
+name = "symbolic_ref_outside_repo"
+run = [
+  "symbolic-ref HEAD",
+  "symbolic-ref -h",
+  "symbolic-ref",
+  "symbolic-ref --unknown",
+]
+
+[[cases]]
+name = "rev_parse_refs_unborn_detached_ambiguous_and_flags"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m one",
+  "checkout -q -b feat/topic",
+  "commit -q --allow-empty -m two",
+  "checkout -q main",
+  "tag v0",
+  "tag -a v1 -m 'tag v1'",
+  "branch dup",
+  "tag dup feat/topic",
+  "update-ref refs/remotes/origin/main HEAD",
+  "symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main",
+  "symbolic-ref refs/heads/alias refs/heads/main",
+  "symbolic-ref refs/heads/dangling refs/heads/nonexistent",
+  "pack-refs --all",
+]
+run = [
+  "rev-parse HEAD",
+  "rev-parse main",
+  "rev-parse heads/main",
+  "rev-parse refs/heads/main",
+  "rev-parse v0",
+  "rev-parse v1",
+  "rev-parse origin/main",
+  "rev-parse origin",
+  "rev-parse alias",
+  "rev-parse main v1",
+  "rev-parse --git-dir HEAD",
+  "rev-parse HEAD --git-dir",
+  "rev-parse --verify HEAD",
+  "rev-parse --verify main",
+  "rev-parse --verify v1",
+  "rev-parse --verify main --git-dir",
+  "rev-parse --verify refs/heads/main --quiet",
+  "rev-parse --verify missing",
+  "rev-parse --verify -q missing",
+  "rev-parse --verify --quiet missing",
+  "rev-parse --verify --frob",
+  "rev-parse --verify -q --frob",
+  "rev-parse --verify --frob HEAD",
+  "rev-parse --verify main v1",
+  "rev-parse --verify",
+  "rev-parse --verify -q",
+  "rev-parse --symbolic-full-name HEAD",
+  "rev-parse --symbolic-full-name main",
+  "rev-parse --symbolic-full-name origin",
+  "rev-parse --symbolic-full-name alias",
+  "rev-parse --symbolic-full-name --verify HEAD",
+  "rev-parse --symbolic HEAD",
+  "rev-parse --symbolic main",
+  "rev-parse --symbolic alias",
+  "rev-parse --abbrev-ref HEAD",
+  "rev-parse --abbrev-ref main",
+  "rev-parse --abbrev-ref refs/heads/main",
+  "rev-parse --abbrev-ref refs/remotes/origin/HEAD",
+  "rev-parse --abbrev-ref origin",
+  "rev-parse --abbrev-ref=strict HEAD",
+  "rev-parse --abbrev-ref=loose HEAD",
+  "rev-parse --abbrev-ref HEAD --symbolic-full-name HEAD",
+  "rev-parse --abbrev-ref=bogus HEAD",
+  "rev-parse --short HEAD",
+  "rev-parse --short=7 HEAD",
+  "rev-parse --short=12 HEAD",
+  "rev-parse --short=2 HEAD",
+  "rev-parse --short=0 HEAD",
+  "rev-parse --short=100 HEAD",
+  "rev-parse --verify --short=5 HEAD",
+  "rev-parse dup",
+  "rev-parse --verify dup",
+  "rev-parse --verify -q dup",
+  "rev-parse --symbolic-full-name dup",
+  "rev-parse --abbrev-ref dup",
+  "rev-parse a.txt",
+  "rev-parse --verify a.txt",
+  "rev-parse missing",
+  "rev-parse HEAD missing",
+]
+
+[[cases]]
+name = "rev_parse_detached_and_unborn_head"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m one",
+  "checkout -q --detach HEAD",
+]
+run = [
+  "rev-parse HEAD",
+  "rev-parse --symbolic-full-name HEAD",
+  "rev-parse --abbrev-ref HEAD",
+  "rev-parse --symbolic HEAD",
+]
+
+[[cases]]
+name = "rev_parse_unborn_head"
+setup = ["init -q -b main"]
+run = [
+  "rev-parse HEAD",
+  "rev-parse --verify HEAD",
+  "rev-parse --verify -q HEAD",
+  "rev-parse --symbolic-full-name HEAD",
+  "rev-parse --abbrev-ref HEAD",
+]
+
+[[cases]]
+name = "rev_parse_full_oids"
+formats = ["sha1"]
+setup = ["init -q -b main"]
+run = [
+  "rev-parse 1111111111111111111111111111111111111111",
+  "rev-parse 111111111111111111111111111111111111111A",
+  "rev-parse --verify 1111111111111111111111111111111111111111",
+  "rev-parse --short 1111111111111111111111111111111111111111",
+  "rev-parse --symbolic 111111111111111111111111111111111111111A",
+  "rev-parse --symbolic-full-name 1111111111111111111111111111111111111111",
+  "rev-parse --abbrev-ref 1111111111111111111111111111111111111111",
+]

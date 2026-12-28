@@ -170,8 +170,66 @@ fn command() -> Command {
         .subcommand(Command::new("version").about("Print the version"))
         .subcommand(cat_file())
         .subcommand(count_objects())
+        .subcommand(for_each_ref())
         .subcommand(rev_parse())
+        .subcommand(show_ref())
+        .subcommand(symbolic_ref())
         .subcommand(verify_pack())
+}
+
+fn for_each_ref() -> Command {
+    Command::new("for-each-ref")
+        .about("Output information on each ref")
+        .arg(value("format", "format", "Format to use for the output").long("format"))
+        .arg(value("count", "n", "Show only <n> matched refs").long("count"))
+        .arg(
+            value("sort", "key", "Field name to sort on")
+                .long("sort")
+                .action(ArgAction::Append),
+        )
+}
+
+fn show_ref() -> Command {
+    Command::new("show-ref")
+        .about("List references in a local repository")
+        .arg(flag(
+            "head",
+            "Show the HEAD reference, even if it would be filtered out",
+        ))
+        .arg(flag("branches", "Only show branches"))
+        .arg(flag("heads", "Only show branches"))
+        .arg(flag("tags", "Only show tags"))
+        .arg(short_flag("dereference", 'd', "Dereference tags into object IDs").long("dereference"))
+        .arg(
+            value("hash", "n", "Only show object ID hash using <n> digits")
+                .short('s')
+                .long("hash")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(
+            value("abbrev", "n", "Use <n> digits to display object names")
+                .long("abbrev")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag(
+            "verify",
+            "Stricter reference checking, requires exact ref path",
+        ))
+        .arg(flag(
+            "exists",
+            "Check for reference existence without resolving",
+        ))
+        .arg(short_flag("quiet", 'q', "Do not print results to stdout").long("quiet"))
+}
+
+fn symbolic_ref() -> Command {
+    Command::new("symbolic-ref")
+        .about("Read symbolic refs")
+        .arg(short_flag("quiet", 'q', "Suppress error message for non-symbolic refs").long("quiet"))
+        .arg(flag("short", "Shorten ref output"))
+        .arg(flag("recurse", "Recursively dereference (default)"))
 }
 
 fn count_objects() -> Command {
@@ -266,6 +324,47 @@ fn rev_parse() -> Command {
             .num_args(0..=1)
             .require_equals(true)
             .value_parser(["storage", "input", "output", "compat"]),
+        )
+        .arg(flag(
+            "verify",
+            "Verify that exactly one parameter is provided",
+        ))
+        .arg(
+            short_flag(
+                "quiet",
+                'q',
+                "Only meaningful with --verify; do not output an error message",
+            )
+            .long("quiet"),
+        )
+        .arg(flag(
+            "symbolic",
+            "Output object names in a form close to the original input",
+        ))
+        .arg(flag(
+            "symbolic-full-name",
+            "Output full refnames for symbolic refs",
+        ))
+        .arg(
+            value(
+                "abbrev-ref",
+                "mode",
+                "Output a non-ambiguous short name of the object's name",
+            )
+            .long("abbrev-ref")
+            .num_args(0..=1)
+            .require_equals(true)
+            .value_parser(["strict", "loose"]),
+        )
+        .arg(
+            value(
+                "short",
+                "length",
+                "Abbreviate object names to at least <length> hex digits",
+            )
+            .long("short")
+            .num_args(0..=1)
+            .require_equals(true),
         )
 }
 

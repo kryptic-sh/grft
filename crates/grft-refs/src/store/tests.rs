@@ -396,3 +396,62 @@ fn oversized_loose_ref_returns_too_large() {
         Err(RefError::TooLarge { max }) if max == 64 * 1024
     ));
 }
+
+#[test]
+fn dwim_detailed_and_shorten_ref_follow_git_priority_and_strictness() {
+    let dir = tempfile::tempdir().unwrap();
+    let git_dir = dir.path().join(".git");
+    write_file(&git_dir, "HEAD", "ref: refs/heads/main\n");
+    write_file(&git_dir, "refs/heads/main", &format!("{SHA1_A}\n"));
+    write_file(&git_dir, "refs/tags/main", &format!("{SHA1_B}\n"));
+    write_file(&git_dir, "refs/remotes/origin/main", &format!("{SHA1_A}\n"));
+    write_file(
+        &git_dir,
+        "refs/remotes/origin/HEAD",
+        "ref: refs/remotes/origin/main\n",
+    );
+    write_file(&git_dir, "refs/custom/x", &format!("{SHA1_A}\n"));
+    write_file(&git_dir, "refs/heads/custom/x", &format!("{SHA1_B}\n"));
+
+    let store = RefStore::open(&git_dir, &git_dir, ObjectFormat::Sha1);
+
+    let main_match = store.resolve_dwim_detailed(b"main").unwrap().unwrap();
+    assert_eq!(main_match.resolved.name, b"refs/tags/main");
+    assert!(main_match.ambiguous);
+
+    let origin_match = store.resolve_dwim_detailed(b"origin").unwrap().unwrap();
+    assert_eq!(origin_match.resolved.name, b"refs/remotes/origin/main");
+    assert!(!origin_match.ambiguous);
+
+    assert_eq!(
+        store.shorten_ref(b"refs/heads/main", true).unwrap(),
+        b"heads/main"
+    );
+    assert_eq!(
+        store.shorten_ref(b"refs/heads/main", false).unwrap(),
+        b"heads/main"
+    );
+    assert_eq!(
+        store.shorten_ref(b"refs/tags/main", true).unwrap(),
+        b"tags/main"
+    );
+    assert_eq!(
+        store.shorten_ref(b"refs/tags/main", false).unwrap(),
+        b"main"
+    );
+    assert_eq!(
+        store
+            .shorten_ref(b"refs/remotes/origin/HEAD", true)
+            .unwrap(),
+        b"origin"
+    );
+    assert_eq!(
+        store.shorten_ref(b"refs/custom/x", true).unwrap(),
+        b"refs/custom/x"
+    );
+    assert_eq!(
+        store.shorten_ref(b"refs/custom/x", false).unwrap(),
+        b"custom/x"
+    );
+    assert_eq!(store.shorten_ref(b"HEAD", true).unwrap(), b"HEAD");
+}

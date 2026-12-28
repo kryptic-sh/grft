@@ -31,7 +31,10 @@ pub use reflog::{
     ReflogIdentity,
     parse_reflog,
 };
-pub use store::RefStore;
+pub use store::{
+    DwimMatch,
+    RefStore,
+};
 
 /// Maximum number of reference reads (up to `MAX_SYMREF_DEPTH - 1` symbolic
 /// hops) allowed when resolving a ref, matching git's `SYMREF_MAXDEPTH`.
