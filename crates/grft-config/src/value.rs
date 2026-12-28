@@ -64,13 +64,13 @@ pub fn parse_bool(value: Option<&[u8]>) -> Option<bool> {
 
 /// Whether git's C library reads a `0b` prefix in base 0 (C23's
 /// `strtoimax`). glibc has since 2.38, and git on Linux follows it; Git for
-/// Windows and macOS are not known to, and musl's reading is unverified.
-/// Whether git reads it is fixed when git is compiled (it needs glibc
-/// 2.38's `strtoimax`), not by the glibc it runs on: a Linux git built
-/// against an older glibc (Debian 12, Ubuntu 22.04, RHEL 9) does not, but
-/// grft on linux-gnu always does. The corpus case
-/// `binary_integers_as_the_c_library_reads_them` shows each platform's
-/// real answer in the oracle runs.
+/// Windows and macOS git refuse `0b` as grft does there, and musl's
+/// reading is unverified. Whether git reads it is fixed when git is
+/// compiled (it needs glibc 2.38's `strtoimax`), not by the glibc it runs
+/// on: a Linux git built against an older glibc (Debian 12, Ubuntu 22.04,
+/// RHEL 9) does not, but grft on linux-gnu always does. The corpus case
+/// `binary_integers_as_the_c_library_reads_them` verifies Linux, Windows
+/// and macOS in the oracle runs.
 const READS_BINARY: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
 
 /// The radix `rest` is written in, base 0 as C's `strtoimax` reads it, and

@@ -566,12 +566,13 @@ run = [
 
 # git reads integers as the C library it was built with does, and C23's
 # `strtoimax` takes a `0b` prefix in base 0: glibc 2.38 and later does, so
-# git on Linux reads `0b101` as 5, where Git for Windows and macOS are not
-# known to. Whether git reads it is fixed when git is compiled, not by the
-# glibc it runs on: a Linux git built against an older glibc (Debian 12,
-# Ubuntu 22.04, RHEL 9) does not, where grft on linux-gnu always does. No
-# `platforms` limit: each platform's oracle run compares grft with that
-# platform's git, whichever way it reads these.
+# git on Linux reads `0b101` as 5, whereas Git for Windows and macOS git
+# refuse `0b` (and only musl remains unverified). Whether git reads it is
+# fixed when git is compiled, not by the glibc it runs on: a Linux git
+# built against an older glibc (Debian 12, Ubuntu 22.04, RHEL 9) does not,
+# where grft on linux-gnu always does. No `platforms` limit: each platform's
+# oracle run compares grft with that platform's git, whichever way it reads
+# these.
 [[cases]]
 name = "binary_integers_as_the_c_library_reads_them"
 setup = [

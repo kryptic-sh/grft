@@ -28,13 +28,13 @@ fn version_prints_the_version() {
 
 #[test]
 fn anything_else_is_refused() {
-    for args in [&[][..], &["status"]] {
+    for (args, expected) in [
+        (&[][..], "grft: usage is not implemented yet\n"),
+        (&["status"], "grft: 'status' is not implemented yet\n"),
+    ] {
         let out = grft(args);
         assert_eq!(out.status.code(), Some(1));
-        assert_eq!(
-            String::from_utf8(out.stderr).unwrap(),
-            "grft: no git commands are implemented yet\n"
-        );
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), expected);
     }
 }
 
@@ -70,10 +70,7 @@ fn an_argument_that_is_not_unicode_is_refused_not_a_panic() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(out.stderr).unwrap(),
-        "grft: no git commands are implemented yet\n"
-    );
+    assert_eq!(out.stderr, b"grft: '\xffx' is not implemented yet\n");
 }
 
 #[test]

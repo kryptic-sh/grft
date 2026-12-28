@@ -220,11 +220,11 @@ pub fn run(
                     // `--exec-path=<dir>` sets it for a command, which grft
                     // does not run yet.
                     if rest.starts_with(b"=") {
-                        return not_implemented(stderr);
+                        return not_implemented(stderr, Some(arg));
                     }
                     return exec_path(&cx.env, stdout, stderr);
                 } else if is_known_global_option(arg) {
-                    return not_implemented(stderr);
+                    return not_implemented(stderr, Some(arg));
                 } else {
                     let _ = write!(
                         stderr,
@@ -253,7 +253,7 @@ pub fn run(
             0
         }
         Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
-        None => not_implemented(stderr),
+        None => not_implemented(stderr, args.get(i).map(|a| a.as_encoded_bytes())),
     }
 }
 
@@ -429,8 +429,16 @@ fn git_form(dir: &Path) -> std::path::PathBuf {
     path::to_os(&bytes).map_or_else(|_| dir.to_owned(), std::borrow::Cow::into_owned)
 }
 
-fn not_implemented(stderr: &mut dyn Write) -> u8 {
-    let _ = writeln!(stderr, "grft: no git commands are implemented yet");
+fn not_implemented(stderr: &mut dyn Write, what: Option<&[u8]>) -> u8 {
+    match what {
+        Some(what) => {
+            let line = [b"grft: '", what, b"' is not implemented yet\n"].concat();
+            let _ = stderr.write_all(&line);
+        }
+        None => {
+            let _ = stderr.write_all(b"grft: usage is not implemented yet\n");
+        }
+    }
     1
 }
 
@@ -529,16 +537,24 @@ mod tests {
 
     #[test]
     fn anything_else_is_not_implemented() {
-        for args in [&[][..], &["status"], &["--exec-path=/y"]] {
+        for (args, expected) in [
+            (&[][..], "grft: usage is not implemented yet\n"),
+            (&["status"], "grft: 'status' is not implemented yet\n"),
+            (
+                &["--exec-path=/y"],
+                "grft: '--exec-path=/y' is not implemented yet\n",
+            ),
+            (
+                &["--html-path"],
+                "grft: '--html-path' is not implemented yet\n",
+            ),
+            (
+                &["rev-parse", "--parseopt"],
+                "grft: 'rev-parse --parseopt' is not implemented yet\n",
+            ),
+        ] {
             let got = run_with(args, &env(&[("GIT_EXEC_PATH", "/x")]));
-            assert_eq!(
-                got,
-                (
-                    1,
-                    String::new(),
-                    "grft: no git commands are implemented yet\n".into()
-                )
-            );
+            assert_eq!(got, (1, String::new(), expected.into()), "{args:?}");
         }
     }
 
@@ -565,7 +581,7 @@ mod tests {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let argv = [OsString::from("grft"), OsString::from_vec(vec![0xff, b'x'])];
         assert_eq!(run(argv, &env(&[]), &mut out, &mut err), 1);
-        assert_eq!(err, b"grft: no git commands are implemented yet\n");
+        assert_eq!(err, b"grft: '\xffx' is not implemented yet\n");
     }
 
     #[cfg(windows)]

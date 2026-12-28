@@ -351,8 +351,7 @@ workflow YAML itself, and, at a tag, the publish jobs.
 - **Behaviour fixes in the backlog** stay apart.
   [The config name cut at a NUL](../backlog/config-name-cut-at-nul.md) is in
   `Reader::finish`: after slice 2.
-  [The stale "not implemented" message](../backlog/stale-wording.md): after
-  slice 6. [Byte-exact error messages](../backlog/config-error-bytes.md) change
+  [Byte-exact error messages](../backlog/config-error-bytes.md) change
   the error types: after slice 21.
 - The [write path](write-path.md) and the [later phases](later-phases.md) start
   later.

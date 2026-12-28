@@ -128,26 +128,25 @@ fn with_value<'a>(arg: &'a [u8], opt: &[u8]) -> Option<Option<&'a [u8]>> {
     }
 }
 
-/// Whether grft can run `args` the way git would. git echoes a flag it
-/// does not know, so those pass; a flag it knows that grft does not
-/// answer, and any revision or path, do not.
-fn answerable(args: &[OsString]) -> bool {
-    args.iter().map(|a| a.as_encoded_bytes()).all(|arg| {
+/// The first argument grft cannot answer the way git would, if any.
+/// git echoes a flag it does not know, so those pass; a flag it knows
+/// that grft does not answer, and any revision or path, do not.
+fn first_unanswerable(args: &[OsString]) -> Option<&[u8]> {
+    args.iter().map(|a| a.as_encoded_bytes()).find(|&arg| {
         if !arg.starts_with(b"-") {
-            return false;
+            return true;
         }
         if named(ANSWERED, arg).is_some()
             || with_value(arg, SHOW_OBJECT_FORMAT.as_bytes()).is_some()
         {
-            return true;
+            return false;
         }
-        let git_handles = NOT_YET.contains(&arg)
+        NOT_YET.contains(&arg)
             || arg.starts_with(b"-n")
             || NOT_YET_WITH_VALUE
                 .iter()
                 .any(|opt| with_value(arg, opt).is_some())
-            || NOT_YET_PREFIXES.iter().any(|p| arg.starts_with(p));
-        !git_handles
+            || NOT_YET_PREFIXES.iter().any(|p| arg.starts_with(p))
     })
 }
 
@@ -169,8 +168,11 @@ const BEFORE_SETUP: &[&[u8]] = &[
 pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut dyn Write) -> u8 {
     let first = args.first().map(|a| a.as_encoded_bytes());
     let usage = args.len() == 1 && first == Some(b"--help-all");
-    if usage || first.is_some_and(|a| BEFORE_SETUP.contains(&a)) {
-        return not_implemented(stderr);
+    if let Some(arg) = first
+        && (usage || BEFORE_SETUP.contains(&arg))
+    {
+        let what = [b"rev-parse ", arg].concat();
+        return not_implemented(stderr, Some(&what));
     }
     let found = match setup(cx, !args.is_empty(), stderr) {
         Ok(found) => found,
@@ -183,8 +185,9 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     let Ok(repo) = found.result else {
         return FATAL;
     };
-    if !answerable(args) {
-        return not_implemented(stderr);
+    if let Some(arg) = first_unanswerable(args) {
+        let what = [b"rev-parse ", arg].concat();
+        return not_implemented(stderr, Some(&what));
     }
     for arg in args {
         if let Err(message) = answer(arg.as_encoded_bytes(), &repo, stdout) {
@@ -300,12 +303,15 @@ mod tests {
 
     #[test]
     fn the_repository_questions_are_answered() {
-        assert!(answerable(&args(&[
-            "--git-dir",
-            "--show-object-format=input",
-            "--frob"
-        ])));
-        assert!(answerable(&args(&[])));
+        assert_eq!(
+            first_unanswerable(&args(&[
+                "--git-dir",
+                "--show-object-format=input",
+                "--frob"
+            ])),
+            None
+        );
+        assert_eq!(first_unanswerable(&args(&[])), None);
     }
 
     #[test]
@@ -319,9 +325,13 @@ mod tests {
             "--path-format=absolute",
             "--since=x",
         ] {
-            assert!(!answerable(&args(&[a])), "{a}");
+            assert_eq!(first_unanswerable(&args(&[a])), Some(a.as_bytes()), "{a}");
         }
         // Not git's `--short`, so an unknown flag git echoes.
-        assert!(answerable(&args(&["--shortx"])));
+        assert_eq!(first_unanswerable(&args(&["--shortx"])), None);
+        assert_eq!(
+            first_unanswerable(&args(&["--git-dir", "--verify", "HEAD"])),
+            Some(&b"--verify"[..])
+        );
     }
 }

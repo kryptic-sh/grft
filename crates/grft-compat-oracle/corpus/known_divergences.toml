@@ -5,14 +5,14 @@
 
 [[cases]]
 name = "no_command_prints_the_usage"
-note = "no command is parsed yet"
+note = "printing usage when no command is given is not implemented yet"
 formats = ["sha1"]
 run = ""
 checks = ["stdout", "stderr", "status"]
 
 [[cases]]
 name = "an_unknown_command_is_refused"
-note = "no command is parsed yet"
+note = "unknown commands report 'is not implemented yet' instead of git's unknown-command message"
 formats = ["sha1"]
 run = "frobnicate"
 checks = ["stdout", "stderr", "status"]
@@ -39,7 +39,7 @@ run = "cat-file -t 0123456789abcdef0123456789abcdef01234567"
 
 [[cases]]
 name = "rev_parse_resolves_head_then_its_tree"
-note = "rev-parse is not implemented"
+note = "rev-parse answers repository questions but does not resolve revisions yet"
 setup = [
   "init -q",
   { write = "dir/b.txt", content = "no newline" },

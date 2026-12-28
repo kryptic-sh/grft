@@ -17,7 +17,6 @@ deletes its file and its line.
 - [A config name cut at a NUL is not found by the settings check](config-name-cut-at-nul.md)
 - [Discovery and `safe.directory` differ from git in corners](discovery-and-safe-directory-differences.md)
 - [Give grft an install prefix and exec dir of its own](install-prefix.md)
-- [Fix stale messages, notes and comments](stale-wording.md)
 - [Options git has that grft refuses](unimplemented-options.md)
 
 ## Tests
