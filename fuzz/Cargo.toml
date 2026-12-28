@@ -107,6 +107,27 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "pack_index"
+path = "fuzz_targets/pack_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pack_delta"
+path = "fuzz_targets/pack_delta.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pack_file"
+path = "fuzz_targets/pack_file.rs"
+test = false
+doc = false
+bench = false
+
 # Dev and test binaries: less disk use and link I/O. Backtraces still name our
 # own files and lines; `CARGO_PROFILE_DEV_DEBUG=full` for a debugger. No
 # `package."*"` table: the repository's other crates are not members of this

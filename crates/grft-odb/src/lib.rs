@@ -1,9 +1,12 @@
 //! Git object database reading for `grft`.
 //!
-//! Currently implements zlib-compressed loose object decoding and loose
-//! object store lookups in both SHA-1 and SHA-256 object formats.
+//! Implements zlib-compressed loose object decoding, packfile (`.pack`) and
+//! pack index (`.idx` v1/v2) parsing with `OFS_DELTA` and `REF_DELTA`
+//! resolution, and object store lookups in both SHA-1 and SHA-256 object
+//! formats.
 
 mod loose;
+pub mod pack;
 mod store;
 
 use std::io;
@@ -30,7 +33,7 @@ pub const HEADER_MAX_BYTES: usize = 64;
 /// Default maximum uncompressed object payload size in bytes (64 MiB).
 pub const DEFAULT_OBJECT_MAX_BYTES: usize = 64 * 1024 * 1024;
 
-/// Metadata parsed from a loose git object header (`<type> <size>\0`).
+/// Metadata parsed from a git object header (`<type> <size>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ObjectHeader {
     /// The object type (`blob`, `tree`, `commit`, or `tag`).
@@ -48,7 +51,7 @@ pub struct RawObject {
     pub data: Vec<u8>,
 }
 
-/// Why reading or decoding a loose git object failed.
+/// Why reading or decoding a git object, packfile, or pack index failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum OdbError {
@@ -61,12 +64,12 @@ pub enum OdbError {
         actual: ObjectFormat,
     },
 
-    /// No loose object file exists at the expected path for the object ID.
-    #[error("loose object {0} not found")]
+    /// No loose or packed object exists for the object ID.
+    #[error("object {0} not found")]
     NotFound(ObjectId),
 
     /// Opening or reading from the underlying stream failed.
-    #[error("I/O error reading loose object: {0}")]
+    #[error("I/O error reading object database: {0}")]
     Io(#[from] io::Error),
 
     /// Decompressing the zlib stream failed.
@@ -97,7 +100,7 @@ pub enum OdbError {
     InvalidSize,
 
     /// The object's declared size exceeded the configured limit.
-    #[error("loose object size {size} exceeds limit of {max} bytes")]
+    #[error("object size {size} exceeds limit of {max} bytes")]
     TooLarge {
         /// The uncompressed size declared in the header.
         size: u64,
@@ -106,7 +109,7 @@ pub enum OdbError {
     },
 
     /// The decompressed payload ended before reaching the declared size.
-    #[error("truncated loose object: expected {expected} bytes, got {actual}")]
+    #[error("truncated object: expected {expected} bytes, got {actual}")]
     Truncated {
         /// The uncompressed size declared in the header.
         expected: u64,
@@ -115,7 +118,7 @@ pub enum OdbError {
     },
 
     /// The decompressed payload contained bytes beyond the declared size.
-    #[error("loose object has trailing data past declared size {expected}")]
+    #[error("object has trailing data past declared size {expected}")]
     TrailingData {
         /// The uncompressed size declared in the header.
         expected: u64,
@@ -136,5 +139,71 @@ pub enum OdbError {
         expected: ObjectId,
         /// The object ID computed from the decompressed header and payload.
         actual: ObjectId,
+    },
+
+    /// The pack index file is malformed or truncated.
+    #[error("malformed pack index: {0}")]
+    InvalidPackIndex(&'static str),
+
+    /// The pack index version is not supported.
+    #[error("unsupported pack index version {0}")]
+    UnsupportedPackIndexVersion(u32),
+
+    /// A pack index v1 file was opened with a non-SHA-1 object format.
+    #[error("pack index v1 is only supported for sha1 repositories")]
+    UnsupportedPackIndexV1Format,
+
+    /// The pack index trailing checksum did not match its contents.
+    #[error("pack index checksum mismatch: expected {expected}, got {actual}")]
+    PackIndexChecksumMismatch {
+        /// The checksum recorded in the pack index trailer.
+        expected: ObjectId,
+        /// The checksum computed over the pack index body.
+        actual: ObjectId,
+    },
+
+    /// The packfile is malformed or truncated.
+    #[error("malformed packfile: {0}")]
+    InvalidPackFile(&'static str),
+
+    /// The packfile version is not supported.
+    #[error("unsupported packfile version {0}")]
+    UnsupportedPackVersion(u32),
+
+    /// The packfile trailing checksum did not match its contents.
+    #[error("packfile checksum mismatch: expected {expected}, got {actual}")]
+    PackChecksumMismatch {
+        /// The checksum recorded in the packfile trailer.
+        expected: ObjectId,
+        /// The checksum computed over the packfile body.
+        actual: ObjectId,
+    },
+
+    /// An entry header in the packfile used an invalid or reserved object type ID.
+    #[error("invalid packed object type {0}")]
+    InvalidPackObjectType(u8),
+
+    /// An offset into a packfile is out of bounds or invalid.
+    #[error("invalid pack offset {0}")]
+    InvalidPackOffset(u64),
+
+    /// Applying or parsing a pack delta failed.
+    #[error("malformed pack delta: {0}")]
+    InvalidDelta(&'static str),
+
+    /// A delta's recorded base size did not match the actual base object size.
+    #[error("delta base size mismatch: expected {expected} bytes, got {actual}")]
+    DeltaBaseSizeMismatch {
+        /// The base size recorded at the start of the delta.
+        expected: u64,
+        /// The actual byte length of the resolved base object.
+        actual: usize,
+    },
+
+    /// A delta chain exceeded the maximum allowed depth.
+    #[error("delta chain depth exceeds maximum of {max}")]
+    DeltaDepthExceeded {
+        /// The maximum permitted delta chain depth.
+        max: usize,
     },
 }

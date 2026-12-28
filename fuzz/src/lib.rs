@@ -30,6 +30,12 @@ use grft_object::{
     Tag,
     Tree,
 };
+use grft_odb::pack::{
+    PackFile,
+    PackIndex,
+    apply_delta,
+    read_delta_header,
+};
 use grft_odb::{
     OdbError,
     decode_loose_header,
@@ -70,6 +76,9 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("object_commit", object_commit),
     ("object_tag", object_tag),
     ("loose_object", loose_object),
+    ("pack_index", pack_index),
+    ("pack_delta", pack_delta),
+    ("pack_file", pack_file),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -581,8 +590,10 @@ pub fn object_tag(data: &[u8]) {
     }
 }
 
-/// Cap uncompressed loose-object reads during fuzzing so zlib bombs cannot OOM.
+/// Cap uncompressed loose-object and pack reads during fuzzing so zlib bombs
+/// and huge tables cannot OOM.
 const LOOSE_OBJECT_FUZZ_MAX_BYTES: usize = 256 * 1024;
+const PACK_FUZZ_MAX_BYTES: usize = 256 * 1024;
 
 /// Loose git objects in both SHA-1 and SHA-256: any bytes decode cleanly or
 /// yield a formatted error, header decoding agrees with full object decoding,
@@ -611,6 +622,133 @@ pub fn loose_object(data: &[u8]) {
                 assert_eq!(max, LOOSE_OBJECT_FUZZ_MAX_BYTES);
                 assert!(size > LOOSE_OBJECT_FUZZ_MAX_BYTES as u64);
                 assert_eq!(header_res.as_ref().ok().map(|h| h.size), Some(size));
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git pack indexes (`.idx` v1 and v2) in both SHA-1 and SHA-256: any bytes
+/// parse or fail cleanly, and parsed indexes maintain strictly sorted entries,
+/// valid fanout buckets, and working lookups.
+pub fn pack_index(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match PackIndex::parse(format, data) {
+            Ok(idx) => {
+                assert_eq!(idx.format(), format);
+                assert!(matches!(idx.version(), 1 | 2));
+                if format == ObjectFormat::Sha256 {
+                    assert_eq!(idx.version(), 2);
+                }
+                assert_eq!(idx.pack_checksum().format(), format);
+                assert_eq!(idx.index_checksum().format(), format);
+
+                let mut prev = None;
+                let mut count = 0usize;
+                for (i, entry) in idx.entries().enumerate() {
+                    count += 1;
+                    assert_eq!(entry.oid.format(), format);
+                    if idx.version() == 1 {
+                        assert!(entry.crc32.is_none());
+                    } else {
+                        assert!(entry.crc32.is_some());
+                    }
+                    if let Some(p) = prev {
+                        assert!(p < entry.oid);
+                    }
+                    prev = Some(entry.oid);
+                    if i < LOOKUPS_CHECKED {
+                        assert_eq!(idx.lookup(&entry.oid), Some(entry));
+                    }
+                }
+                assert_eq!(count, idx.len());
+                assert_eq!(idx.is_empty(), count == 0);
+                let _ = idx.lookup(&format.null_id());
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git pack deltas: split `data` into `(base, delta)` using the leading
+/// two-byte little-endian length prefix, then run `apply_delta` and verify
+/// size bounds and header agreement.
+pub fn pack_delta(data: &[u8]) {
+    if data.len() < 2 || data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+    let rest = &data[2..];
+    let split = usize::from(u16::from_le_bytes([data[0], data[1]])) % (rest.len() + 1);
+    let (base, delta) = rest.split_at(split);
+
+    let header_res = read_delta_header(delta);
+    if let Err(err) = &header_res {
+        let _ = err.to_string();
+    }
+
+    match apply_delta(base, delta, PACK_FUZZ_MAX_BYTES) {
+        Ok(out) => {
+            assert!(out.len() <= PACK_FUZZ_MAX_BYTES);
+            let (base_size, result_size) = header_res.expect("header succeeded with apply_delta");
+            assert_eq!(base_size, base.len() as u64);
+            assert_eq!(result_size, out.len() as u64);
+        }
+        Err(err) => {
+            let _ = err.to_string();
+        }
+    }
+}
+
+/// Git packfiles (`.pack`) in both SHA-1 and SHA-256: parse the header, verify
+/// checksum, walk entry spans, and inspect headers/objects cleanly without OOM
+/// or panics.
+pub fn pack_file(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match PackFile::parse(format, data) {
+            Ok(pack) => {
+                assert_eq!(pack.format(), format);
+                assert_eq!(pack.version(), 2);
+                assert_eq!(pack.pack_checksum().format(), format);
+                let _ = pack.verify_checksum();
+
+                let mut offset = 12u64;
+                let max_entries = pack.object_count().min(LOOKUPS_CHECKED as u32);
+                for _ in 0..max_entries {
+                    if offset >= pack.data_end() as u64 {
+                        break;
+                    }
+                    let hdr_res = pack.read_header_at(offset, &mut |base_oid, _| {
+                        Err(OdbError::NotFound(*base_oid))
+                    });
+                    let obj_res =
+                        pack.read_object_at(offset, PACK_FUZZ_MAX_BYTES, &mut |base_oid, _| {
+                            Err(OdbError::NotFound(*base_oid))
+                        });
+                    if let Ok(obj) = &obj_res {
+                        let hdr = hdr_res
+                            .as_ref()
+                            .expect("read_object_at succeeded when read_header_at failed");
+                        assert_eq!(obj.kind, hdr.kind);
+                        assert_eq!(obj.data.len() as u64, hdr.size);
+                        assert!(obj.data.len() <= PACK_FUZZ_MAX_BYTES);
+                    }
+                    match pack.entry_span_at(offset, PACK_FUZZ_MAX_BYTES) {
+                        Ok((_, next)) if next > offset => offset = next,
+                        _ => break,
+                    }
+                }
             }
             Err(err) => {
                 let _ = err.to_string();

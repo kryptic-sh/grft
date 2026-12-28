@@ -319,3 +319,77 @@ run = [
   "cat-file -t 0123456789abcdef0123456789abcdef01234567",
   "cat-file",
 ]
+
+[[cases]]
+name = "cat_file_packed_objects_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nline30\n" },
+  "add a.txt",
+  "commit -q -m first",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nchanged\n" },
+  "add a.txt",
+  "commit -q -m second",
+  "tag -a v1 -m 'tag v1' HEAD",
+  "repack -ad -q",
+]
+run = [
+  "cat-file -e fde2deec4bfe7eb375d18d1308a4d128f4c0b279",
+  "cat-file -t fde2deec4bfe7eb375d18d1308a4d128f4c0b279",
+  "cat-file -s fde2deec4bfe7eb375d18d1308a4d128f4c0b279",
+  "cat-file -p fde2deec4bfe7eb375d18d1308a4d128f4c0b279",
+  "cat-file blob fde2deec4bfe7eb375d18d1308a4d128f4c0b279",
+  "cat-file -t 195b5b28935786daee1497f4a9afbd4f46cb8b39",
+  "cat-file -s 195b5b28935786daee1497f4a9afbd4f46cb8b39",
+  "cat-file -p 195b5b28935786daee1497f4a9afbd4f46cb8b39",
+  "cat-file -t 3bde18abf7e9e1ff80f84ef101b80f75f0628deb",
+  "cat-file -s 3bde18abf7e9e1ff80f84ef101b80f75f0628deb",
+  "cat-file -p 3bde18abf7e9e1ff80f84ef101b80f75f0628deb",
+  "cat-file -t 76043995c864e32e57524548e7b603b7e43abf55",
+  "cat-file -s 76043995c864e32e57524548e7b603b7e43abf55",
+  "cat-file -p 76043995c864e32e57524548e7b603b7e43abf55",
+  "cat-file -t 155844dd43e1f5c071b789156f67df550020ce0d",
+  "cat-file -s 155844dd43e1f5c071b789156f67df550020ce0d",
+  "cat-file -p 155844dd43e1f5c071b789156f67df550020ce0d",
+  "cat-file tag 155844dd43e1f5c071b789156f67df550020ce0d",
+  "cat-file commit 155844dd43e1f5c071b789156f67df550020ce0d",
+  "cat-file tree 155844dd43e1f5c071b789156f67df550020ce0d",
+]
+
+[[cases]]
+name = "cat_file_packed_objects_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nline30\n" },
+  "add a.txt",
+  "commit -q -m first",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nchanged\n" },
+  "add a.txt",
+  "commit -q -m second",
+  "tag -a v1 -m 'tag v1' HEAD",
+  "repack -ad -q",
+]
+run = [
+  "cat-file -e fffef75a253e6963640a37a26152f486d6da370ce2997d18aff3a4f6026bcbe6",
+  "cat-file -t fffef75a253e6963640a37a26152f486d6da370ce2997d18aff3a4f6026bcbe6",
+  "cat-file -s fffef75a253e6963640a37a26152f486d6da370ce2997d18aff3a4f6026bcbe6",
+  "cat-file -p fffef75a253e6963640a37a26152f486d6da370ce2997d18aff3a4f6026bcbe6",
+  "cat-file blob fffef75a253e6963640a37a26152f486d6da370ce2997d18aff3a4f6026bcbe6",
+  "cat-file -t 11ec439d4b04bc3e3f8cb5c69fb4acb96d4ddb7f2fc43834ded95d89b0e4ed60",
+  "cat-file -s 11ec439d4b04bc3e3f8cb5c69fb4acb96d4ddb7f2fc43834ded95d89b0e4ed60",
+  "cat-file -p 11ec439d4b04bc3e3f8cb5c69fb4acb96d4ddb7f2fc43834ded95d89b0e4ed60",
+  "cat-file -t 635cfb6aea27adeaf7bea401630e42c34f1134061bb61f19df75f8c2610865bf",
+  "cat-file -s 635cfb6aea27adeaf7bea401630e42c34f1134061bb61f19df75f8c2610865bf",
+  "cat-file -p 635cfb6aea27adeaf7bea401630e42c34f1134061bb61f19df75f8c2610865bf",
+  "cat-file -t 428b3a9adb2d274515134927702dbdf0043f4c57c5620bf9f555a0cac49cf186",
+  "cat-file -s 428b3a9adb2d274515134927702dbdf0043f4c57c5620bf9f555a0cac49cf186",
+  "cat-file -p 428b3a9adb2d274515134927702dbdf0043f4c57c5620bf9f555a0cac49cf186",
+  "cat-file -t 70c461ee88086b171bddcf0842c2f516bed3bf6e3a3dc0c1753664b6980cded9",
+  "cat-file -s 70c461ee88086b171bddcf0842c2f516bed3bf6e3a3dc0c1753664b6980cded9",
+  "cat-file -p 70c461ee88086b171bddcf0842c2f516bed3bf6e3a3dc0c1753664b6980cded9",
+  "cat-file tag 70c461ee88086b171bddcf0842c2f516bed3bf6e3a3dc0c1753664b6980cded9",
+  "cat-file commit 70c461ee88086b171bddcf0842c2f516bed3bf6e3a3dc0c1753664b6980cded9",
+  "cat-file tree 70c461ee88086b171bddcf0842c2f516bed3bf6e3a3dc0c1753664b6980cded9",
+]

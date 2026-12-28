@@ -1,10 +1,14 @@
-//! Filesystem loose object store.
+//! Filesystem object database (loose objects and packfiles).
 
 use std::fs::File;
 use std::io;
 use std::path::{
     Path,
     PathBuf,
+};
+use std::sync::{
+    Arc,
+    OnceLock,
 };
 
 use grft_hash::{
@@ -13,6 +17,11 @@ use grft_hash::{
 };
 use grft_object::ObjectType;
 
+use crate::pack::{
+    MAX_DELTA_DEPTH,
+    PackFile,
+    PackIndex,
+};
 use crate::{
     DEFAULT_OBJECT_MAX_BYTES,
     ObjectHeader,
@@ -36,13 +45,49 @@ fn is_empty_tree(oid: &ObjectId) -> bool {
     *oid == EMPTY_TREE_SHA1 || *oid == EMPTY_TREE_SHA256
 }
 
+#[derive(Debug, Clone)]
+struct PackSlot {
+    pack_path: PathBuf,
+    index: PackIndex,
+    pack: Arc<OnceLock<PackFile>>,
+    format: ObjectFormat,
+}
+
+impl PackSlot {
+    fn pack_file(&self) -> Result<&PackFile, OdbError> {
+        if let Some(pack) = self.pack.get() {
+            return Ok(pack);
+        }
+        let loaded = PackFile::open(self.format, &self.pack_path)?;
+        if loaded.pack_checksum() != self.index.pack_checksum() {
+            return Err(OdbError::PackChecksumMismatch {
+                expected: self.index.pack_checksum(),
+                actual: loaded.pack_checksum(),
+            });
+        }
+        let _ = self.pack.set(loaded);
+        Ok(self.pack.get().expect("pack initialized"))
+    }
+}
+
 /// A git object database rooted at an `objects` directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Odb {
     objects_dir: PathBuf,
     format: ObjectFormat,
     max_object_bytes: usize,
+    packs: OnceLock<Vec<PackSlot>>,
 }
+
+impl PartialEq for Odb {
+    fn eq(&self, other: &Self) -> bool {
+        self.objects_dir == other.objects_dir
+            && self.format == other.format
+            && self.max_object_bytes == other.max_object_bytes
+    }
+}
+
+impl Eq for Odb {}
 
 impl Odb {
     /// Opens an object database at `objects_dir` using `format` and
@@ -52,6 +97,7 @@ impl Odb {
             objects_dir: objects_dir.into(),
             format,
             max_object_bytes: DEFAULT_OBJECT_MAX_BYTES,
+            packs: OnceLock::new(),
         }
     }
 
@@ -85,81 +131,202 @@ impl Odb {
         self.objects_dir.join(fanout).join(rest)
     }
 
-    /// Returns whether a loose object file exists for `oid`.
+    /// Returns whether an object exists in loose or packed storage for `oid`.
     ///
-    /// Like git's `has_object_file`, this checks existence on disk without
-    /// decompressing or verifying the object's contents.
+    /// Checks existence without decompressing or verifying the object's
+    /// contents.
     ///
     /// # Errors
     ///
     /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
-    /// or [`OdbError::Io`] if querying metadata fails for a reason other than
-    /// the path not existing.
+    /// [`OdbError::Io`] if querying metadata or scanning packs fails, or a pack
+    /// index validation error if a `.idx` file is malformed.
     pub fn exists(&self, oid: &ObjectId) -> Result<bool, OdbError> {
         self.check_format(oid)?;
         if is_empty_tree(oid) {
             return Ok(true);
         }
         match std::fs::metadata(self.loose_path(oid)) {
-            Ok(meta) => Ok(meta.is_file()),
+            Ok(meta) if meta.is_file() => return Ok(true),
+            Ok(_) => {}
             Err(err)
                 if matches!(
                     err.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(err) => Err(OdbError::Io(err)),
+                ) => {}
+            Err(err) => return Err(OdbError::Io(err)),
         }
+        for slot in self.packs()? {
+            if slot.index.lookup(oid).is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
-    /// Reads and decodes only the loose object header for `oid`.
+    /// Reads and decodes only the object header (`kind` and `size`) for `oid`
+    /// from loose or packed storage.
     ///
     /// # Errors
     ///
     /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
-    /// [`OdbError::NotFound`] if the loose object file does not exist, or an
-    /// [`OdbError`] describing any I/O, decompression, or header error.
+    /// [`OdbError::NotFound`] if the object does not exist, or an
+    /// [`OdbError`] describing any I/O, decompression, pack, or header error.
     pub fn read_header(&self, oid: &ObjectId) -> Result<ObjectHeader, OdbError> {
+        self.read_header_with_depth(oid, 0)
+    }
+
+    /// Reads, decompresses, and hash-verifies the object for `oid` from loose
+    /// or packed storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
+    /// [`OdbError::NotFound`] if the object does not exist,
+    /// [`OdbError::TooLarge`] if the object size exceeds
+    /// [`Self::max_object_bytes()`], [`OdbError::HashMismatch`] if the decoded
+    /// content hashes to a different ID than `oid`, or an [`OdbError`]
+    /// describing any I/O, decompression, pack, or delta error.
+    pub fn read_object(&self, oid: &ObjectId) -> Result<RawObject, OdbError> {
+        self.read_object_with_depth(oid, 0)
+    }
+
+    fn read_header_with_depth(
+        &self,
+        oid: &ObjectId,
+        depth: usize,
+    ) -> Result<ObjectHeader, OdbError> {
         self.check_format(oid)?;
+        if depth >= MAX_DELTA_DEPTH {
+            return Err(OdbError::DeltaDepthExceeded {
+                max: MAX_DELTA_DEPTH,
+            });
+        }
         if is_empty_tree(oid) {
             return Ok(ObjectHeader {
                 kind: ObjectType::Tree,
                 size: 0,
             });
         }
-        let file = self.open_loose_file(oid)?;
-        decode_loose_header(file)
+        match self.open_loose_file(oid) {
+            Ok(file) => return decode_loose_header(file),
+            Err(OdbError::NotFound(_)) => {}
+            Err(err) => return Err(err),
+        }
+        for slot in self.packs()? {
+            if let Some(entry) = slot.index.lookup(oid) {
+                let pack = slot.pack_file()?;
+                return pack.read_header_at_depth(
+                    entry.offset,
+                    depth,
+                    &mut |base_oid, next_depth| {
+                        Ok(self.read_header_with_depth(base_oid, next_depth)?.kind)
+                    },
+                );
+            }
+        }
+        Err(OdbError::NotFound(*oid))
     }
 
-    /// Reads, decompresses, and hash-verifies the loose object for `oid`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
-    /// [`OdbError::NotFound`] if the loose object file does not exist,
-    /// [`OdbError::TooLarge`] if the declared size exceeds
-    /// [`Self::max_object_bytes()`], [`OdbError::HashMismatch`] if the decoded
-    /// content hashes to a different ID than `oid`, or an [`OdbError`]
-    /// describing any I/O, decompression, or format error.
-    pub fn read_object(&self, oid: &ObjectId) -> Result<RawObject, OdbError> {
+    fn read_object_with_depth(&self, oid: &ObjectId, depth: usize) -> Result<RawObject, OdbError> {
         self.check_format(oid)?;
+        if depth >= MAX_DELTA_DEPTH {
+            return Err(OdbError::DeltaDepthExceeded {
+                max: MAX_DELTA_DEPTH,
+            });
+        }
         if is_empty_tree(oid) {
             return Ok(RawObject {
                 kind: ObjectType::Tree,
                 data: Vec::new(),
             });
         }
-        let file = self.open_loose_file(oid)?;
-        let (actual, object) = decode_loose_object(self.format, file, self.max_object_bytes)?;
-        if actual != *oid {
-            return Err(OdbError::HashMismatch {
-                expected: *oid,
-                actual,
+        match self.open_loose_file(oid) {
+            Ok(file) => {
+                let (actual, object) =
+                    decode_loose_object(self.format, file, self.max_object_bytes)?;
+                if actual != *oid {
+                    return Err(OdbError::HashMismatch {
+                        expected: *oid,
+                        actual,
+                    });
+                }
+                return Ok(object);
+            }
+            Err(OdbError::NotFound(_)) => {}
+            Err(err) => return Err(err),
+        }
+        for slot in self.packs()? {
+            if let Some(entry) = slot.index.lookup(oid) {
+                let pack = slot.pack_file()?;
+                let object = pack.read_object_at_depth(
+                    entry.offset,
+                    self.max_object_bytes,
+                    depth,
+                    &mut |base_oid, next_depth| self.read_object_with_depth(base_oid, next_depth),
+                )?;
+                let actual = grft_object::hash_object(self.format, object.kind, &object.data)?;
+                if actual != *oid {
+                    return Err(OdbError::HashMismatch {
+                        expected: *oid,
+                        actual,
+                    });
+                }
+                return Ok(object);
+            }
+        }
+        Err(OdbError::NotFound(*oid))
+    }
+
+    fn packs(&self) -> Result<&[PackSlot], OdbError> {
+        if let Some(packs) = self.packs.get() {
+            return Ok(packs);
+        }
+        let loaded = self.scan_packs()?;
+        let _ = self.packs.set(loaded);
+        Ok(self.packs.get().expect("packs initialized"))
+    }
+
+    fn scan_packs(&self) -> Result<Vec<PackSlot>, OdbError> {
+        let pack_dir = self.objects_dir.join("pack");
+        let entries = match std::fs::read_dir(&pack_dir) {
+            Ok(entries) => entries,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(Vec::new());
+            }
+            Err(err) => return Err(OdbError::Io(err)),
+        };
+
+        let mut idx_paths = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension() == Some(std::ffi::OsStr::new("idx")) && path.is_file() {
+                idx_paths.push(path);
+            }
+        }
+        idx_paths.sort();
+
+        let mut slots = Vec::with_capacity(idx_paths.len());
+        for idx_path in idx_paths {
+            let pack_path = idx_path.with_extension("pack");
+            if !pack_path.is_file() {
+                continue;
+            }
+            let index = PackIndex::open(self.format, &idx_path)?;
+            slots.push(PackSlot {
+                pack_path,
+                index,
+                pack: Arc::new(OnceLock::new()),
+                format: self.format,
             });
         }
-        Ok(object)
+        Ok(slots)
     }
 
     fn check_format(&self, oid: &ObjectId) -> Result<(), OdbError> {
@@ -196,16 +363,21 @@ mod tests {
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
     use grft_hash::{
+        Hasher,
         ObjectFormat,
         ObjectId,
     };
-    use grft_object::ObjectType;
+    use grft_object::{
+        ObjectType,
+        hash_object,
+    };
 
     use super::{
         EMPTY_TREE_SHA1,
         EMPTY_TREE_SHA256,
         Odb,
     };
+    use crate::pack::PackIndex;
     use crate::{
         DEFAULT_OBJECT_MAX_BYTES,
         ObjectHeader,
@@ -213,10 +385,26 @@ mod tests {
         RawObject,
     };
 
+    const SHA1_V1_IDX: &[u8] = include_bytes!("../testdata/sha1-v1.idx");
+    const SHA1_V1_PACK: &[u8] = include_bytes!("../testdata/sha1-v1.pack");
+    const SHA1_V2_IDX: &[u8] = include_bytes!("../testdata/sha1-v2.idx");
+    const SHA1_V2_PACK: &[u8] = include_bytes!("../testdata/sha1-v2.pack");
+    const SHA256_OFS_IDX: &[u8] = include_bytes!("../testdata/sha256-v2.idx");
+    const SHA256_OFS_PACK: &[u8] = include_bytes!("../testdata/sha256-v2.pack");
+    const SHA256_REF_IDX: &[u8] = include_bytes!("../testdata/sha256-ref.idx");
+    const SHA256_REF_PACK: &[u8] = include_bytes!("../testdata/sha256-ref.pack");
+
     fn write_loose_bytes(odb: &Odb, oid: &ObjectId, zlib_bytes: &[u8]) {
         let path = odb.loose_path(oid);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, zlib_bytes).unwrap();
+    }
+
+    fn write_pack_pair(objects_dir: &std::path::Path, stem: &str, idx: &[u8], pack: &[u8]) {
+        let pack_dir = objects_dir.join("pack");
+        fs::create_dir_all(&pack_dir).unwrap();
+        fs::write(pack_dir.join(format!("{stem}.idx")), idx).unwrap();
+        fs::write(pack_dir.join(format!("{stem}.pack")), pack).unwrap();
     }
 
     fn compress(raw: &[u8]) -> Vec<u8> {
@@ -307,6 +495,212 @@ mod tests {
         let tree_obj = sha256_odb.read_object(&sha256_tree_oid).unwrap();
         assert_eq!(tree_obj.kind, ObjectType::Tree);
         assert_eq!(tree_obj.data.len(), 49);
+    }
+
+    #[test]
+    fn reads_packed_objects_across_v1_v2_ofs_and_ref_deltas_in_both_formats() {
+        let cases: &[(&str, ObjectFormat, &[u8], &[u8])] = &[
+            ("sha1-v1", ObjectFormat::Sha1, SHA1_V1_IDX, SHA1_V1_PACK),
+            ("sha1-v2", ObjectFormat::Sha1, SHA1_V2_IDX, SHA1_V2_PACK),
+            (
+                "sha256-ofs",
+                ObjectFormat::Sha256,
+                SHA256_OFS_IDX,
+                SHA256_OFS_PACK,
+            ),
+            (
+                "sha256-ref",
+                ObjectFormat::Sha256,
+                SHA256_REF_IDX,
+                SHA256_REF_PACK,
+            ),
+        ];
+
+        for (label, format, idx_bytes, pack_bytes) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            write_pack_pair(dir.path(), label, idx_bytes, pack_bytes);
+            // An orphaned .idx without a matching .pack is skipped.
+            fs::write(dir.path().join("pack/orphan.idx"), b"not parsed").unwrap();
+
+            let odb = Odb::open(dir.path(), *format);
+            let idx = PackIndex::parse(*format, idx_bytes).unwrap();
+            for entry in idx.entries() {
+                assert!(odb.exists(&entry.oid).unwrap());
+                let hdr = odb.read_header(&entry.oid).unwrap();
+                let obj = odb.read_object(&entry.oid).unwrap();
+                assert_eq!(obj.kind, hdr.kind);
+                assert_eq!(obj.data.len() as u64, hdr.size);
+                assert_eq!(
+                    hash_object(*format, obj.kind, &obj.data).unwrap(),
+                    entry.oid
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resolves_ref_delta_against_loose_base_and_reports_corrupt_packed_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let base_data = b"hello\n";
+        let base_oid = hash_object(ObjectFormat::Sha1, ObjectType::Blob, base_data).unwrap();
+        let target_data = b"hello\nworld\n";
+        let target_oid = hash_object(ObjectFormat::Sha1, ObjectType::Blob, target_data).unwrap();
+
+        // Write base as loose only.
+        let odb = Odb::open(dir.path(), ObjectFormat::Sha1);
+        write_loose_bytes(&odb, &base_oid, SHA1_BLOB_ZLIB);
+
+        // Build a thin pack containing only a REF_DELTA referencing `base_oid`.
+        // delta: base_size=6, result_size=12, copy 6 from off 0 (0x90, 6), insert "world\n" (6, ...).
+        let mut delta = vec![6u8, 12, 0x90, 6, 6];
+        delta.extend_from_slice(b"world\n");
+        let delta_z = compress(&delta);
+
+        let mut pack_body = Vec::new();
+        // Type 7 (REF_DELTA), size = delta.len() (11 fits in 4 bits: (7 << 4) | 11).
+        pack_body.push((7u8 << 4) | (delta.len() as u8));
+        pack_body.extend_from_slice(base_oid.as_bytes());
+        pack_body.extend_from_slice(&delta_z);
+
+        let mut pack = Vec::new();
+        pack.extend_from_slice(b"PACK");
+        pack.extend_from_slice(&2u32.to_be_bytes());
+        pack.extend_from_slice(&1u32.to_be_bytes());
+        pack.extend_from_slice(&pack_body);
+        let mut ph = Hasher::new(ObjectFormat::Sha1);
+        ph.update(&pack);
+        let pack_csum = ph.finalize().unwrap();
+        pack.extend_from_slice(pack_csum.as_bytes());
+
+        // Build matching v2 index with `target_oid` and also a corrupt OID entry.
+        let wrong_oid = ObjectId::sha1([0xee; 20]);
+        let mut sorted = [target_oid, wrong_oid];
+        sorted.sort();
+        let build_idx = |entries: &[(ObjectId, u64)]| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(b"\xfftOc");
+            out.extend_from_slice(&2u32.to_be_bytes());
+            let mut fanout = [0u32; 256];
+            for (oid, _) in entries {
+                for slot in &mut fanout[usize::from(oid.as_bytes()[0])..] {
+                    *slot += 1;
+                }
+            }
+            for c in fanout {
+                out.extend_from_slice(&c.to_be_bytes());
+            }
+            for (oid, _) in entries {
+                out.extend_from_slice(oid.as_bytes());
+            }
+            for _ in entries {
+                out.extend_from_slice(&0u32.to_be_bytes());
+            }
+            for (_, off) in entries {
+                out.extend_from_slice(&(*off as u32).to_be_bytes());
+            }
+            out.extend_from_slice(pack_csum.as_bytes());
+            let mut ih = Hasher::new(ObjectFormat::Sha1);
+            ih.update(&out);
+            let icsum = ih.finalize().unwrap();
+            out.extend_from_slice(icsum.as_bytes());
+            out
+        };
+
+        let idx = build_idx(&[(sorted[0], 12), (sorted[1], 12)]);
+        write_pack_pair(dir.path(), "thin", &idx, &pack);
+
+        assert!(odb.exists(&target_oid).unwrap());
+        assert_eq!(
+            odb.read_header(&target_oid).unwrap(),
+            ObjectHeader {
+                kind: ObjectType::Blob,
+                size: 12,
+            }
+        );
+        assert_eq!(
+            odb.read_object(&target_oid).unwrap(),
+            RawObject {
+                kind: ObjectType::Blob,
+                data: target_data.to_vec(),
+            }
+        );
+
+        // Reading the corrupt index entry pointing to valid delta payload returns HashMismatch.
+        assert!(matches!(
+            odb.read_object(&wrong_oid),
+            Err(OdbError::HashMismatch { expected, actual })
+                if expected == wrong_oid && actual == target_oid
+        ));
+
+        // Cross-pack REF_DELTA: base only in pack-a, REF_DELTA in pack-b.
+        let cross_dir = tempfile::tempdir().unwrap();
+        let base_z = compress(base_data);
+        let mut base_pack = Vec::new();
+        base_pack.extend_from_slice(b"PACK");
+        base_pack.extend_from_slice(&2u32.to_be_bytes());
+        base_pack.extend_from_slice(&1u32.to_be_bytes());
+        base_pack.push((3u8 << 4) | (base_data.len() as u8));
+        base_pack.extend_from_slice(&base_z);
+        let mut bph = Hasher::new(ObjectFormat::Sha1);
+        bph.update(&base_pack);
+        let base_pack_csum = bph.finalize().unwrap();
+        base_pack.extend_from_slice(base_pack_csum.as_bytes());
+        let mut base_idx = Vec::new();
+        base_idx.extend_from_slice(b"\xfftOc");
+        base_idx.extend_from_slice(&2u32.to_be_bytes());
+        let mut fanout = [0u32; 256];
+        for slot in &mut fanout[usize::from(base_oid.as_bytes()[0])..] {
+            *slot = 1;
+        }
+        for c in fanout {
+            base_idx.extend_from_slice(&c.to_be_bytes());
+        }
+        base_idx.extend_from_slice(base_oid.as_bytes());
+        base_idx.extend_from_slice(&0u32.to_be_bytes());
+        base_idx.extend_from_slice(&12u32.to_be_bytes());
+        base_idx.extend_from_slice(base_pack_csum.as_bytes());
+        let mut bih = Hasher::new(ObjectFormat::Sha1);
+        bih.update(&base_idx);
+        base_idx.extend_from_slice(bih.finalize().unwrap().as_bytes());
+
+        write_pack_pair(cross_dir.path(), "pack-a", &base_idx, &base_pack);
+        let delta_only_idx = build_idx(&[(target_oid, 12)]);
+        write_pack_pair(cross_dir.path(), "pack-b", &delta_only_idx, &pack);
+
+        let cross_odb = Odb::open(cross_dir.path(), ObjectFormat::Sha1);
+        assert_eq!(
+            cross_odb.read_header(&target_oid).unwrap(),
+            ObjectHeader {
+                kind: ObjectType::Blob,
+                size: 12,
+            }
+        );
+        assert_eq!(
+            cross_odb.read_object(&target_oid).unwrap(),
+            RawObject {
+                kind: ObjectType::Blob,
+                data: target_data.to_vec(),
+            }
+        );
+
+        // Mismatched .idx and .pack pair must fail with PackChecksumMismatch.
+        let mismatch_dir = tempfile::tempdir().unwrap();
+        write_pack_pair(mismatch_dir.path(), "mismatch", SHA1_V1_IDX, SHA1_V2_PACK);
+        let mismatch_odb = Odb::open(mismatch_dir.path(), ObjectFormat::Sha1);
+        let first_oid = PackIndex::parse(ObjectFormat::Sha1, SHA1_V1_IDX)
+            .unwrap()
+            .entries()
+            .next()
+            .unwrap()
+            .oid;
+        assert!(matches!(
+            mismatch_odb.read_header(&first_oid),
+            Err(OdbError::PackChecksumMismatch { .. })
+        ));
+        assert!(matches!(
+            mismatch_odb.read_object(&first_oid),
+            Err(OdbError::PackChecksumMismatch { .. })
+        ));
     }
 
     #[test]
