@@ -1,0 +1,232 @@
+# `git count-objects` and `git verify-pack` in both SHA-1 and SHA-256.
+
+[[cases]]
+name = "count_objects_empty_repo_and_flags"
+setup = ["init -q"]
+run = [
+  "count-objects",
+  "count-objects -v",
+  "count-objects --verbose",
+  "count-objects -H",
+  "count-objects --human-readable",
+  "count-objects -v -H",
+  "count-objects -vH",
+  "count-objects --verbose --human-readable",
+  "count-objects -v --no-verbose",
+  "count-objects -H --no-human-readable",
+  "count-objects --",
+  "count-objects --end-of-options",
+  "count-objects -h",
+]
+
+[[cases]]
+name = "count_objects_loose_packed_and_prune_packable"
+setup = [
+  "init -q",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\n" },
+  "add a.txt",
+  "commit -q -m first",
+  "repack -a -q",
+  { write = "b.txt", content = "loose extra\n" },
+  "add b.txt",
+  "commit -q -m second",
+]
+run = [
+  "count-objects",
+  "count-objects -H",
+  "count-objects -v",
+  "count-objects -v -H",
+]
+
+[[cases]]
+name = "count_objects_garbage_and_subdir"
+setup = [
+  "init -q",
+  { write = "sub/keep.txt", content = "ok\n" },
+  "add sub/keep.txt",
+  "commit -q -m first",
+  { write = ".git/objects/00/not_hex", content = "bad" },
+  { write = ".git/objects/pack/stray_file", content = "1234567890" },
+  { write = ".git/objects/pack/pack-1111.idx", content = "orphan_idx" },
+]
+cwd = "sub"
+run = [
+  "count-objects",
+  "count-objects -v",
+  "count-objects -v -H",
+]
+
+[[cases]]
+name = "count_objects_human_readable_thresholds"
+setup = [
+  "init -q",
+  { write = ".git/objects/00/one_byte", content = "x" },
+  { write = ".git/objects/01/kib_plus_one", content = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+]
+run = [
+  "count-objects -v -H",
+]
+
+[[cases]]
+name = "count_objects_respects_git_object_directory"
+setup = [
+  "init -q",
+  "init -q --bare alt.git",
+  { write = "alt.txt", content = "from alt\n" },
+  "--git-dir=alt.git hash-object -w alt.txt",
+]
+run_env = { GIT_OBJECT_DIRECTORY = "{work}/alt.git/objects" }
+run = [
+  "count-objects",
+  "count-objects -v",
+  "count-objects -v -H",
+]
+
+[[cases]]
+name = "count_objects_outside_repo_and_usage_errors"
+run = [
+  "count-objects",
+  "count-objects -v",
+  "count-objects --unknown",
+  "count-objects -h",
+]
+
+[[cases]]
+name = "count_objects_usage_errors_in_repo"
+setup = ["init -q"]
+run = [
+  "count-objects --unknown",
+  "count-objects -x",
+  "count-objects extra",
+  "count-objects -- extra",
+]
+
+[[cases]]
+name = "verify_pack_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "sub/dir.txt", content = "dir\n" },
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nline30\n" },
+  "add a.txt",
+  "commit -q -m first",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nchanged\n" },
+  "add a.txt",
+  "commit -q -m second",
+  "tag -a v1 -m 'tag v1' HEAD",
+  "repack -ad -q",
+]
+run = [
+  "verify-pack .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -v .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack --verbose .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.pack",
+  "verify-pack -v .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16",
+  "verify-pack -s .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack --stat-only .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -v -s .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -s -v .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -v --no-verbose .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -s --no-stat-only .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -v -- .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack -v .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx .git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.pack",
+]
+
+[[cases]]
+name = "verify_pack_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nline30\n" },
+  "add a.txt",
+  "commit -q -m first",
+  { write = "a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nchanged\n" },
+  "add a.txt",
+  "commit -q -m second",
+  "tag -a v1 -m 'tag v1' HEAD",
+  "repack -ad -q",
+]
+run = [
+  "verify-pack .git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.idx",
+  "verify-pack -v .git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.idx",
+  "verify-pack -v .git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.pack",
+  "verify-pack -v .git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96",
+  "verify-pack -s .git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.idx",
+  "verify-pack -v -s .git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.idx",
+]
+
+[[cases]]
+name = "verify_pack_outside_repo_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q r",
+  { write = "r/a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nline30\n" },
+  "-C r add a.txt",
+  "-C r commit -q -m first",
+  { write = "r/a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nchanged\n" },
+  "-C r add a.txt",
+  "-C r commit -q -m second",
+  "-C r tag -a v1 -m 'tag v1' HEAD",
+  "-C r repack -ad -q",
+]
+run = [
+  "verify-pack -v r/.git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack --object-format=sha1 -v r/.git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+  "verify-pack --object-format sha1 -s r/.git/objects/pack/pack-0c051cbac250e931f5743dd9cd796fdcb977ec16.idx",
+]
+
+[[cases]]
+name = "verify_pack_outside_repo_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q r",
+  { write = "r/a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nline30\n" },
+  "-C r add a.txt",
+  "-C r commit -q -m first",
+  { write = "r/a.txt", content = "line01\nline02\nline03\nline04\nline05\nline06\nline07\nline08\nline09\nline10\nline11\nline12\nline13\nline14\nline15\nline16\nline17\nline18\nline19\nline20\nline21\nline22\nline23\nline24\nline25\nline26\nline27\nline28\nline29\nchanged\n" },
+  "-C r add a.txt",
+  "-C r commit -q -m second",
+  "-C r tag -a v1 -m 'tag v1' HEAD",
+  "-C r repack -ad -q",
+]
+run = [
+  "verify-pack --object-format=sha256 -v r/.git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.idx",
+  "verify-pack --object-format sha256 -s r/.git/objects/pack/pack-a6db7849de633968ab09c2b8d4901dfcfc175b833f354097d616593ebfd99c96.idx",
+]
+
+[[cases]]
+name = "verify_pack_usage_and_error_paths"
+setup = [
+  { write = "onlypack.pack", content = "PACK\u0000\u0000\u0000\u0002" },
+]
+run = [
+  "verify-pack",
+  "verify-pack -h",
+  "verify-pack --unknown",
+  "verify-pack -x",
+  "verify-pack --object-format",
+  "verify-pack --object-format=bogus missing.idx",
+  "verify-pack -v --object-format=bogus missing.idx",
+  "verify-pack missing.idx",
+  "verify-pack -v missing.idx",
+  "verify-pack -s missing.pack",
+  "verify-pack -v missing",
+  "verify-pack onlypack.pack",
+  "verify-pack -v onlypack.pack",
+]
+
+[[cases]]
+name = "verify_pack_corrupt_pack_and_idx"
+setup = [
+  { write = "bad.pack", content = "not a pack" },
+  { write = "bad.idx", content = "not an idx" },
+  { write = "bad2.pack", content = "PACK\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u000000000000000000000000" },
+  { write = "bad2.idx", content = "not an idx" },
+]
+checks = ["stdout", "status", "repo"]
+run = [
+  "verify-pack bad.idx",
+  "verify-pack -v bad.idx",
+  "verify-pack -s bad.idx",
+  "verify-pack bad2.idx",
+  "verify-pack -v bad2.idx",
+]

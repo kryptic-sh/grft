@@ -3,7 +3,6 @@
 
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::PathBuf;
 
 use grft_core::hash::ObjectId;
 use grft_core::object::{
@@ -18,10 +17,7 @@ use grft_core::odb::{
 };
 use grft_core::repo::{
     self,
-    Environment,
     Repository,
-    path,
-    vars,
 };
 
 use crate::{
@@ -150,8 +146,8 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         },
     };
 
-    let dir = match objects_dir(&repo, &cx.env) {
-        Ok(dir) => dir,
+    let dir = match crate::objects_dir(&repo, &cx.env) {
+        Ok(dir) => dir.fs_path,
         Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
     };
     let odb = Odb::open(dir, repo.object_format());
@@ -369,30 +365,6 @@ fn is_unimplemented_long(arg: &[u8]) -> bool {
     NOT_YET_EXACT.contains(&arg) || NOT_YET_PREFIXES.iter().any(|p| arg.starts_with(p))
 }
 
-fn objects_dir(repo: &Repository, env: &Environment) -> Result<PathBuf, String> {
-    let dir = match env.var(vars::GIT_OBJECT_DIRECTORY) {
-        Some(val) if !val.is_empty() => path::from_arg(val),
-        _ => {
-            let mut out = repo.common_dir().to_vec();
-            if !out.last().is_some_and(|&b| path::is_dir_sep(b)) {
-                out.push(b'/');
-            }
-            out.extend_from_slice(b"objects");
-            out
-        }
-    };
-    let joined = path::join(repo.cwd(), &dir);
-    path::to_os(&joined)
-        .map(std::borrow::Cow::into_owned)
-        .map_err(|e| {
-            format!(
-                "Invalid path '{}': {}",
-                String::from_utf8_lossy(&joined),
-                path::os_error_message(&e)
-            )
-        })
-}
-
 fn fatal_bytes(stderr: &mut dyn Write, message: &[u8]) -> u8 {
     let _ = stderr.write_all(&repo::report_line("fatal", message));
     FATAL
@@ -459,6 +431,7 @@ mod tests {
     };
 
     use grft_core::hash::ObjectFormat;
+    use grft_core::repo::Environment;
 
     use super::*;
 

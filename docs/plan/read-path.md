@@ -18,16 +18,15 @@ to the repository.
 
 ## Slices
 
-Slices 1 to 6 have shipped (`--exec-path` and the `t/` runner, object IDs and
+Slices 1 to 7 have shipped (`--exec-path` and the `t/` runner, object IDs and
 hashing, config file syntax, discovery and `rev-parse`, `safe.directory`,
-objects, loose storage and `cat-file`); the rest keep their numbers. What
+objects, loose storage and `cat-file`, packs, delta resolution, `verify-pack`
+and `count-objects`); the rest keep their numbers. What
 `rev-parse` still refuses of slice 4 is in
 [the unimplemented options](../backlog/unimplemented-options.md). In build
 order, each one coder brief and one review, each ending with its corpus cases
 matching git in both object formats:
 
-7. **Packs**: `.pack` and `.idx` v1/v2, `OFS_DELTA` and `REF_DELTA`, then
-   `verify-pack` and `count-objects`. Fuzz targets for pack and index parsing.
 8. **Refs**: loose refs, `packed-refs`, symbolic refs, `HEAD` and the
    pseudo-refs, reflogs. Commands: `show-ref`, `for-each-ref`, `symbolic-ref`
    (reading), `rev-parse` for refs.

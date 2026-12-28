@@ -4,7 +4,7 @@ One line per phase, in build order: a link to its `<kebab-name>.md` file and its
 status.
 
 - Compatibility oracle: done.
-- [Read path](read-path.md): in progress, slice 7 is next.
+- [Read path](read-path.md): in progress, slice 8 is next.
 - [Write path](write-path.md): planned.
 - [Later phases](later-phases.md): outline.
 - CI and release: done.

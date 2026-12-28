@@ -6,12 +6,15 @@
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
 //! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
-//! and `rev-parse`'s questions about the repository. Anything else exits 1 with
+//! `count-objects` (`-v`, `-H`), `rev-parse`'s questions about the repository,
+//! and `verify-pack` (`-v`, `-s`, `--object-format`). Anything else exits 1 with
 //! an error saying it is not implemented. Before any of it, as git does, the
 //! system and global config files are read ([`grft_core::repo::config`]).
 
 mod cat_file;
+mod count_objects;
 mod rev_parse;
+mod verify_pack;
 
 use std::ffi::{
     OsStr,
@@ -83,7 +86,9 @@ const GLOBAL_OPTIONS: &[(&str, GlobalOption)] = &[
 enum Builtin {
     Version,
     CatFile,
+    CountObjects,
     RevParse,
+    VerifyPack,
 }
 
 /// The commands [`run`] implements, by name. git runs `--version` and `-v`
@@ -93,7 +98,9 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("--version", Builtin::Version),
     ("-v", Builtin::Version),
     ("cat-file", Builtin::CatFile),
+    ("count-objects", Builtin::CountObjects),
     ("rev-parse", Builtin::RevParse),
+    ("verify-pack", Builtin::VerifyPack),
 ];
 
 /// What `name` stands for in a table of names.
@@ -125,7 +132,9 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
             let options = match command {
                 Builtin::Version => Vec::new(),
                 Builtin::CatFile => cat_file::option_names().collect(),
+                Builtin::CountObjects => count_objects::option_names().collect(),
                 Builtin::RevParse => rev_parse::option_names().collect(),
+                Builtin::VerifyPack => verify_pack::option_names().collect(),
             };
             (name, options)
         })
@@ -259,7 +268,9 @@ pub fn run(
             0
         }
         Some(Builtin::CatFile) => cat_file::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::CountObjects) => count_objects::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::VerifyPack) => verify_pack::run(&args[i + 1..], &cx, stdout, stderr),
         None => not_implemented(stderr, args.get(i).map(|a| a.as_encoded_bytes())),
     }
 }
@@ -456,6 +467,42 @@ pub(crate) fn setup(
     let prefix = grft_core::install::runtime_prefix(&cx.env, stderr).map_err(|e| e.to_string())?;
     opts.interpolation.runtime_prefix = Some(prefix);
     Ok(repo::discover_with_warnings(&opts))
+}
+
+/// Resolved object directory path on disk alongside its display form.
+pub(crate) struct ObjectsDir {
+    pub fs_path: std::path::PathBuf,
+    pub display: Vec<u8>,
+}
+
+/// Resolves the repository's `objects` directory (respecting
+/// `GIT_OBJECT_DIRECTORY`).
+pub(crate) fn objects_dir(
+    repo: &repo::Repository,
+    env: &Environment,
+) -> Result<ObjectsDir, String> {
+    let display = match env.var(vars::GIT_OBJECT_DIRECTORY) {
+        Some(val) if !val.is_empty() => path::from_arg(val),
+        _ => {
+            let mut out = repo.common_dir().to_vec();
+            if !out.last().is_some_and(|&b| path::is_dir_sep(b)) {
+                out.push(b'/');
+            }
+            out.extend_from_slice(b"objects");
+            out
+        }
+    };
+    let joined = path::join(repo.cwd(), &display);
+    let fs_path = path::to_os(&joined)
+        .map(std::borrow::Cow::into_owned)
+        .map_err(|e| {
+            format!(
+                "Invalid path '{}': {}",
+                String::from_utf8_lossy(&joined),
+                path::os_error_message(&e)
+            )
+        })?;
+    Ok(ObjectsDir { fs_path, display })
 }
 
 fn not_implemented(stderr: &mut dyn Write, what: Option<&[u8]>) -> u8 {

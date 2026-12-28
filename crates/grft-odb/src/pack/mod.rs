@@ -2,6 +2,7 @@
 
 pub mod delta;
 pub mod index;
+pub mod verify;
 
 use std::io::{
     self,
@@ -24,6 +25,11 @@ use grft_object::ObjectType;
 pub use index::{
     PackIndex,
     PackIndexEntry,
+};
+pub use verify::{
+    PackVerification,
+    VerifiedPackEntry,
+    verify_pack,
 };
 
 use crate::{
@@ -173,6 +179,11 @@ impl PackFile {
     /// The byte offset where the entry region ends and the trailing checksum begins.
     pub fn data_end(&self) -> usize {
         self.data.len() - self.format.raw_len()
+    }
+
+    /// The raw bytes of the entire `.pack` file.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.data
     }
 
     /// Recomputes the packfile checksum over the body and verifies it matches

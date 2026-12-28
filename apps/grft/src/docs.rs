@@ -169,7 +169,34 @@ fn command() -> Command {
         )
         .subcommand(Command::new("version").about("Print the version"))
         .subcommand(cat_file())
+        .subcommand(count_objects())
         .subcommand(rev_parse())
+        .subcommand(verify_pack())
+}
+
+fn count_objects() -> Command {
+    Command::new("count-objects")
+        .about("Count unpacked number of objects and their disk consumption")
+        .arg(short_flag("verbose", 'v', "Be verbose").long("verbose"))
+        .arg(
+            short_flag(
+                "human-readable",
+                'H',
+                "Print sizes in human readable format",
+            )
+            .long("human-readable"),
+        )
+}
+
+fn verify_pack() -> Command {
+    Command::new("verify-pack")
+        .about("Validate packed Git archive files")
+        .arg(short_flag("verbose", 'v', "Verbose").long("verbose"))
+        .arg(short_flag("stat-only", 's', "Show statistics only").long("stat-only"))
+        .arg(
+            value("object-format", "hash", "Specify the hash algorithm to use")
+                .long("object-format"),
+        )
 }
 
 fn cat_file() -> Command {

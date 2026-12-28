@@ -5,12 +5,19 @@
 //! resolution, and object store lookups in both SHA-1 and SHA-256 object
 //! formats.
 
+pub mod count;
 mod loose;
 pub mod pack;
 mod store;
 
 use std::io;
 
+pub use count::{
+    GarbageFile,
+    GarbageKind,
+    ObjectCounts,
+    count_objects,
+};
 use grft_hash::{
     HashError,
     ObjectFormat,
@@ -160,6 +167,28 @@ pub enum OdbError {
         expected: ObjectId,
         /// The checksum computed over the pack index body.
         actual: ObjectId,
+    },
+
+    /// A pack index v2 entry's recorded CRC32 did not match the packfile bytes.
+    #[error("index CRC mismatch for object {oid} at offset {offset}")]
+    PackIndexCrcMismatch {
+        /// The object ID whose CRC32 mismatched.
+        oid: ObjectId,
+        /// The byte offset of the entry in the `.pack` file.
+        offset: u64,
+        /// The CRC32 stored in the `.idx` v2 file.
+        expected: u32,
+        /// The CRC32 computed over the `.pack` entry bytes.
+        actual: u32,
+    },
+
+    /// The object count in the pack index did not match the packfile header.
+    #[error("pack object count mismatch: index has {index_count}, pack header has {pack_count}")]
+    PackObjectCountMismatch {
+        /// The number of objects in the `.idx` file.
+        index_count: usize,
+        /// The number of objects declared in the `.pack` header.
+        pack_count: u32,
     },
 
     /// The packfile is malformed or truncated.
