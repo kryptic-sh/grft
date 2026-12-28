@@ -50,6 +50,7 @@ crates/
 ├── grft-core/          # lib: the git library, re-exporting the split crates
 ├── grft-config/        # lib: config syntax, lookups, value types, -c config
 ├── grft-hash/          # lib: object IDs, SHA-1 and SHA-256
+├── grft-object/        # lib: git object parsing and formatting (blob, tree, commit, tag)
 ├── grft-repo/          # lib: finding a repository, its config files and format,
 │                       #      and the ownership and safe.* checks
 └── grft-compat-oracle/ # test harness: grft compared with git (unpublished)

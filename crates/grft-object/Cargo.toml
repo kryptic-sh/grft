@@ -1,0 +1,19 @@
+[package]
+name = "grft-object"
+description = "Git object parsing and formatting (blob, tree, commit, tag) for grft."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "object", "tree", "commit"]
+categories = ["development-tools", "parser-implementations"]
+
+[dependencies]
+grft-hash.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

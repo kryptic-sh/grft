@@ -104,6 +104,7 @@ version = "0.0.0"
 dependencies = [
  "grft-config",
  "grft-hash",
+ "grft-object",
  "grft-repo",
  "libfuzzer-sys",
 ]
@@ -114,6 +115,14 @@ version = "0.2.0"
 dependencies = [
  "sha1-checked",
  "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "grft-object"
+version = "0.2.0"
+dependencies = [
+ "grft-hash",
  "thiserror",
 ]
 

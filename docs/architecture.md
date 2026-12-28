@@ -23,7 +23,6 @@ seams still expected from git's own structure, in the order the
 
 | Crate (expected) | Owns                                                           |
 | ---------------- | -------------------------------------------------------------- |
-| `grft-object`    | Object parsing and writing: blob, tree, commit, tag            |
 | `grft-odb`       | The object database: loose objects, packs, indexes, alternates |
 | `grft-refs`      | Loose refs, packed-refs, reftable, reflogs, symrefs            |
 | `grft-revision`  | Revision syntax (`gitrevisions`) and history walking           |

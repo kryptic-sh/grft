@@ -11,6 +11,8 @@ pub mod install;
 pub use grft_config as config;
 /// Object IDs and hashing: the [`grft_hash`] crate.
 pub use grft_hash as hash;
+/// Parsing and formatting git objects: the [`grft_object`] crate.
+pub use grft_object as object;
 /// Finding and opening a repository: the [`grft_repo`] crate.
 pub use grft_repo as repo;
 

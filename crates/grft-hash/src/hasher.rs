@@ -73,6 +73,17 @@ impl Hasher {
     }
 }
 
+impl std::io::Write for Hasher {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The ID git gives an object of type `kind` (`blob`, `tree`, `commit`,
 /// `tag`) with `content`: the hash of `<kind> <size>\0<content>`, the size
 /// in decimal.
@@ -223,6 +234,22 @@ mod tests {
                 hasher.update(piece);
             }
             assert_eq!(hasher.finalize(), hash_object(format, b"blob", b"hello\n"));
+        }
+    }
+
+    #[test]
+    fn io_copy_matches_hash_object() {
+        use std::io::Write;
+
+        let payload = vec![b'x'; 16 * 1024 + 3];
+        let header = format!("blob {}\0", payload.len());
+        for format in [Sha1, Sha256] {
+            let mut hasher = Hasher::new(format);
+            let mut stream = std::io::Read::chain(header.as_bytes(), payload.as_slice());
+            let copied = std::io::copy(&mut stream, &mut hasher).unwrap();
+            hasher.flush().unwrap();
+            assert_eq!(copied as usize, header.len() + payload.len());
+            assert_eq!(hasher.finalize(), hash_object(format, b"blob", &payload));
         }
     }
 

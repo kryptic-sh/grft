@@ -24,6 +24,12 @@ use grft_hash::{
     ObjectId,
     ObjectIdError,
 };
+use grft_object::{
+    Commit,
+    Identity,
+    Tag,
+    Tree,
+};
 use grft_repo::gitfile::{
     GitfileSyntax,
     parse_commondir,
@@ -55,6 +61,9 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("command_line", command_line),
     ("safe_directory", safe_directory),
     ("wildmatch", wildmatch),
+    ("object_tree", object_tree),
+    ("object_commit", object_commit),
+    ("object_tag", object_tag),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -472,3 +481,96 @@ pub fn wildmatch(data: &[u8]) {
 
 /// What one [`wildmatch`] run may take.
 const WILDMATCH_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Git tree objects in both SHA-1 and SHA-256: any bytes parse or yield an
+/// error with a message, every parsed entry has a non-empty NUL-free name and
+/// an OID matching the format, and `format_pretty` succeeds in both quoting
+/// modes with one line per entry and only printable ASCII when quoting
+/// non-ASCII bytes.
+pub fn object_tree(data: &[u8]) {
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match Tree::parse(format, data) {
+            Ok(tree) => {
+                for entry in tree.entries() {
+                    assert!(!entry.name.is_empty());
+                    assert!(!entry.name.contains(&0));
+                    assert_eq!(entry.oid.format(), format);
+                }
+                let mut quoted = Vec::new();
+                tree.format_pretty(true, &mut quoted).unwrap();
+                assert_eq!(
+                    quoted.iter().filter(|&&b| b == b'\n').count(),
+                    tree.entries().len()
+                );
+                assert!(
+                    quoted
+                        .iter()
+                        .all(|&b| (0x20..=0x7e).contains(&b) || b == b'\t' || b == b'\n')
+                );
+
+                let mut unquoted = Vec::new();
+                tree.format_pretty(false, &mut unquoted).unwrap();
+                assert_eq!(
+                    unquoted.iter().filter(|&&b| b == b'\n').count(),
+                    tree.entries().len()
+                );
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+fn check_identity(ident: &Identity<'_>) {
+    assert!(!ident.name.contains(&b'\n'));
+    assert!(!ident.name.contains(&b'<'));
+    assert!(!ident.name.contains(&b'>'));
+    assert!(!ident.email.contains(&b'\n'));
+    assert!(!ident.email.contains(&b'<'));
+    assert!(!ident.email.contains(&b'>'));
+    assert_eq!(ident.tz_offset.len(), 5);
+    assert!(matches!(ident.tz_offset[0], b'+' | b'-'));
+    assert!(ident.tz_offset[1..].iter().all(u8::is_ascii_digit));
+}
+
+/// Git commit objects in both SHA-1 and SHA-256: any bytes parse or yield an
+/// error with a message, and parsed commits preserve format-matching OIDs and
+/// well-formed author/committer identities.
+pub fn object_commit(data: &[u8]) {
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match Commit::parse(format, data) {
+            Ok(commit) => {
+                assert_eq!(commit.tree.format(), format);
+                assert!(commit.parents.iter().all(|p| p.format() == format));
+                check_identity(&commit.author);
+                check_identity(&commit.committer);
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git annotated tag objects in both SHA-1 and SHA-256: any bytes parse or
+/// yield an error with a message, and parsed tags preserve format-matching
+/// OIDs, non-empty newline-free tag names, and well-formed optional tagger
+/// identities.
+pub fn object_tag(data: &[u8]) {
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match Tag::parse(format, data) {
+            Ok(tag) => {
+                assert_eq!(tag.object.format(), format);
+                assert!(!tag.name.is_empty());
+                assert!(!tag.name.contains(&b'\n'));
+                if let Some(tagger) = &tag.tagger {
+                    check_identity(tagger);
+                }
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}

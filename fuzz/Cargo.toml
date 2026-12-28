@@ -18,6 +18,7 @@ path = "src/lib.rs"
 [dependencies]
 grft-config = { version = "0.2.0", path = "../crates/grft-config" }
 grft-hash = { version = "0.2.0", path = "../crates/grft-hash" }
+grft-object = { version = "0.2.0", path = "../crates/grft-object" }
 grft-repo = { version = "0.2.0", path = "../crates/grft-repo" }
 libfuzzer-sys = "0.4.13"
 
@@ -73,6 +74,27 @@ bench = false
 [[bin]]
 name = "wildmatch"
 path = "fuzz_targets/wildmatch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "object_tree"
+path = "fuzz_targets/object_tree.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "object_commit"
+path = "fuzz_targets/object_commit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "object_tag"
+path = "fuzz_targets/object_tag.rs"
 test = false
 doc = false
 bench = false

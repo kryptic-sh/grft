@@ -1,0 +1,12 @@
+tree de293712e22bc5439c1236c91ca866f654ae4b31
+parent e162fc081c03f6f18a3b0fd9915006b89ff6c9e4
+parent e162fc081c03f6f18a3b0fd9915006b89ff6c9e4
+author A U Thor <author@example.com> 1700000200 +0200
+committer C O Mitter <committer@example.com> 1700000200 +0200
+encoding UTF-8
+gpgsig -----BEGIN PGP SIGNATURE-----
+ 
+ iQIzBAABCAAdFiEE
+ -----END PGP SIGNATURE-----
+
+Merge commit

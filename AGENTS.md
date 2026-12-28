@@ -149,8 +149,9 @@ through `PATH` or the working directory:
 - grft's own variables start `GRFT_`. The oracle's `GIT_BIN` and
   `ORACLE_REQUIRE_GIT` do not, and keep their names until changed anyway.
 - Layout: `apps/grft` (the binary); `crates/grft-command` (git's commands),
-  `grft-core` (the facade), `grft-config`, `grft-hash`, `grft-repo` and
-  `grft-compat-oracle`; `fuzz/`. See "Repo layout" in `CONTRIBUTING.md`.
+  `grft-core` (the facade), `grft-config`, `grft-hash`, `grft-object`,
+  `grft-repo` and `grft-compat-oracle`; `fuzz/`. See "Repo layout" in
+  `CONTRIBUTING.md`.
 - CI also runs these, with `RUSTFLAGS='-D warnings'`, and the smoke and
   ownership steps in `ci.yml`:
   - `cargo build --workspace --locked --all-features`

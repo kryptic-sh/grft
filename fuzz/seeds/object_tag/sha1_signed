@@ -1,0 +1,6 @@
+object e162fc081c03f6f18a3b0fd9915006b89ff6c9e4
+type commit
+tag v1.0
+tagger T A Gger <tagger@example.com> 1700000300 +0000
+
+Release v1.0
