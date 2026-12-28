@@ -19,6 +19,7 @@ path = "src/lib.rs"
 grft-config = { version = "0.2.0", path = "../crates/grft-config" }
 grft-hash = { version = "0.2.0", path = "../crates/grft-hash" }
 grft-object = { version = "0.2.0", path = "../crates/grft-object" }
+grft-odb = { version = "0.2.0", path = "../crates/grft-odb" }
 grft-repo = { version = "0.2.0", path = "../crates/grft-repo" }
 libfuzzer-sys = "0.4.13"
 
@@ -95,6 +96,13 @@ bench = false
 [[bin]]
 name = "object_tag"
 path = "fuzz_targets/object_tag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "loose_object"
+path = "fuzz_targets/loose_object.rs"
 test = false
 doc = false
 bench = false

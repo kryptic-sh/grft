@@ -13,6 +13,8 @@ pub use grft_config as config;
 pub use grft_hash as hash;
 /// Parsing and formatting git objects: the [`grft_object`] crate.
 pub use grft_object as object;
+/// Reading git objects from the object database: the [`grft_odb`] crate.
+pub use grft_odb as odb;
 /// Finding and opening a repository: the [`grft_repo`] crate.
 pub use grft_repo as repo;
 

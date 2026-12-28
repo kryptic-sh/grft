@@ -1,0 +1,312 @@
+//! Filesystem loose object store.
+
+use std::fs::File;
+use std::io;
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+use grft_hash::{
+    ObjectFormat,
+    ObjectId,
+};
+
+use crate::{
+    DEFAULT_OBJECT_MAX_BYTES,
+    ObjectHeader,
+    OdbError,
+    RawObject,
+    decode_loose_header,
+    decode_loose_object,
+};
+
+/// A git object database rooted at an `objects` directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Odb {
+    objects_dir: PathBuf,
+    format: ObjectFormat,
+    max_object_bytes: usize,
+}
+
+impl Odb {
+    /// Opens an object database at `objects_dir` using `format` and
+    /// [`DEFAULT_OBJECT_MAX_BYTES`].
+    pub fn open(objects_dir: impl Into<PathBuf>, format: ObjectFormat) -> Self {
+        Self {
+            objects_dir: objects_dir.into(),
+            format,
+            max_object_bytes: DEFAULT_OBJECT_MAX_BYTES,
+        }
+    }
+
+    /// Sets the maximum uncompressed object payload size accepted by
+    /// [`Self::read_object`].
+    pub const fn with_max_object_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_object_bytes = max_bytes;
+        self
+    }
+
+    /// The `objects` directory backing this store.
+    pub fn objects_dir(&self) -> &Path {
+        &self.objects_dir
+    }
+
+    /// The object hash format used by this store.
+    pub const fn format(&self) -> ObjectFormat {
+        self.format
+    }
+
+    /// The maximum uncompressed object payload size accepted by
+    /// [`Self::read_object`].
+    pub const fn max_object_bytes(&self) -> usize {
+        self.max_object_bytes
+    }
+
+    /// Returns the loose object file path (`<objects_dir>/<xx>/<rest>`) for `oid`.
+    pub fn loose_path(&self, oid: &ObjectId) -> PathBuf {
+        let hex = oid.to_string();
+        let (fanout, rest) = hex.split_at(2);
+        self.objects_dir.join(fanout).join(rest)
+    }
+
+    /// Reads and decodes only the loose object header for `oid`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
+    /// [`OdbError::NotFound`] if the loose object file does not exist, or an
+    /// [`OdbError`] describing any I/O, decompression, or header error.
+    pub fn read_header(&self, oid: &ObjectId) -> Result<ObjectHeader, OdbError> {
+        let file = self.open_loose_file(oid)?;
+        decode_loose_header(file)
+    }
+
+    /// Reads, decompresses, and hash-verifies the loose object for `oid`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
+    /// [`OdbError::NotFound`] if the loose object file does not exist,
+    /// [`OdbError::TooLarge`] if the declared size exceeds
+    /// [`Self::max_object_bytes()`], [`OdbError::HashMismatch`] if the decoded
+    /// content hashes to a different ID than `oid`, or an [`OdbError`]
+    /// describing any I/O, decompression, or format error.
+    pub fn read_object(&self, oid: &ObjectId) -> Result<RawObject, OdbError> {
+        let file = self.open_loose_file(oid)?;
+        let (actual, object) = decode_loose_object(self.format, file, self.max_object_bytes)?;
+        if actual != *oid {
+            return Err(OdbError::HashMismatch {
+                expected: *oid,
+                actual,
+            });
+        }
+        Ok(object)
+    }
+
+    fn open_loose_file(&self, oid: &ObjectId) -> Result<File, OdbError> {
+        if oid.format() != self.format {
+            return Err(OdbError::FormatMismatch {
+                expected: self.format,
+                actual: oid.format(),
+            });
+        }
+        let path = self.loose_path(oid);
+        File::open(&path).map_err(|err| {
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) {
+                OdbError::NotFound(*oid)
+            } else {
+                OdbError::Io(err)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use grft_hash::{
+        ObjectFormat,
+        ObjectId,
+    };
+    use grft_object::ObjectType;
+
+    use super::Odb;
+    use crate::{
+        DEFAULT_OBJECT_MAX_BYTES,
+        ObjectHeader,
+        OdbError,
+        RawObject,
+    };
+
+    fn write_loose_bytes(odb: &Odb, oid: &ObjectId, zlib_bytes: &[u8]) {
+        let path = odb.loose_path(oid);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, zlib_bytes).unwrap();
+    }
+
+    fn compress(raw: &[u8]) -> Vec<u8> {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(raw).unwrap();
+        enc.finish().unwrap()
+    }
+
+    // Genuine git 2.56.1 loose object bytes for `hello\n` blob, tree, commit, tag.
+    const SHA1_BLOB_ZLIB: &[u8] =
+        b"\x78\x01\x4b\xca\xc9\x4f\x52\x30\x63\xc8\x48\xcd\xc9\xc9\xe7\x02\x00\x1d\xc5\x04\x14";
+    const SHA1_TREE_ZLIB: &[u8] = b"\x78\x01\x2b\x29\x4a\x4d\x55\x30\x36\x67\x30\x34\x30\x30\x33\x31\x51\xc8\x48\xcd\xc9\xc9\xd7\x2b\xa9\x28\x61\x38\xc7\x68\xa6\xca\xcc\xbd\xe2\xf6\x4a\xb6\xef\x61\xd3\xea\xe7\xcd\x59\x3c\xc5\xcd\x0b\x00\x3e\x89\x0f\xf9";
+    const SHA1_COMMIT_ZLIB: &[u8] = b"\x78\x01\x4b\xce\xcf\xcd\xcd\x2c\x51\x30\x34\xb3\x60\x28\x29\x4a\x4d\x55\x48\x4c\x4c\xb4\x34\x4b\x4e\x4d\x31\x4a\xb1\x4c\x34\x4c\xb6\x48\x35\x37\x4a\x36\x35\x4b\x32\x32\x35\x4e\x34\x48\x35\x4a\x4b\x35\xb7\x30\xb6\x34\x4e\x4b\x4d\x32\xe7\x4a\x2c\x2d\xc9\xc8\x2f\x52\x70\x54\x08\x55\x08\x01\x31\x6c\x20\x02\x0e\xa9\x15\x89\xb9\x05\x39\xa9\x7a\xc9\xf9\xb9\x76\x0a\x86\xe6\x06\x50\xa0\xa0\x0d\x62\x70\x01\x45\x81\xd6\x95\xa4\x16\x29\x38\x2b\xf8\x2b\xf8\x42\x98\x36\x70\x51\x02\xba\xb9\x32\xf3\x32\x4b\xb8\x00\x68\x3f\x36\x0a";
+    const SHA1_TAG_ZLIB: &[u8] = b"\x78\x01\x2d\x8c\xc1\x0a\xc2\x30\x10\x44\x3d\xe7\x2b\xf6\x2e\xc8\x6e\xb2\x62\x05\x11\xa1\x67\xf1\x1b\x92\xcd\xa6\x54\x0c\x2d\xb2\x14\xfb\xf7\xa6\xe8\x5c\xe6\x31\xcc\x8c\xc5\x01\x28\xf0\x6e\x4a\x4f\x15\x03\xe4\xa0\x1e\x3d\x91\xf8\x72\xce\x5c\x58\x30\xa6\x22\x19\x63\xe6\x8e\x90\x8e\x29\x77\x81\xbc\x77\xb6\xce\x0a\x32\xd5\x3a\x9a\xb3\xf6\xb1\xd0\x66\x83\xbe\xa1\x87\x07\xdc\x47\xb3\x86\x97\x5f\xa1\xe1\x4d\x3f\xb1\xce\x2f\x3d\xb4\xe4\x0a\x74\xc2\xbf\x60\xbf\x81\x73\x0b\x41\x9b\xbb\x2f\xe2\x6f\x29\xfd";
+
+    const SHA256_TREE_ZLIB: &[u8] = b"\x78\x01\x01\x39\x00\xc6\xff\x74\x72\x65\x65\x20\x34\x39\x00\x31\x30\x30\x36\x34\x34\x20\x68\x65\x6c\x6c\x6f\x2e\x74\x78\x74\x00\x2c\xf8\xd8\x3d\x9e\xe2\x95\x43\xb3\x4a\x87\x72\x74\x21\xfd\xec\xb7\xe3\xf3\xa1\x83\xd3\x37\x63\x90\x25\xde\x57\x6d\xb9\xeb\xb4\x72\x95\x1a\x01";
+
+    #[test]
+    fn reads_genuine_git_loose_objects_in_both_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let sha1_odb = Odb::open(dir.path().join("sha1"), ObjectFormat::Sha1);
+        assert_eq!(sha1_odb.objects_dir(), dir.path().join("sha1"));
+        assert_eq!(sha1_odb.format(), ObjectFormat::Sha1);
+        assert_eq!(sha1_odb.max_object_bytes(), DEFAULT_OBJECT_MAX_BYTES);
+
+        let sha1_cases: &[(&str, ObjectType, &[u8])] = &[
+            (
+                "ce013625030ba8dba906f756967f9e9ca394464a",
+                ObjectType::Blob,
+                SHA1_BLOB_ZLIB,
+            ),
+            (
+                "aaa96ced2d9a1c8e72c56b253a0e2fe78393feb7",
+                ObjectType::Tree,
+                SHA1_TREE_ZLIB,
+            ),
+            (
+                "043e20211c2f9d4f4c0abfcd0ad481015bd83122",
+                ObjectType::Commit,
+                SHA1_COMMIT_ZLIB,
+            ),
+            (
+                "e80a9424f497fa07a4fcb46300413f59b1b01575",
+                ObjectType::Tag,
+                SHA1_TAG_ZLIB,
+            ),
+        ];
+
+        for (hex, expected_kind, zlib_bytes) in sha1_cases {
+            let oid = ObjectId::from_hex(ObjectFormat::Sha1, hex.as_bytes()).unwrap();
+            write_loose_bytes(&sha1_odb, &oid, zlib_bytes);
+            let header = sha1_odb.read_header(&oid).unwrap();
+            assert_eq!(header.kind, *expected_kind);
+            let obj = sha1_odb.read_object(&oid).unwrap();
+            assert_eq!(obj.kind, *expected_kind);
+            assert_eq!(obj.data.len() as u64, header.size);
+        }
+
+        let sha256_odb = Odb::open(dir.path().join("sha256"), ObjectFormat::Sha256);
+        let sha256_blob_oid = ObjectId::from_hex(
+            ObjectFormat::Sha256,
+            b"2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+        )
+        .unwrap();
+        write_loose_bytes(&sha256_odb, &sha256_blob_oid, SHA1_BLOB_ZLIB);
+        assert_eq!(
+            sha256_odb.read_object(&sha256_blob_oid).unwrap(),
+            RawObject {
+                kind: ObjectType::Blob,
+                data: b"hello\n".to_vec(),
+            }
+        );
+
+        let sha256_tree_oid = ObjectId::from_hex(
+            ObjectFormat::Sha256,
+            b"c7187e8fdb691b3a692e5f3f0bbcb6359e5046285225f18f9773d4fe54268c55",
+        )
+        .unwrap();
+        write_loose_bytes(&sha256_odb, &sha256_tree_oid, SHA256_TREE_ZLIB);
+        assert_eq!(
+            sha256_odb.read_header(&sha256_tree_oid).unwrap(),
+            ObjectHeader {
+                kind: ObjectType::Tree,
+                size: 49,
+            }
+        );
+        let tree_obj = sha256_odb.read_object(&sha256_tree_oid).unwrap();
+        assert_eq!(tree_obj.kind, ObjectType::Tree);
+        assert_eq!(tree_obj.data.len(), 49);
+    }
+
+    #[test]
+    fn missing_format_mismatch_hash_mismatch_and_size_limit_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let odb = Odb::open(dir.path(), ObjectFormat::Sha1);
+
+        let sha1_oid = ObjectId::from_hex(
+            ObjectFormat::Sha1,
+            b"ce013625030ba8dba906f756967f9e9ca394464a",
+        )
+        .unwrap();
+        assert!(matches!(
+            odb.read_header(&sha1_oid),
+            Err(OdbError::NotFound(id)) if id == sha1_oid
+        ));
+        assert!(matches!(
+            odb.read_object(&sha1_oid),
+            Err(OdbError::NotFound(id)) if id == sha1_oid
+        ));
+
+        let sha256_oid = ObjectId::from_hex(
+            ObjectFormat::Sha256,
+            b"2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+        )
+        .unwrap();
+        assert!(matches!(
+            odb.read_header(&sha256_oid),
+            Err(OdbError::FormatMismatch {
+                expected: ObjectFormat::Sha1,
+                actual: ObjectFormat::Sha256,
+            })
+        ));
+        assert!(matches!(
+            odb.read_object(&sha256_oid),
+            Err(OdbError::FormatMismatch {
+                expected: ObjectFormat::Sha1,
+                actual: ObjectFormat::Sha256,
+            })
+        ));
+
+        // Write `hello\n` under a wrong OID path -> HashMismatch on read_object.
+        let wrong_oid = ObjectId::from_hex(
+            ObjectFormat::Sha1,
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        .unwrap();
+        write_loose_bytes(&odb, &wrong_oid, &compress(b"blob 6\0hello\n"));
+        assert!(matches!(
+            odb.read_object(&wrong_oid),
+            Err(OdbError::HashMismatch { expected, actual })
+                if expected == wrong_oid && actual == sha1_oid
+        ));
+
+        // Respect configured max_object_bytes.
+        write_loose_bytes(&odb, &sha1_oid, SHA1_BLOB_ZLIB);
+        let limited = Odb::open(dir.path(), ObjectFormat::Sha1).with_max_object_bytes(5);
+        assert!(matches!(
+            limited.read_object(&sha1_oid),
+            Err(OdbError::TooLarge { size: 6, max: 5 })
+        ));
+        // read_header still succeeds on objects larger than max_object_bytes.
+        assert_eq!(
+            limited.read_header(&sha1_oid).unwrap(),
+            ObjectHeader {
+                kind: ObjectType::Blob,
+                size: 6,
+            }
+        );
+    }
+}

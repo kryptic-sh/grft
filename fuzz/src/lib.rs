@@ -30,6 +30,11 @@ use grft_object::{
     Tag,
     Tree,
 };
+use grft_odb::{
+    OdbError,
+    decode_loose_header,
+    decode_loose_object,
+};
 use grft_repo::gitfile::{
     GitfileSyntax,
     parse_commondir,
@@ -64,6 +69,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("object_tree", object_tree),
     ("object_commit", object_commit),
     ("object_tag", object_tag),
+    ("loose_object", loose_object),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -567,6 +573,44 @@ pub fn object_tag(data: &[u8]) {
                 if let Some(tagger) = &tag.tagger {
                     check_identity(tagger);
                 }
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Cap uncompressed loose-object reads during fuzzing so zlib bombs cannot OOM.
+const LOOSE_OBJECT_FUZZ_MAX_BYTES: usize = 256 * 1024;
+
+/// Loose git objects in both SHA-1 and SHA-256: any bytes decode cleanly or
+/// yield a formatted error, header decoding agrees with full object decoding,
+/// and decoded objects re-hash to the returned object ID.
+pub fn loose_object(data: &[u8]) {
+    let header_res = decode_loose_header(data);
+    if let Err(err) = &header_res {
+        let _ = err.to_string();
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match decode_loose_object(format, data, LOOSE_OBJECT_FUZZ_MAX_BYTES) {
+            Ok((oid, obj)) => {
+                assert_eq!(oid.format(), format);
+                let header = header_res
+                    .as_ref()
+                    .expect("decode_loose_object succeeded when decode_loose_header failed");
+                assert_eq!(obj.kind, header.kind);
+                assert_eq!(obj.data.len() as u64, header.size);
+                assert!(obj.data.len() <= LOOSE_OBJECT_FUZZ_MAX_BYTES);
+                if let Ok(rehashed) = grft_object::hash_object(format, obj.kind, &obj.data) {
+                    assert_eq!(oid, rehashed);
+                }
+            }
+            Err(OdbError::TooLarge { size, max }) => {
+                assert_eq!(max, LOOSE_OBJECT_FUZZ_MAX_BYTES);
+                assert!(size > LOOSE_OBJECT_FUZZ_MAX_BYTES as u64);
+                assert_eq!(header_res.as_ref().ok().map(|h| h.size), Some(size));
             }
             Err(err) => {
                 let _ = err.to_string();

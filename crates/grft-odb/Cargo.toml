@@ -1,0 +1,24 @@
+[package]
+name = "grft-odb"
+description = "Git object database reading (loose objects) for grft."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "object", "odb", "zlib"]
+categories = ["development-tools", "parser-implementations"]
+
+[dependencies]
+flate2.workspace = true
+grft-hash.workspace = true
+grft-object.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

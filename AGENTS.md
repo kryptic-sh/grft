@@ -150,7 +150,7 @@ through `PATH` or the working directory:
   `ORACLE_REQUIRE_GIT` do not, and keep their names until changed anyway.
 - Layout: `apps/grft` (the binary); `crates/grft-command` (git's commands),
   `grft-core` (the facade), `grft-config`, `grft-hash`, `grft-object`,
-  `grft-repo` and `grft-compat-oracle`; `fuzz/`. See "Repo layout" in
+  `grft-odb`, `grft-repo` and `grft-compat-oracle`; `fuzz/`. See "Repo layout" in
   `CONTRIBUTING.md`.
 - CI also runs these, with `RUSTFLAGS='-D warnings'`, and the smoke and
   ownership steps in `ci.yml`:

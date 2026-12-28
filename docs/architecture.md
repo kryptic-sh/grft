@@ -21,14 +21,13 @@ there are now are in [CONTRIBUTING.md](../CONTRIBUTING.md) "Repo layout". The
 seams still expected from git's own structure, in the order the
 [plans](plan/README.md) reach them:
 
-| Crate (expected) | Owns                                                           |
-| ---------------- | -------------------------------------------------------------- |
-| `grft-odb`       | The object database: loose objects, packs, indexes, alternates |
-| `grft-refs`      | Loose refs, packed-refs, reftable, reflogs, symrefs            |
-| `grft-revision`  | Revision syntax (`gitrevisions`) and history walking           |
-| `grft-index`     | The index file and its extensions                              |
-| `grft-diff`      | Tree and blob diffs, diff output formats                       |
-| `grft-protocol`  | Pack protocol v0/v1/v2 and its transports                      |
+| Crate (expected) | Owns                                                |
+| ---------------- | --------------------------------------------------- |
+| `grft-refs`      | Loose refs, packed-refs, reftable, reflogs, symrefs |
+| `grft-revision`  | Revision syntax (`gitrevisions`) and history walking |
+| `grft-index`     | The index file and its extensions                   |
+| `grft-diff`      | Tree and blob diffs, diff output formats            |
+| `grft-protocol`  | Pack protocol v0/v1/v2 and its transports           |
 
 A crate is split out when its code exists and has a name, never ahead of it.
 `grft-core` remains the facade that re-exports the split library crates, so a

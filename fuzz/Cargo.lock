@@ -71,6 +71,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "flate2"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
+dependencies = [
+ "zlib-rs",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -105,6 +114,7 @@ dependencies = [
  "grft-config",
  "grft-hash",
  "grft-object",
+ "grft-odb",
  "grft-repo",
  "libfuzzer-sys",
 ]
@@ -123,6 +133,16 @@ name = "grft-object"
 version = "0.2.0"
 dependencies = [
  "grft-hash",
+ "thiserror",
+]
+
+[[package]]
+name = "grft-odb"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "grft-hash",
+ "grft-object",
  "thiserror",
 ]
 
@@ -288,3 +308,9 @@ checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
 ]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
