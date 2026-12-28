@@ -11,10 +11,6 @@ deletes its file and its line.
 - [Say when the refactor starts, and whether `ci.yml` is split](refactor-plan-decisions.md)
 - [Decide whether to make `CI result` a required check](require-ci-result-check.md)
 
-## Next
-
-- [Review read path slices 1 to 3](read-path-reviews-owed.md)
-
 ## Compatibility with git
 
 - [Config error messages are not byte-exact](config-error-bytes.md)

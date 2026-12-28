@@ -103,9 +103,9 @@ pub fn exec_path() -> Result<Vec<u8>, ExecPathError> {
 
 /// [`exec_path`] in `env` rather than the process environment: the
 /// variables are read from it, the git it runs gets exactly its variables
-/// and nothing else but two that keep it from reading config files
-/// (grft has read them already, as git does), and what that git writes to
-/// stderr goes to `stderr`.
+/// and nothing else but [`GRFT_FINDING_EXEC_PATH`] and the two that keep
+/// it from reading config files (grft has read them already, as git
+/// does), and what that git writes to stderr goes to `stderr`.
 /// That git runs in `env`'s working directory, or, when that cannot be
 /// read, in the directory it is installed in.
 ///
@@ -180,8 +180,7 @@ pub(crate) fn run_git(
         .env_clear()
         .envs(vars)
         .env(GRFT_FINDING_EXEC_PATH, "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped());
+        .stdin(Stdio::null());
     // The query reads no directory, but a child runs somewhere, and never
     // in grft's own process directory by default: in `env`'s, else (when
     // it cannot be read) in the one git is installed in.
@@ -413,6 +412,45 @@ mod tests {
         let env = env_of(&[(GRFT_GIT, &git.into())]);
         let got = resolve(&env, || Ok(grft), &mut io::sink()).unwrap();
         assert_eq!(got, b"/home=unset");
+    }
+
+    /// Caller-supplied `GIT_CONFIG_NOSYSTEM` and `GIT_CONFIG_GLOBAL` are
+    /// overridden by `NO_CONFIG_FILES`.
+    #[cfg(unix)]
+    #[test]
+    fn resolve_overrides_caller_config_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let grft = fake_grft(dir.path());
+        let git = script(
+            dir.path(),
+            r#"printf '%s|%s\n' "${GIT_CONFIG_NOSYSTEM-unset}" "${GIT_CONFIG_GLOBAL-unset}""#,
+        );
+        let got = resolve_with(
+            &[
+                (GRFT_GIT, &git.into()),
+                ("GIT_CONFIG_NOSYSTEM", &"0".into()),
+                ("GIT_CONFIG_GLOBAL", &"/etc/gitconfig".into()),
+            ],
+            &grft,
+        )
+        .unwrap();
+        assert_eq!(got, b"1|");
+    }
+
+    /// When `env.cwd()` cannot be read, `run_git` runs git in `git.parent()`.
+    #[cfg(unix)]
+    #[test]
+    fn run_git_falls_back_to_git_parent_when_cwd_is_err() {
+        let dir = tempfile::tempdir().unwrap();
+        let bindir = dir.path().join("bin");
+        fs::create_dir(&bindir).unwrap();
+        let git = script(&bindir, "pwd");
+        let env = Environment::new([], Err(io::Error::other("unreadable cwd")));
+        let got = run_git(&git, &[], [], &env, &mut io::sink()).unwrap();
+        assert_eq!(
+            fs::canonicalize(Path::new(std::str::from_utf8(&got).unwrap())).unwrap(),
+            fs::canonicalize(&bindir).unwrap()
+        );
     }
 
     #[test]

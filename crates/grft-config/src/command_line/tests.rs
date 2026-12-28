@@ -157,13 +157,24 @@ fn git_config_count_as_git_reads_it() {
         ("99999999999999999999", many()),
         ("18446744073709551615", many()),
         ("18446744073709551616", many()),
-        // 64-bit `unsigned long` here; on Windows 32 bits, where these two
-        // are the other way round (strtoul's arithmetic, not seen on git).
-        #[cfg(not(windows))]
-        ("-18446744073709551615", ok()),
-        #[cfg(windows)]
-        ("-4294967295", ok()),
-        #[cfg(windows)]
+        // 64-bit `unsigned long` on LP64 Unix, 32-bit on Windows (LLP64) and
+        // 32-bit Unix (ILP32), where `strtoul` wraps at 2^32 instead of 2^64.
+        (
+            "-18446744073709551615",
+            if std::ffi::c_ulong::BITS == 32 {
+                many()
+            } else {
+                ok()
+            },
+        ),
+        (
+            "-4294967295",
+            if std::ffi::c_ulong::BITS == 32 {
+                ok()
+            } else {
+                many()
+            },
+        ),
         ("4294967296", many()),
         ("-18446744073709551616", many()),
         ("-99999999999999999999", many()),

@@ -623,7 +623,7 @@ jobs:
       #   all its tests included, so the check is on the tests counted as
       #   passed, failed, broken or fixed, summed over every script.
       - name: Summarize
-        if: always()
+        if: ${{ !cancelled() && env.GIT_SRC != '' }}
         run: |
           cd "$GIT_SRC/t"
           shopt -s nullglob

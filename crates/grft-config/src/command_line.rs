@@ -49,8 +49,10 @@ pub enum CommandLineError {
     /// reads as a number just as far above it).
     #[error("too many entries in GIT_CONFIG_COUNT")]
     TooMany,
+    /// A `GIT_CONFIG_KEY_<n>` below `GIT_CONFIG_COUNT` that is unset.
     #[error("missing config key GIT_CONFIG_KEY_{0}")]
     MissingKey(u64),
+    /// A `GIT_CONFIG_VALUE_<n>` below `GIT_CONFIG_COUNT` that is unset.
     #[error("missing config value GIT_CONFIG_VALUE_{0}")]
     MissingValue(u64),
 }
@@ -153,18 +155,20 @@ fn parse_count(value: &[u8]) -> Result<u64, CommandLineError> {
     }
     // strtoul gives its largest number for one that does not fit, sign or
     // not, which is too many either way. Its `unsigned long` is 32 bits on
-    // Windows (LLP64), where a `-` counts down from 2^32.
+    // Windows (LLP64) and 32-bit Unix (ILP32), where `-` counts down from
+    // 2^32.
+    let is_32 = std::ffi::c_ulong::BITS == 32;
     let Some(n) = digits
         .iter()
         .try_fold(0u64, |n, &d| {
             n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
         })
-        .filter(|&n| !cfg!(windows) || u32::try_from(n).is_ok())
+        .filter(|&n| !is_32 || u32::try_from(n).is_ok())
     else {
         return Err(CommandLineError::TooMany);
     };
     let n = match (negative, u32::try_from(n)) {
-        (true, Ok(n32)) if cfg!(windows) => u64::from(n32.wrapping_neg()),
+        (true, Ok(n32)) if is_32 => u64::from(n32.wrapping_neg()),
         (true, _) => n.wrapping_neg(),
         (false, _) => n,
     };

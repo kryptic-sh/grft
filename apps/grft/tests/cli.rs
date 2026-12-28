@@ -139,6 +139,7 @@ fn exec_path_without_a_git_is_fatal() {
         .arg("--exec-path")
         .env_remove("GIT_EXEC_PATH")
         .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GRFT_GIT", "git")
         .output()
         .unwrap();
@@ -157,6 +158,7 @@ fn exec_path_through_grft_itself_is_fatal() {
         .arg("--exec-path")
         .env_remove("GIT_EXEC_PATH")
         .env_remove("GRFT_FINDING_EXEC_PATH")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GRFT_GIT", grft)
         .output()
         .unwrap();

@@ -220,9 +220,10 @@ pub fn wildmatch(pattern: &[u8], text: &[u8], flags: Flags) -> bool {
     // text's, whatever the pattern.
     let n = text.len();
     let mut row = vec![false; n + 1];
+    let mut next = vec![false; n + 1];
     row[0] = true;
     for token in &tokens {
-        let mut next = vec![false; n + 1];
+        next.fill(false);
         match token {
             Token::Star => {
                 for t in 0..=n {
@@ -259,7 +260,7 @@ pub fn wildmatch(pattern: &[u8], text: &[u8], flags: Flags) -> bool {
                 }
             }
         }
-        row = next;
+        std::mem::swap(&mut row, &mut next);
     }
     row[n]
 }

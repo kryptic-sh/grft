@@ -103,10 +103,8 @@ impl Sandbox {
         let mut command = Command::new(program);
         command.args(args).current_dir(self.work());
         for (key, _) in std::env::vars_os() {
-            if key
-                .to_str()
-                .is_some_and(|key| key.starts_with("GIT_") || key.starts_with("GRFT_"))
-            {
+            let bytes = key.as_encoded_bytes();
+            if has_env_prefix(bytes, b"GIT_") || has_env_prefix(bytes, b"GRFT_") {
                 command.env_remove(key);
             }
         }
@@ -146,6 +144,17 @@ impl Sandbox {
     pub fn expand(&self, value: &str) -> String {
         value.replace("{work}", &self.work().display().to_string())
     }
+}
+
+/// Whether `name` begins with `prefix`, matching ASCII case-insensitively on
+/// Windows and byte-for-byte elsewhere.
+fn has_env_prefix(name: &[u8], prefix: &[u8]) -> bool {
+    name.len() >= prefix.len()
+        && if cfg!(windows) {
+            name[..prefix.len()].eq_ignore_ascii_case(prefix)
+        } else {
+            &name[..prefix.len()] == prefix
+        }
 }
 
 /// Copy the tree at `from` to `to`, which must not exist: directories,

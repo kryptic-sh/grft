@@ -348,9 +348,6 @@ workflow YAML itself, and, at a tag, the publish jobs.
   slice 6 (`cat-file`) adds to `grft-command`'s dispatch: plan slice 6 first.
   Its slice 8 (refs) takes `head.rs`: plan slice 1 first. Its slice 9 grows
   `rev_parse` and its slice 11 grows config: plan slices 2 and 17 first.
-- **[Reviews owed on read path slices 1 to 3](../backlog/read-path-reviews-owed.md)**
-  cover `exec_path.rs`, `grft-hash` and `grft-config`. Do them before plan
-  slices 8 and 17.
 - **Behaviour fixes in the backlog** stay apart.
   [The config name cut at a NUL](../backlog/config-name-cut-at-nul.md) is in
   `Reader::finish`: after slice 2.

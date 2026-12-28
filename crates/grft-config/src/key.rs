@@ -9,6 +9,7 @@ use crate::Lossy;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum KeyError {
+    /// An empty key.
     #[error("empty config key")]
     Empty,
     /// No dot, or the only dots at the very start.
