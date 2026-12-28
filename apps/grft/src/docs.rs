@@ -168,7 +168,24 @@ fn command() -> Command {
             .long(MAN_DIR),
         )
         .subcommand(Command::new("version").about("Print the version"))
+        .subcommand(cat_file())
         .subcommand(rev_parse())
+}
+
+fn cat_file() -> Command {
+    Command::new("cat-file")
+        .about("Provide contents or details of repository objects")
+        .arg(short_flag("e", 'e', "Check if <object> exists"))
+        .arg(short_flag("p", 'p', "Pretty-print <object> content"))
+        .arg(short_flag("t", 't', "Show object type"))
+        .arg(short_flag("s", 's', "Show object size"))
+}
+
+fn short_flag(id: &'static str, short: char, help: &'static str) -> Arg {
+    Arg::new(id)
+        .short(short)
+        .help(help)
+        .action(ArgAction::SetTrue)
 }
 
 fn rev_parse() -> Command {

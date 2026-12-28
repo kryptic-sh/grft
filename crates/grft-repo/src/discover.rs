@@ -71,6 +71,7 @@ use crate::settings::{
     ConfigFile,
     Reader,
     SettingError,
+    Settings,
 };
 use crate::user::OwnerContext;
 
@@ -523,6 +524,7 @@ pub struct Repository {
     work_tree: Option<Vec<u8>>,
     prefix: Option<Vec<u8>>,
     bare_config: Option<bool>,
+    quote_path: bool,
     format: Format,
     shallow_file: Option<Vec<u8>>,
 }
@@ -603,6 +605,11 @@ impl Repository {
     /// or `None` when nothing says (which git reads as bare).
     pub const fn bare_config(&self) -> Option<bool> {
         self.bare_config
+    }
+
+    /// Whether `core.quotePath` is enabled (git's default is `true`).
+    pub const fn quote_path(&self) -> bool {
+        self.quote_path
     }
 
     /// The repository format read from its config.
@@ -860,7 +867,7 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
     } else {
         git_dir.clone()
     };
-    let bare = read_settings(
+    let settings = read_settings(
         &cwd,
         &common_dir,
         &git_dir,
@@ -878,7 +885,8 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
         common_dir,
         work_tree,
         prefix,
-        bare_config: bare.or_else(|| opts.force_bare.then_some(true)),
+        bare_config: settings.bare.or_else(|| opts.force_bare.then_some(true)),
+        quote_path: settings.quote_path,
         format,
         shallow_file: opts.shallow_file.clone(),
     })
@@ -1120,7 +1128,7 @@ fn read_settings(
     format: &Format,
     opts: &Options,
     warnings: &mut Vec<Warning>,
-) -> Result<Option<bool>, DiscoverError> {
+) -> Result<Settings, DiscoverError> {
     let name = |dir: &[u8], file: &[u8]| {
         if dir == b"." {
             file.to_vec()

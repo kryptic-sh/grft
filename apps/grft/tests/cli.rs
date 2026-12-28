@@ -242,6 +242,7 @@ fn completions_print_a_script_for_every_shell() {
         assert!(out.status.success(), "{shell}");
         assert!(out.stderr.is_empty(), "{shell}");
         let script = String::from_utf8(out.stdout).unwrap();
+        assert!(script.contains("cat-file"), "{shell}: {script}");
         assert!(script.contains("rev-parse"), "{shell}: {script}");
     }
 }
@@ -263,6 +264,7 @@ fn man_dir_writes_the_pages_and_says_nothing() {
     assert!(out.status.success());
     assert!(out.stdout.is_empty());
     assert!(out.stderr.is_empty());
+    assert!(dir.path().join("grft-cat-file.1").is_file());
     assert!(dir.path().join("grft-rev-parse.1").is_file());
 }
 

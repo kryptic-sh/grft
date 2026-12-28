@@ -460,6 +460,22 @@ fn kind_of(name: &[u8]) -> Option<Kind> {
         .map(|&(_, kind)| kind)
 }
 
+/// Values read from the repository's config during setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Settings {
+    pub bare: Option<bool>,
+    pub quote_path: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            bare: None,
+            quote_path: true,
+        }
+    }
+}
+
 /// The config git reads after setup, in two passes as git reads it:
 /// every source is loaded first (a file that cannot be read, a bad line
 /// or bad command-line config stopping it there), then each value is
@@ -502,28 +518,30 @@ impl Reader {
     /// opened stopping it there and a directory, warned about, failing it
     /// once all are read; then check every value in order and, for a
     /// command that uses the repository (`repository_settings`), the last
-    /// value of each of the settings git reads for it. Gives the last
-    /// `core.bare`, from whichever source (whether there is a work tree was
-    /// decided from the repository's own file before).
+    /// value of each of the settings git reads for it. Returns [`Settings`]
+    /// holding the last `core.bare` and `core.quotePath` across all scopes
+    /// (whether there is a work tree was decided from the repository's own
+    /// file before).
     pub(crate) fn finish(
         self,
         repository_settings: bool,
         cx: &IncludeContext,
         warnings: &mut Vec<Warning>,
-    ) -> Result<Option<bool>, DiscoverError> {
+    ) -> Result<Settings, DiscoverError> {
         let (loaded, unreadable) = include::read(&self.sources, cx, warnings)?;
         if unreadable {
             return Err(SettingError::Unknown.into());
         }
-        let mut bare = None;
+        let mut settings = Settings::default();
         let mut keys = config::KeyResolver::default();
         let mut last: Vec<Option<&Loaded>> = vec![None; REPOSITORY_KEYS.len()];
         for item in &loaded {
             let name = keys.resolve(&item.entry);
             if name == b"core.bare" {
-                bare = Some(bool_of(&item.entry, &name)?);
-            }
-            if let Some(kind) = kind_of(&name) {
+                settings.bare = Some(bool_of(&item.entry, &name)?);
+            } else if name == b"core.quotepath" {
+                settings.quote_path = bool_of(&item.entry, &name)?;
+            } else if let Some(kind) = kind_of(&name) {
                 check(item, &name, kind, warnings)?;
             }
             if let Some(i) = REPOSITORY_KEYS.iter().position(|(key, _)| *key == name) {
@@ -537,7 +555,7 @@ impl Reader {
                 }
             }
         }
-        Ok(bare)
+        Ok(settings)
     }
 }
 
@@ -994,7 +1012,7 @@ mod tests {
             for (scope, data) in sources {
                 reader.read(file(data), *scope, b"c");
             }
-            reader.finish(false, &cx, &mut Vec::new()).unwrap()
+            reader.finish(false, &cx, &mut Vec::new()).unwrap().bare
         };
         assert_eq!(
             last(&[(Scope::Local, b"[core]\n\tbare = true\n\tbare = false\n")]),
@@ -1361,7 +1379,7 @@ mod tests {
             b".git/config",
         );
         assert_eq!(
-            reader.finish(true, &cx, &mut Vec::new()).unwrap(),
+            reader.finish(true, &cx, &mut Vec::new()).unwrap().bare,
             Some(true)
         );
     }

@@ -22,7 +22,7 @@ expect_status = 1
 
 [[cases]]
 name = "cat_file_pretty_prints_a_commit"
-note = "cat-file is not implemented"
+note = "cat-file does not resolve revisions like HEAD yet"
 setup = [
   "init -q",
   { write = "a.txt", content = "hello\n" },
@@ -30,12 +30,6 @@ setup = [
   "commit -q -m first",
 ]
 run = "cat-file -p HEAD"
-
-[[cases]]
-name = "cat_file_reports_a_missing_object"
-note = "cat-file is not implemented"
-setup = ["init -q"]
-run = "cat-file -t 0123456789abcdef0123456789abcdef01234567"
 
 [[cases]]
 name = "rev_parse_resolves_head_then_its_tree"

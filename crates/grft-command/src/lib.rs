@@ -5,11 +5,12 @@
 //!
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
-//! `--bare`), `-c <name>=<value>`, and `rev-parse`'s questions about the
-//! repository. Anything else exits 1 with an error saying it is not
-//! implemented. Before any of it, as git does, the system and global
-//! config files are read ([`grft_core::repo::config`]).
+//! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
+//! and `rev-parse`'s questions about the repository. Anything else exits 1 with
+//! an error saying it is not implemented. Before any of it, as git does, the
+//! system and global config files are read ([`grft_core::repo::config`]).
 
+mod cat_file;
 mod rev_parse;
 
 use std::ffi::{
@@ -25,13 +26,15 @@ use grft_core::config::command_line::{
     push_parameter,
 };
 pub use grft_core::environment::Environment;
-use grft_core::repo::DiscoverError;
 use grft_core::repo::config::{
     self,
     Locations,
 };
 use grft_core::repo::{
     self,
+    DiscoverError,
+    Discovery,
+    Options,
     path,
     report_line,
     vars,
@@ -79,6 +82,7 @@ const GLOBAL_OPTIONS: &[(&str, GlobalOption)] = &[
 #[derive(Clone, Copy)]
 enum Builtin {
     Version,
+    CatFile,
     RevParse,
 }
 
@@ -88,6 +92,7 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("version", Builtin::Version),
     ("--version", Builtin::Version),
     ("-v", Builtin::Version),
+    ("cat-file", Builtin::CatFile),
     ("rev-parse", Builtin::RevParse),
 ];
 
@@ -119,6 +124,7 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
         .map(|&(name, command)| {
             let options = match command {
                 Builtin::Version => Vec::new(),
+                Builtin::CatFile => cat_file::option_names().collect(),
                 Builtin::RevParse => rev_parse::option_names().collect(),
             };
             (name, options)
@@ -252,6 +258,7 @@ pub fn run(
             let _ = writeln!(stdout, "{}", grft_core::version_line());
             0
         }
+        Some(Builtin::CatFile) => cat_file::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
         None => not_implemented(stderr, args.get(i).map(|a| a.as_encoded_bytes())),
     }
@@ -427,6 +434,28 @@ fn bare(cx: &mut Context, stderr: &mut dyn Write) -> Result<(), u8> {
 fn git_form(dir: &Path) -> std::path::PathBuf {
     let bytes = path::from_os(dir);
     path::to_os(&bytes).map_or_else(|_| dir.to_owned(), std::borrow::Cow::into_owned)
+}
+
+/// Set up the repository from `cx`, as git sets it up for a command, asking
+/// for the installed git's runtime prefix if an include or `safe.directory`
+/// uses `%(prefix)/`.
+pub(crate) fn setup(
+    cx: &Context,
+    uses_repository: bool,
+    stderr: &mut dyn Write,
+) -> Result<Discovery, String> {
+    let mut opts = Options::from_env(&cx.env).map_err(|e| e.to_string())?;
+    opts.locations =
+        Locations::from_env(&cx.env, cx.system_config.as_deref()).map_err(|e| e.to_string())?;
+    opts.force_bare = cx.force_bare;
+    opts.repository_settings = uses_repository;
+    let found = repo::discover_with_warnings(&opts);
+    if !matches!(found.result, Err(DiscoverError::NoRuntimePrefix(_))) {
+        return Ok(found);
+    }
+    let prefix = grft_core::install::runtime_prefix(&cx.env, stderr).map_err(|e| e.to_string())?;
+    opts.interpolation.runtime_prefix = Some(prefix);
+    Ok(repo::discover_with_warnings(&opts))
 }
 
 fn not_implemented(stderr: &mut dyn Write, what: Option<&[u8]>) -> u8 {

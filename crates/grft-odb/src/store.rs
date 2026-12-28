@@ -11,6 +11,7 @@ use grft_hash::{
     ObjectFormat,
     ObjectId,
 };
+use grft_object::ObjectType;
 
 use crate::{
     DEFAULT_OBJECT_MAX_BYTES,
@@ -20,6 +21,20 @@ use crate::{
     decode_loose_header,
     decode_loose_object,
 };
+
+const EMPTY_TREE_SHA1: ObjectId = ObjectId::sha1([
+    0x4b, 0x82, 0x5d, 0xc6, 0x42, 0xcb, 0x6e, 0xb9, 0xa0, 0x60, 0xe5, 0x4b, 0xf8, 0xd6, 0x92, 0x88,
+    0xfb, 0xee, 0x49, 0x04,
+]);
+
+const EMPTY_TREE_SHA256: ObjectId = ObjectId::sha256([
+    0x6e, 0xf1, 0x9b, 0x41, 0x22, 0x5c, 0x53, 0x69, 0xf1, 0xc1, 0x04, 0xd4, 0x5d, 0x8d, 0x85, 0xef,
+    0xa9, 0xb0, 0x57, 0xb5, 0x3b, 0x14, 0xb4, 0xb9, 0xb9, 0x39, 0xdd, 0x74, 0xde, 0xcc, 0x53, 0x21,
+]);
+
+fn is_empty_tree(oid: &ObjectId) -> bool {
+    *oid == EMPTY_TREE_SHA1 || *oid == EMPTY_TREE_SHA256
+}
 
 /// A git object database rooted at an `objects` directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +85,35 @@ impl Odb {
         self.objects_dir.join(fanout).join(rest)
     }
 
+    /// Returns whether a loose object file exists for `oid`.
+    ///
+    /// Like git's `has_object_file`, this checks existence on disk without
+    /// decompressing or verifying the object's contents.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
+    /// or [`OdbError::Io`] if querying metadata fails for a reason other than
+    /// the path not existing.
+    pub fn exists(&self, oid: &ObjectId) -> Result<bool, OdbError> {
+        self.check_format(oid)?;
+        if is_empty_tree(oid) {
+            return Ok(true);
+        }
+        match std::fs::metadata(self.loose_path(oid)) {
+            Ok(meta) => Ok(meta.is_file()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(err) => Err(OdbError::Io(err)),
+        }
+    }
+
     /// Reads and decodes only the loose object header for `oid`.
     ///
     /// # Errors
@@ -78,6 +122,13 @@ impl Odb {
     /// [`OdbError::NotFound`] if the loose object file does not exist, or an
     /// [`OdbError`] describing any I/O, decompression, or header error.
     pub fn read_header(&self, oid: &ObjectId) -> Result<ObjectHeader, OdbError> {
+        self.check_format(oid)?;
+        if is_empty_tree(oid) {
+            return Ok(ObjectHeader {
+                kind: ObjectType::Tree,
+                size: 0,
+            });
+        }
         let file = self.open_loose_file(oid)?;
         decode_loose_header(file)
     }
@@ -93,6 +144,13 @@ impl Odb {
     /// content hashes to a different ID than `oid`, or an [`OdbError`]
     /// describing any I/O, decompression, or format error.
     pub fn read_object(&self, oid: &ObjectId) -> Result<RawObject, OdbError> {
+        self.check_format(oid)?;
+        if is_empty_tree(oid) {
+            return Ok(RawObject {
+                kind: ObjectType::Tree,
+                data: Vec::new(),
+            });
+        }
         let file = self.open_loose_file(oid)?;
         let (actual, object) = decode_loose_object(self.format, file, self.max_object_bytes)?;
         if actual != *oid {
@@ -104,13 +162,18 @@ impl Odb {
         Ok(object)
     }
 
-    fn open_loose_file(&self, oid: &ObjectId) -> Result<File, OdbError> {
+    fn check_format(&self, oid: &ObjectId) -> Result<(), OdbError> {
         if oid.format() != self.format {
             return Err(OdbError::FormatMismatch {
                 expected: self.format,
                 actual: oid.format(),
             });
         }
+        Ok(())
+    }
+
+    fn open_loose_file(&self, oid: &ObjectId) -> Result<File, OdbError> {
+        self.check_format(oid)?;
         let path = self.loose_path(oid);
         File::open(&path).map_err(|err| {
             if matches!(
@@ -138,7 +201,11 @@ mod tests {
     };
     use grft_object::ObjectType;
 
-    use super::Odb;
+    use super::{
+        EMPTY_TREE_SHA1,
+        EMPTY_TREE_SHA256,
+        Odb,
+    };
     use crate::{
         DEFAULT_OBJECT_MAX_BYTES,
         ObjectHeader,
@@ -202,6 +269,7 @@ mod tests {
             let oid = ObjectId::from_hex(ObjectFormat::Sha1, hex.as_bytes()).unwrap();
             write_loose_bytes(&sha1_odb, &oid, zlib_bytes);
             let header = sha1_odb.read_header(&oid).unwrap();
+            assert!(sha1_odb.exists(&oid).unwrap());
             assert_eq!(header.kind, *expected_kind);
             let obj = sha1_odb.read_object(&oid).unwrap();
             assert_eq!(obj.kind, *expected_kind);
@@ -251,6 +319,7 @@ mod tests {
             b"ce013625030ba8dba906f756967f9e9ca394464a",
         )
         .unwrap();
+        assert!(!odb.exists(&sha1_oid).unwrap());
         assert!(matches!(
             odb.read_header(&sha1_oid),
             Err(OdbError::NotFound(id)) if id == sha1_oid
@@ -265,6 +334,13 @@ mod tests {
             b"2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
         )
         .unwrap();
+        assert!(matches!(
+            odb.exists(&sha256_oid),
+            Err(OdbError::FormatMismatch {
+                expected: ObjectFormat::Sha1,
+                actual: ObjectFormat::Sha256,
+            })
+        ));
         assert!(matches!(
             odb.read_header(&sha256_oid),
             Err(OdbError::FormatMismatch {
@@ -308,5 +384,36 @@ mod tests {
                 size: 6,
             }
         );
+
+        // Well-known empty tree OID is readable in both formats even without
+        // an on-disk loose file.
+        assert!(odb.exists(&EMPTY_TREE_SHA1).unwrap());
+        assert_eq!(
+            odb.read_header(&EMPTY_TREE_SHA1).unwrap(),
+            ObjectHeader {
+                kind: ObjectType::Tree,
+                size: 0,
+            }
+        );
+        assert_eq!(
+            odb.read_object(&EMPTY_TREE_SHA1).unwrap(),
+            RawObject {
+                kind: ObjectType::Tree,
+                data: Vec::new(),
+            }
+        );
+        let sha256_odb = Odb::open(dir.path(), ObjectFormat::Sha256);
+        assert!(sha256_odb.exists(&EMPTY_TREE_SHA256).unwrap());
+        assert_eq!(
+            sha256_odb.read_object(&EMPTY_TREE_SHA256).unwrap(),
+            RawObject {
+                kind: ObjectType::Tree,
+                data: Vec::new(),
+            }
+        );
+        assert!(matches!(
+            odb.read_object(&EMPTY_TREE_SHA256),
+            Err(OdbError::FormatMismatch { .. })
+        ));
     }
 }

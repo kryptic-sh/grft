@@ -18,21 +18,14 @@ to the repository.
 
 ## Slices
 
-Slices 1 to 5 have shipped (`--exec-path` and the `t/` runner, object IDs and
-hashing, config file syntax, discovery and `rev-parse`, `safe.directory`); the
-rest keep their numbers. What `rev-parse` still refuses of slice 4 is in
+Slices 1 to 6 have shipped (`--exec-path` and the `t/` runner, object IDs and
+hashing, config file syntax, discovery and `rev-parse`, `safe.directory`,
+objects, loose storage and `cat-file`); the rest keep their numbers. What
+`rev-parse` still refuses of slice 4 is in
 [the unimplemented options](../backlog/unimplemented-options.md). In build
 order, each one coder brief and one review, each ending with its corpus cases
 matching git in both object formats:
 
-6. **Objects and loose storage** (`grft-object`, `grft-odb`): parsing blobs,
-   trees, commits and tags strictly; reading loose objects (`flate2` on
-   `zlib-rs`). Command: `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`), with fuzz
-   targets for the object parsers. `grft-hash` gains what this needs:
-   `io::Write` for `Hasher` (streaming a file or a loose object) and an object
-   type for `hash_object`, which takes the type as bytes. The crate is
-   published, so additions are compatible but changing that type is breaking and
-   needs a minor bump.
 7. **Packs**: `.pack` and `.idx` v1/v2, `OFS_DELTA` and `REF_DELTA`, then
    `verify-pack` and `count-objects`. Fuzz targets for pack and index parsing.
 8. **Refs**: loose refs, `packed-refs`, symbolic refs, `HEAD` and the

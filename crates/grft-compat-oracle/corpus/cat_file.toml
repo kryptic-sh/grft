@@ -1,0 +1,321 @@
+# `git cat-file`: -t, -s, -e, -p, <type>, peeling, core.quotePath,
+# GIT_OBJECT_DIRECTORY, and error/usage paths in both SHA-1 and SHA-256.
+
+[[cases]]
+name = "cat_file_reports_a_missing_object"
+setup = ["init -q"]
+run = "cat-file -t 0123456789abcdef0123456789abcdef01234567"
+
+[[cases]]
+name = "cat_file_inspects_all_object_types_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.bin", content = "world" },
+  "add a.txt sub/b.bin",
+  "commit -q -m 'first commit'",
+  "tag -a v1 -m 'tag one' HEAD",
+  "-c advice.nestedTag=false tag -a v2 -m 'tag two' v1",
+  "tag -a btag -m 'blob tag' ce013625030ba8dba906f756967f9e9ca394464a",
+]
+run = [
+  "cat-file -t ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file -s ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file -e ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file -p ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file blob ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file -t 830918a265bb16cae6b62eb62455483f1bf11325",
+  "cat-file -s 830918a265bb16cae6b62eb62455483f1bf11325",
+  "cat-file -e 830918a265bb16cae6b62eb62455483f1bf11325",
+  "cat-file -p 830918a265bb16cae6b62eb62455483f1bf11325",
+  "cat-file tree 830918a265bb16cae6b62eb62455483f1bf11325",
+  "cat-file -t c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file -s c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file -e c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file -p c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file commit c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file -t e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file -s e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file -e e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file -p e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file tag e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file -t -- ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file blob -- ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file -t 4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  "cat-file -s 4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  "cat-file -e 4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  "cat-file -p 4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+]
+
+[[cases]]
+name = "cat_file_inspects_all_object_types_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.bin", content = "world" },
+  "add a.txt sub/b.bin",
+  "commit -q -m 'first commit'",
+  "tag -a v1 -m 'tag one' HEAD",
+  "-c advice.nestedTag=false tag -a v2 -m 'tag two' v1",
+  "tag -a btag -m 'blob tag' 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+]
+run = [
+  "cat-file -t 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file -s 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file -e 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file -p 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file blob 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file -t e35e456e9e6128dba251931fb1a0c1a3ea1da20cf21c3e39794ff5b53310ffed",
+  "cat-file -s e35e456e9e6128dba251931fb1a0c1a3ea1da20cf21c3e39794ff5b53310ffed",
+  "cat-file -e e35e456e9e6128dba251931fb1a0c1a3ea1da20cf21c3e39794ff5b53310ffed",
+  "cat-file -p e35e456e9e6128dba251931fb1a0c1a3ea1da20cf21c3e39794ff5b53310ffed",
+  "cat-file tree e35e456e9e6128dba251931fb1a0c1a3ea1da20cf21c3e39794ff5b53310ffed",
+  "cat-file -t b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file -s b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file -e b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file -p b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file commit b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file -t c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file -s c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file -e c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file -p c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file tag c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file -t -- 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file blob -- 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file -t 6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+  "cat-file -s 6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+  "cat-file -e 6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+  "cat-file -p 6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+]
+
+[[cases]]
+name = "cat_file_peeling_and_type_mismatches_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.bin", content = "world" },
+  "add a.txt sub/b.bin",
+  "commit -q -m 'first commit'",
+  "tag -a v1 -m 'tag one' HEAD",
+  "-c advice.nestedTag=false tag -a v2 -m 'tag two' v1",
+  "tag -a btag -m 'blob tag' ce013625030ba8dba906f756967f9e9ca394464a",
+]
+run = [
+  "cat-file tree c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file commit e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file tree e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file commit 279fdec6cac06751e30cedadcc7f3dd7b711a406",
+  "cat-file tree 279fdec6cac06751e30cedadcc7f3dd7b711a406",
+  "cat-file tag 279fdec6cac06751e30cedadcc7f3dd7b711a406",
+  "cat-file -p 279fdec6cac06751e30cedadcc7f3dd7b711a406",
+  "cat-file blob d11906ded89f721faa983c29c5c244bdc46adb3f",
+  "cat-file commit ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file tree ce013625030ba8dba906f756967f9e9ca394464a",
+  "cat-file blob c987b69ee29845fa82b9ee840392993ac6bddfb4",
+  "cat-file commit 830918a265bb16cae6b62eb62455483f1bf11325",
+  "cat-file blob e65cdbe833617d2d6ac57f30f9041d512f262eb0",
+  "cat-file commit d11906ded89f721faa983c29c5c244bdc46adb3f",
+  "cat-file bogus ce013625030ba8dba906f756967f9e9ca394464a",
+]
+
+[[cases]]
+name = "cat_file_peeling_and_type_mismatches_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.bin", content = "world" },
+  "add a.txt sub/b.bin",
+  "commit -q -m 'first commit'",
+  "tag -a v1 -m 'tag one' HEAD",
+  "-c advice.nestedTag=false tag -a v2 -m 'tag two' v1",
+  "tag -a btag -m 'blob tag' 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+]
+run = [
+  "cat-file tree b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file commit c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file tree c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file commit 3c091627943d36ab14d2455aa1da5a942b9e40c4d0a16bafd6b4f4c534e60860",
+  "cat-file tree 3c091627943d36ab14d2455aa1da5a942b9e40c4d0a16bafd6b4f4c534e60860",
+  "cat-file tag 3c091627943d36ab14d2455aa1da5a942b9e40c4d0a16bafd6b4f4c534e60860",
+  "cat-file -p 3c091627943d36ab14d2455aa1da5a942b9e40c4d0a16bafd6b4f4c534e60860",
+  "cat-file blob 695c6da91bf4b8c72f3b4f22133b69fc7de94979581483910d3d372f1b2622b9",
+  "cat-file commit 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file tree 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+  "cat-file blob b02a00275e4aa543ce35476ced5beec5520afb1455241dc24fcc0e2877ee1bce",
+  "cat-file commit e35e456e9e6128dba251931fb1a0c1a3ea1da20cf21c3e39794ff5b53310ffed",
+  "cat-file blob c9d344815726976060937766f0e2dee7e2a9b6f694409f33fa9847078e243a7f",
+  "cat-file commit 695c6da91bf4b8c72f3b4f22133b69fc7de94979581483910d3d372f1b2622b9",
+  "cat-file bogus 2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4",
+]
+
+[[cases]]
+name = "cat_file_missing_and_invalid_objects_sha1"
+formats = ["sha1"]
+setup = ["init -q"]
+run = [
+  "cat-file -t 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -s 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -e 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -p 0123456789abcdef0123456789abcdef01234567",
+  "cat-file blob 0123456789abcdef0123456789abcdef01234567",
+  "cat-file bogus 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -t not-an-oid",
+  "cat-file -s not-an-oid",
+  "cat-file -e not-an-oid",
+  "cat-file -p not-an-oid",
+  "cat-file blob not-an-oid",
+  "cat-file bogus not-an-oid",
+  "cat-file -t -- -e",
+]
+
+[[cases]]
+name = "cat_file_missing_and_invalid_objects_sha256"
+formats = ["sha256"]
+setup = ["init -q"]
+run = [
+  "cat-file -t 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "cat-file -s 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "cat-file -e 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "cat-file -p 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "cat-file blob 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "cat-file bogus 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "cat-file -t not-an-oid",
+  "cat-file -s not-an-oid",
+  "cat-file -e not-an-oid",
+  "cat-file -p not-an-oid",
+  "cat-file blob not-an-oid",
+  "cat-file bogus not-an-oid",
+  "cat-file -t -- -e",
+]
+
+[[cases]]
+name = "cat_file_pretty_prints_utf8_tree_with_quote_path_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "café.txt", content = "4" },
+  "add café.txt",
+  "commit -q -m utf8",
+]
+run = [
+  "cat-file -p c6033b44643f58e829737846642b8e2e655e59d2",
+  "-c core.quotePath=false cat-file -p c6033b44643f58e829737846642b8e2e655e59d2",
+  "-c core.quotePath=true cat-file -p c6033b44643f58e829737846642b8e2e655e59d2",
+]
+
+[[cases]]
+name = "cat_file_pretty_prints_special_chars_tree_unix_sha1"
+formats = ["sha1"]
+platforms = ["unix"]
+setup = [
+  "init -q",
+  { write = "tab\tname", content = "1" },
+  { write = "quote\"name", content = "2" },
+  { write = "back\\slash", content = "3" },
+  { write = "café.txt", content = "4" },
+  "add .",
+  "commit -q -m special",
+]
+run = [
+  "cat-file -p 834b9b8f92a0fe0bd1b94926ae722555601791f1",
+  "-c core.quotePath=false cat-file -p 834b9b8f92a0fe0bd1b94926ae722555601791f1",
+  "-c core.quotePath=true cat-file -p 834b9b8f92a0fe0bd1b94926ae722555601791f1",
+]
+
+[[cases]]
+name = "cat_file_pretty_prints_special_chars_tree_unix_sha256"
+formats = ["sha256"]
+platforms = ["unix"]
+setup = [
+  "init -q",
+  { write = "tab\tname", content = "1" },
+  { write = "quote\"name", content = "2" },
+  { write = "back\\slash", content = "3" },
+  { write = "café.txt", content = "4" },
+  "add .",
+  "commit -q -m special",
+]
+run = [
+  "cat-file -p 5d8f142185eea755e09d8f7ea9fb1774a3adff5252a13ac2434a7253fdac0c4b",
+  "-c core.quotePath=false cat-file -p 5d8f142185eea755e09d8f7ea9fb1774a3adff5252a13ac2434a7253fdac0c4b",
+  "-c core.quotePath=true cat-file -p 5d8f142185eea755e09d8f7ea9fb1774a3adff5252a13ac2434a7253fdac0c4b",
+]
+
+[[cases]]
+name = "cat_file_respects_repo_and_cli_quote_path_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  { write = "café.txt", content = "4" },
+  "add café.txt",
+  "commit -q -m utf8",
+  "config core.quotePath false",
+]
+run = [
+  "cat-file -p 9b82fb59315236c05e7072f89897c100cd09545249129f607d2536bd6f1aa4d9",
+  "-c core.quotePath=true cat-file -p 9b82fb59315236c05e7072f89897c100cd09545249129f607d2536bd6f1aa4d9",
+]
+
+[[cases]]
+name = "cat_file_respects_git_object_directory_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  "init -q --bare alt.git",
+  { write = "alt.txt", content = "from alt\n" },
+  "--git-dir=alt.git hash-object -w alt.txt",
+]
+run_env = { GIT_OBJECT_DIRECTORY = "alt.git/objects" }
+run = [
+  "cat-file -t fc60e62114f9c9df451f9bf297556e5bdb188765",
+  "cat-file -p fc60e62114f9c9df451f9bf297556e5bdb188765",
+]
+
+[[cases]]
+name = "cat_file_respects_git_object_directory_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q",
+  "init -q --bare alt.git",
+  { write = "alt.txt", content = "from alt\n" },
+  "--git-dir=alt.git hash-object -w alt.txt",
+]
+run_env = { GIT_OBJECT_DIRECTORY = "{work}/alt.git/objects" }
+run = [
+  "cat-file -t b78e3dbc20e286c65614b1fc5680aaa4d1048d947bc656b349e3150a6c5d14b4",
+  "cat-file -p b78e3dbc20e286c65614b1fc5680aaa4d1048d947bc656b349e3150a6c5d14b4",
+]
+
+[[cases]]
+name = "cat_file_usage_and_argument_errors"
+setup = ["init -q"]
+run = [
+  "cat-file",
+  "cat-file --",
+  "cat-file -t",
+  "cat-file -s",
+  "cat-file -e",
+  "cat-file -p",
+  "cat-file -t --",
+  "cat-file blob",
+  "cat-file blob 0123456789abcdef0123456789abcdef01234567 extra",
+  "cat-file -t 0123456789abcdef0123456789abcdef01234567 extra",
+  "cat-file -t blob 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -t -s 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -e -p 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -ts 0123456789abcdef0123456789abcdef01234567",
+  "cat-file --bogus",
+  "cat-file -x",
+]
+
+[[cases]]
+name = "cat_file_outside_a_repository"
+run = [
+  "cat-file -e 0123456789abcdef0123456789abcdef01234567",
+  "cat-file -t 0123456789abcdef0123456789abcdef01234567",
+  "cat-file",
+]
