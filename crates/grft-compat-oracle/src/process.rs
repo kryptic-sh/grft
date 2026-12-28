@@ -41,6 +41,14 @@ impl Output {
 /// Run `command`, feeding it `stdin` (or nothing, closed), and collect what
 /// it writes. Fails when it cannot start or runs past [`COMMAND_TIMEOUT`].
 pub fn run(command: &mut Command, stdin: Option<&[u8]>) -> Result<Output, String> {
+    run_with_timeout(command, stdin, COMMAND_TIMEOUT)
+}
+
+fn run_with_timeout(
+    command: &mut Command,
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<Output, String> {
     let program = command.get_program().to_owned();
     let describe = || format!("{program:?}");
     let mut child = command
@@ -63,7 +71,7 @@ pub fn run(command: &mut Command, stdin: Option<&[u8]>) -> Result<Output, String
     let stdout = child.stdout.take().map(read_all);
     let stderr = child.stderr.take().map(read_all);
 
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(status) = child
             .try_wait()
@@ -76,10 +84,26 @@ pub fn run(command: &mut Command, stdin: Option<&[u8]>) -> Result<Output, String
                 .kill()
                 .map_err(|e| format!("{}: could not kill it: {e}", describe()))?;
             child.wait().map_err(|e| format!("{}: {e}", describe()))?;
-            return Err(format!("{} ran past {COMMAND_TIMEOUT:?}", describe()));
+            return Err(format!("{} ran past {timeout:?}", describe()));
         }
         thread::sleep(POLL);
     };
+
+    loop {
+        let done = writer.as_ref().is_none_or(thread::JoinHandle::is_finished)
+            && stdout.as_ref().is_none_or(thread::JoinHandle::is_finished)
+            && stderr.as_ref().is_none_or(thread::JoinHandle::is_finished);
+        if done {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{}: pipes did not close within {timeout:?}",
+                describe()
+            ));
+        }
+        thread::sleep(POLL);
+    }
 
     if let Some(writer) = writer {
         writer
@@ -111,4 +135,28 @@ fn join(reader: Option<Reader>, name: &str) -> Result<Vec<u8>, String> {
         .join()
         .map_err(|_| format!("the {name} reader panicked"))?
         .map_err(|e| format!("reading {name}: {e}"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grandchild_holding_pipes_open_times_out() {
+        for script in ["sleep 2 &", "sleep 2 >/dev/null &", "sleep 2 2>/dev/null &"] {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            let start = Instant::now();
+            let err = run_with_timeout(&mut command, None, Duration::from_millis(200)).unwrap_err();
+            assert!(
+                err.contains("pipes did not close"),
+                "{script}: unexpected error: {err}"
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(1),
+                "{script}: timed out too slowly: {:?}",
+                start.elapsed()
+            );
+        }
+    }
 }

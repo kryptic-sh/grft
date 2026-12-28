@@ -163,7 +163,7 @@ through `PATH` or the working directory:
   `target/`, which testing the oracle alone does not rebuild. Cases:
   `crates/grft-compat-oracle/README.md`.
 - `grft-core`'s `the_installed_git_answers` passes without asking any git unless
-  `GIT_BIN` is set. CI never sets it for that test.
+  `GIT_BIN` is set; CI runs it with `GIT_BIN` set in the oracle step.
 - New library code takes variables and the working directory from the caller's
   `Environment`; only `Environment::from_process` reads them from `std::env`.
   The oracle is exempt.

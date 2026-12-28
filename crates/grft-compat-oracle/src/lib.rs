@@ -336,17 +336,26 @@ pub fn run_corpus(corpus: &Corpus, git: Option<&Path>, grft: &Path) -> Vec<CaseR
 }
 
 fn run_case(case: &Case, git: Option<&Path>, grft: &Path) -> Status {
-    if let Some(platforms) = &case.platforms
-        && !platforms.contains(&Platform::current())
-    {
-        return Status::SkippedPlatform(platforms.clone());
+    if case.platforms.as_ref().is_some_and(Vec::is_empty) {
+        return Status::Error("`platforms` is empty: the case would run nowhere".into());
+    }
+    if case.formats.is_empty() {
+        return Status::Error("`formats` is empty: the case would run nowhere".into());
+    }
+    if case.checks.is_empty() {
+        return Status::Error("`checks` is empty: the case would check nothing".into());
     }
     let argvs = match case.run.argvs() {
         Ok(argvs) => argvs,
         Err(e) => return Status::Error(e),
     };
-    if case.formats.is_empty() {
-        return Status::Error("`formats` is empty: the case would run nowhere".into());
+    if argvs.is_empty() {
+        return Status::Error("`run` is empty: the case has no command".into());
+    }
+    if let Some(platforms) = &case.platforms
+        && !platforms.contains(&Platform::current())
+    {
+        return Status::SkippedPlatform(platforms.clone());
     }
     for &format in &case.formats {
         let status = match git {
@@ -758,5 +767,65 @@ mod tests {
             "#,
         );
         assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn empty_run_checks_and_platforms_are_refused() {
+        let parse_case = |toml_str: &str| -> Case {
+            let corpus: Corpus = toml::from_str(toml_str).unwrap();
+            corpus.cases.into_iter().next().unwrap()
+        };
+
+        let empty_run = parse_case(
+            r#"
+            [[cases]]
+            name = "empty-run"
+            run = []
+            expect_status = 0
+            "#,
+        );
+        let empty_checks = parse_case(
+            r#"
+            [[cases]]
+            name = "empty-checks"
+            run = "--version"
+            checks = []
+            "#,
+        );
+        let empty_platforms = parse_case(
+            r#"
+            [[cases]]
+            name = "empty-platforms"
+            run = "--version"
+            platforms = []
+            "#,
+        );
+        let empty_formats = parse_case(
+            r#"
+            [[cases]]
+            name = "empty-formats"
+            run = "--version"
+            formats = []
+            "#,
+        );
+
+        for (case, expected) in [
+            (&empty_run, "`run` is empty"),
+            (&empty_checks, "`checks` is empty"),
+            (&empty_platforms, "`platforms` is empty"),
+            (&empty_formats, "`formats` is empty"),
+        ] {
+            match run_case(case, None, Path::new("/nonexistent")) {
+                Status::Error(msg) => assert!(
+                    msg.contains(expected),
+                    "{}: expected error containing {expected:?}, got {msg:?}",
+                    case.name
+                ),
+                other => panic!(
+                    "{}: expected Status::Error containing {expected:?}, got {other:?}",
+                    case.name
+                ),
+            }
+        }
     }
 }

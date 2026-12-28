@@ -22,7 +22,6 @@ deletes its file and its line.
 ## Tests
 
 - [Behaviour not checked against git outside Linux](platform-behaviour-unverified.md)
-- [Gaps in the test harness let a check pass unrun or hang](test-harness-gaps.md)
 - [Behaviour read from git's source or not probed](unprobed-git-behaviour.md)
 
 ## CI and release

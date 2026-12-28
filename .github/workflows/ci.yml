@@ -262,6 +262,7 @@ jobs:
         shell: bash
         run: |
           export ORACLE_REQUIRE_GIT=1
+          cargo test --locked -p grft-core --lib install::tests::the_installed_git_answers -- --exact --nocapture
           cargo test --locked -p grft-compat-oracle -- --nocapture
       - name: Command inventory
         if: ${{ !cancelled() && steps.reference-git.outcome == 'success' }}

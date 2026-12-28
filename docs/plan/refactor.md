@@ -269,12 +269,10 @@ comparing with the old function, plus the unit tests and the oracle.
     - `the_installed_git_answers` in `grft-core/src/install.rs`, which reads the
       variable and returns early by itself.
 
-    Also `ci.yml`, `AGENTS.md`, the oracle's README,
-    [the test harness item](../backlog/test-harness-gaps.md) (it names
-    `GIT_BIN`) and a new backlog item to remove the refusal after the next
-    release. Proven by each old name alone failing, at every reader of it, and
-    by the oracle log on all three OSes saying 0 skipped, with the same pass
-    count as before.
+    Also `ci.yml`, `AGENTS.md`, the oracle's README and a new backlog item to
+    remove the refusal after the next release. Proven by each old name alone
+    failing, at every reader of it, and by the oracle log on all three OSes
+    saying 0 skipped, with the same pass count as before.
 
 14. The CI and fuzz workflow variables. Proven by the job logs; search for each
     old name afterwards.
@@ -319,13 +317,15 @@ proof, plus what is said here.
   `cargo doc`. Run it with `--document-private-items` before and after a move.
 - **The fuzz crate** is outside the workspace and imports public paths. Every
   slice that touches `grft-config`, `grft-hash` or `grft-repo` runs its gate.
-- **Docs that name files:** the backlog names `exec_path.rs`, `install.rs`,
-  `value.rs`, `settings.rs` and `user/windows.rs`; `AGENTS.md` speaks of "the
-  smoke and ownership steps in `ci.yml`"; `CONTRIBUTING.md` draws the repository
-  layout. The templates under `pkg/` say `ci.yml` republishes, which slice 10
-  makes wrong.
-- **Test filters:** no CI step or `.config/nextest.toml` selects a test by name.
-  `include_bytes!` is used once (`hasher.rs`), and no slice moves it.
+- **Docs that name files:** the backlog names `exec_path.rs`, `value.rs`,
+  `settings.rs` and `user/windows.rs`; `AGENTS.md` speaks of "the smoke and
+  ownership steps in `ci.yml`"; `CONTRIBUTING.md` draws the repository layout.
+  The templates under `pkg/` say `ci.yml` republishes, which slice 10 makes
+  wrong.
+- **Test filters:** `.github/workflows/ci.yml` (`&oracle`) selects
+  `install::tests::the_installed_git_answers` with `--exact`; no other CI step
+  or `.config/nextest.toml` selects a test by name. `include_bytes!` is used
+  once (`hasher.rs`), and no slice moves it.
 
 ## Checks
 
