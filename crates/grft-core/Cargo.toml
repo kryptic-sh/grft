@@ -16,6 +16,7 @@ grft-config.workspace = true
 grft-hash.workspace = true
 grft-object.workspace = true
 grft-odb.workspace = true
+grft-refs.workspace = true
 grft-repo.workspace = true
 thiserror = "2.0.21"
 

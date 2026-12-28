@@ -15,6 +15,8 @@ pub use grft_hash as hash;
 pub use grft_object as object;
 /// Reading git objects from the object database: the [`grft_odb`] crate.
 pub use grft_odb as odb;
+/// Reading git references and reflogs: the [`grft_refs`] crate.
+pub use grft_refs as refs;
 /// Finding and opening a repository: the [`grft_repo`] crate.
 pub use grft_repo as repo;
 

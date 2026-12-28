@@ -20,6 +20,7 @@ grft-config = { version = "0.2.0", path = "../crates/grft-config" }
 grft-hash = { version = "0.2.0", path = "../crates/grft-hash" }
 grft-object = { version = "0.2.0", path = "../crates/grft-object" }
 grft-odb = { version = "0.2.0", path = "../crates/grft-odb" }
+grft-refs = { version = "0.2.0", path = "../crates/grft-refs" }
 grft-repo = { version = "0.2.0", path = "../crates/grft-repo" }
 libfuzzer-sys = "0.4.13"
 
@@ -124,6 +125,20 @@ bench = false
 [[bin]]
 name = "pack_file"
 path = "fuzz_targets/pack_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "packed_refs"
+path = "fuzz_targets/packed_refs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reflog"
+path = "fuzz_targets/reflog.rs"
 test = false
 doc = false
 bench = false

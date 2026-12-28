@@ -198,6 +198,7 @@ dependencies = [
  "grft-hash",
  "grft-object",
  "grft-odb",
+ "grft-refs",
  "grft-repo",
  "tempfile",
  "thiserror",
@@ -225,6 +226,16 @@ name = "grft-odb"
 version = "0.2.0"
 dependencies = [
  "flate2",
+ "grft-hash",
+ "grft-object",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "grft-refs"
+version = "0.2.0"
+dependencies = [
  "grft-hash",
  "grft-object",
  "tempfile",

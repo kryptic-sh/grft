@@ -23,7 +23,6 @@ seams still expected from git's own structure, in the order the
 
 | Crate (expected) | Owns                                                |
 | ---------------- | --------------------------------------------------- |
-| `grft-refs`      | Loose refs, packed-refs, reftable, reflogs, symrefs |
 | `grft-revision`  | Revision syntax (`gitrevisions`) and history walking |
 | `grft-index`     | The index file and its extensions                   |
 | `grft-diff`      | Tree and blob diffs, diff output formats            |

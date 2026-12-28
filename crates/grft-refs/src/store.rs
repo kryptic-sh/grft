@@ -1,0 +1,479 @@
+//! Filesystem-backed git reference store (`files` backend).
+
+use std::collections::BTreeMap;
+use std::fs::{
+    self,
+    File,
+};
+use std::io::{
+    self,
+    Read,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+use grft_hash::ObjectFormat;
+
+use crate::format::{
+    is_per_worktree_ref,
+    is_valid_refname,
+};
+use crate::loose::parse_loose_ref;
+use crate::packed::PackedRefs;
+use crate::reflog::{
+    ReflogEntry,
+    parse_reflog,
+};
+use crate::{
+    MAX_SYMREF_DEPTH,
+    RefError,
+    RefTarget,
+    Reference,
+    ResolvedRef,
+};
+
+/// Maximum bytes read from a single loose reference file.
+const MAX_LOOSE_REF_BYTES: usize = 64 * 1024;
+
+/// Maximum bytes read from a `packed-refs` or reflog file.
+const MAX_TABLE_FILE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Per-worktree subdirectories under `refs/` that live in `git_dir` rather
+/// than `common_dir`.
+const PER_WORKTREE_REF_SUBDIRS: [&str; 3] = ["bisect", "worktree", "rewritten"];
+
+/// A filesystem-backed git reference store (`files` backend).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefStore {
+    git_dir: PathBuf,
+    common_dir: PathBuf,
+    format: ObjectFormat,
+}
+
+impl RefStore {
+    /// Opens a reference store with per-worktree state in `git_dir`, shared
+    /// references in `common_dir`, and object IDs parsed under `format`.
+    pub fn open(
+        git_dir: impl Into<PathBuf>,
+        common_dir: impl Into<PathBuf>,
+        format: ObjectFormat,
+    ) -> Self {
+        Self {
+            git_dir: git_dir.into(),
+            common_dir: common_dir.into(),
+            format,
+        }
+    }
+
+    /// Returns the per-worktree git directory.
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    /// Returns the shared common directory (`packed-refs` and shared `refs/`).
+    pub fn common_dir(&self) -> &Path {
+        &self.common_dir
+    }
+
+    /// Returns the object hash format used by this store.
+    pub const fn format(&self) -> ObjectFormat {
+        self.format
+    }
+
+    /// Reads a reference by exact name without following symbolic targets.
+    ///
+    /// Checks the loose reference file first (choosing `git_dir` for
+    /// per-worktree refs and non-`refs/` names, or `common_dir` for shared
+    /// `refs/*`), and falls back to `packed-refs` for `refs/*`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RefError::InvalidRefname`] if `name` violates git's ref format
+    /// rules (including path traversal such as `..`), [`RefError::InvalidPath`]
+    /// if the path cannot be represented on the host OS, or a parsing / I/O
+    /// error if the loose ref or `packed-refs` file is unreadable or malformed.
+    pub fn read_raw(&self, name: &[u8]) -> Result<Option<Reference>, RefError> {
+        if !is_valid_refname(name) {
+            return Err(RefError::InvalidRefname {
+                name: name.to_vec(),
+            });
+        }
+
+        let base = if is_per_worktree_ref(name) || !name.starts_with(b"refs/") {
+            &self.git_dir
+        } else {
+            &self.common_dir
+        };
+        let path = join_ref_path(base, name)?;
+        if let Some(target) = self.read_loose_at(&path)? {
+            return Ok(Some(Reference {
+                name: name.to_vec(),
+                target,
+                peeled: None,
+            }));
+        }
+
+        if name.starts_with(b"refs/")
+            && !is_per_worktree_ref(name)
+            && let Some(packed) = self.read_packed_refs()?
+            && let Some((oid, peeled)) = packed.get(name)
+        {
+            return Ok(Some(Reference {
+                name: name.to_vec(),
+                target: RefTarget::Direct(oid),
+                peeled,
+            }));
+        }
+
+        Ok(None)
+    }
+
+    /// Resolves a reference by exact name, following [`RefTarget::Symbolic`]
+    /// targets across up to [`MAX_SYMREF_DEPTH`] reads (up to
+    /// `MAX_SYMREF_DEPTH - 1` symbolic hops).
+    ///
+    /// Returns `Ok(None)` if the reference does not exist or is a dangling
+    /// symbolic reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RefError::SymrefLoop`] if resolving symbolic references does not
+    /// reach a direct object ID within [`MAX_SYMREF_DEPTH`] reads, or any error
+    /// produced by [`Self::read_raw`].
+    pub fn resolve(&self, name: &[u8]) -> Result<Option<ResolvedRef>, RefError> {
+        let mut current = name.to_vec();
+        let mut symref_chain = Vec::new();
+
+        for _ in 0..MAX_SYMREF_DEPTH {
+            let Some(reference) = self.read_raw(&current)? else {
+                return Ok(None);
+            };
+            match reference.target {
+                RefTarget::Direct(oid) => {
+                    return Ok(Some(ResolvedRef {
+                        name: reference.name,
+                        oid,
+                        peeled: reference.peeled,
+                        symref_chain,
+                    }));
+                }
+                RefTarget::Symbolic(next) => {
+                    symref_chain.push(reference.name);
+                    current = next;
+                }
+            }
+        }
+
+        Err(RefError::SymrefLoop {
+            name: name.to_vec(),
+            depth: MAX_SYMREF_DEPTH,
+        })
+    }
+
+    /// Resolves an abbreviated or full reference name using git's 6-step DWIM
+    /// lookup order:
+    ///
+    /// 1. `<name>`
+    /// 2. `refs/<name>`
+    /// 3. `refs/tags/<name>`
+    /// 4. `refs/heads/<name>`
+    /// 5. `refs/remotes/<name>`
+    /// 6. `refs/remotes/<name>/HEAD`
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RefError::InvalidRefname`] if `name` is invalid,
+    /// [`RefError::SymrefLoop`] if a matching symref exceeds the depth limit,
+    /// or any reading/parsing error from [`Self::resolve`].
+    pub fn resolve_dwim(&self, name: &[u8]) -> Result<Option<ResolvedRef>, RefError> {
+        if !is_valid_refname(name) {
+            return Err(RefError::InvalidRefname {
+                name: name.to_vec(),
+            });
+        }
+
+        const PREFIXES: [&[u8]; 5] = [
+            b"",
+            b"refs/",
+            b"refs/tags/",
+            b"refs/heads/",
+            b"refs/remotes/",
+        ];
+        for prefix in PREFIXES {
+            let mut candidate = Vec::with_capacity(prefix.len() + name.len());
+            candidate.extend_from_slice(prefix);
+            candidate.extend_from_slice(name);
+            if let Some(resolved) = self.resolve(&candidate)? {
+                return Ok(Some(resolved));
+            }
+        }
+
+        let mut remote_head =
+            Vec::with_capacity(b"refs/remotes/".len() + name.len() + b"/HEAD".len());
+        remote_head.extend_from_slice(b"refs/remotes/");
+        remote_head.extend_from_slice(name);
+        remote_head.extend_from_slice(b"/HEAD");
+        self.resolve(&remote_head)
+    }
+
+    /// Collects all references under `refs/` sorted by byte name.
+    ///
+    /// Reads `packed-refs` from `common_dir`, walks loose `refs/` in
+    /// `common_dir` (and per-worktree `refs/bisect`, `refs/worktree`,
+    /// `refs/rewritten` in `git_dir` when distinct), skips `*.lock` files, and
+    /// overrides packed entries with loose entries (dropping the packed peeled
+    /// OID when overridden).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RefError`] if `packed-refs`, any visited directory, or any
+    /// loose reference file cannot be read or parsed.
+    pub fn iter_refs(&self) -> Result<Vec<Reference>, RefError> {
+        let mut refs: BTreeMap<Vec<u8>, Reference> = BTreeMap::new();
+
+        if let Some(packed) = self.read_packed_refs()? {
+            for (name, oid, peeled) in packed.iter() {
+                if !name.starts_with(b"refs/") || is_per_worktree_ref(name) {
+                    continue;
+                }
+                refs.insert(
+                    name.to_vec(),
+                    Reference {
+                        name: name.to_vec(),
+                        target: RefTarget::Direct(oid),
+                        peeled,
+                    },
+                );
+            }
+        }
+
+        let distinct_worktree = self.git_dir != self.common_dir;
+        let common_refs = self.common_dir.join("refs");
+        self.walk_loose_dir(&common_refs, b"refs", distinct_worktree, &mut refs)?;
+
+        if distinct_worktree {
+            for sub in PER_WORKTREE_REF_SUBDIRS {
+                let dir = self.git_dir.join("refs").join(sub);
+                let mut prefix = Vec::with_capacity(5 + sub.len());
+                prefix.extend_from_slice(b"refs/");
+                prefix.extend_from_slice(sub.as_bytes());
+                self.walk_loose_dir(&dir, &prefix, false, &mut refs)?;
+            }
+        }
+
+        Ok(refs.into_values().collect())
+    }
+
+    /// Reads and parses the reflog for `name` from `<base>/logs/<name>`.
+    ///
+    /// Returns `Ok(Vec::new())` if the reflog file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RefError::InvalidRefname`] if `name` is invalid,
+    /// [`RefError::InvalidPath`] if the path cannot be represented on the host
+    /// OS, [`RefError::TooLarge`] if the reflog exceeds the read limit, or
+    /// parsing/I/O errors from [`parse_reflog`].
+    pub fn read_reflog(&self, name: &[u8]) -> Result<Vec<ReflogEntry>, RefError> {
+        if !is_valid_refname(name) {
+            return Err(RefError::InvalidRefname {
+                name: name.to_vec(),
+            });
+        }
+        let base = if is_per_worktree_ref(name) || !name.starts_with(b"refs/") {
+            &self.git_dir
+        } else {
+            &self.common_dir
+        };
+        let path = join_ref_path(&base.join("logs"), name)?;
+        match read_capped(&path, MAX_TABLE_FILE_BYTES)? {
+            Some(data) => parse_reflog(self.format, &data),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn read_packed_refs(&self) -> Result<Option<PackedRefs>, RefError> {
+        let path = self.common_dir.join("packed-refs");
+        match read_capped(&path, MAX_TABLE_FILE_BYTES)? {
+            Some(data) => Ok(Some(PackedRefs::parse(self.format, &data)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn read_loose_at(&self, path: &Path) -> Result<Option<RefTarget>, RefError> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(RefError::Io(err)),
+        };
+
+        if meta.file_type().is_dir() {
+            return Ok(None);
+        }
+
+        if meta.file_type().is_symlink()
+            && let Ok(target) = fs::read_link(path)
+        {
+            let target_bytes = os_to_bytes(&target);
+            if target_bytes.starts_with(b"refs/") && is_valid_refname(&target_bytes) {
+                return Ok(Some(RefTarget::Symbolic(target_bytes)));
+            }
+        }
+
+        let Some(data) = read_capped(path, MAX_LOOSE_REF_BYTES)? else {
+            return Ok(None);
+        };
+        parse_loose_ref(self.format, &data).map(Some)
+    }
+
+    fn walk_loose_dir(
+        &self,
+        dir: &Path,
+        prefix: &[u8],
+        skip_worktree_subdirs: bool,
+        out: &mut BTreeMap<Vec<u8>, Reference>,
+    ) -> Result<(), RefError> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotADirectory => return Ok(()),
+            Err(err) => return Err(RefError::Io(err)),
+        };
+
+        for entry in entries {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            let name_bytes = os_to_bytes_ref(&file_name);
+            if name_bytes.starts_with(b".") || name_bytes.ends_with(b".lock") {
+                continue;
+            }
+            if skip_worktree_subdirs
+                && prefix == b"refs"
+                && PER_WORKTREE_REF_SUBDIRS
+                    .iter()
+                    .any(|s| s.as_bytes() == name_bytes)
+            {
+                continue;
+            }
+
+            let mut full_name = Vec::with_capacity(prefix.len() + 1 + name_bytes.len());
+            full_name.extend_from_slice(prefix);
+            full_name.push(b'/');
+            full_name.extend_from_slice(name_bytes);
+
+            let file_type = entry.file_type()?;
+            let entry_path = entry.path();
+            if file_type.is_dir() {
+                self.walk_loose_dir(&entry_path, &full_name, false, out)?;
+                continue;
+            }
+
+            if !is_valid_refname(&full_name) {
+                continue;
+            }
+
+            if let Some(target) = self.read_loose_at(&entry_path)? {
+                out.insert(
+                    full_name.clone(),
+                    Reference {
+                        name: full_name,
+                        target,
+                        peeled: None,
+                    },
+                );
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn read_capped(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>, RefError> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::IsADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied && path.is_dir() => {
+            return Ok(None);
+        }
+        Err(err) => return Err(RefError::Io(err)),
+    };
+    let mut data = Vec::new();
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    match file.take(limit).read_to_end(&mut data) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::IsADirectory => return Ok(None),
+        Err(err) => return Err(RefError::Io(err)),
+    }
+    if data.len() > max_bytes {
+        return Err(RefError::TooLarge { max: max_bytes });
+    }
+    Ok(Some(data))
+}
+
+fn join_ref_path(base: &Path, refname: &[u8]) -> Result<PathBuf, RefError> {
+    let mut path = base.to_path_buf();
+    for component in refname.split(|&b| b == b'/') {
+        path.push(bytes_to_os(component).ok_or_else(|| RefError::InvalidPath {
+            path: refname.to_vec(),
+        })?);
+    }
+    Ok(path)
+}
+
+fn bytes_to_os(bytes: &[u8]) -> Option<&std::ffi::OsStr> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(bytes).ok().map(std::ffi::OsStr::new)
+    }
+}
+
+fn os_to_bytes_ref(os: &std::ffi::OsStr) -> &[u8] {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        os.as_bytes()
+    }
+    #[cfg(not(unix))]
+    {
+        os.as_encoded_bytes()
+    }
+}
+
+fn os_to_bytes(path: &Path) -> Vec<u8> {
+    let raw = os_to_bytes_ref(path.as_os_str());
+    if cfg!(windows) {
+        raw.iter()
+            .map(|&b| if b == b'\\' { b'/' } else { b })
+            .collect()
+    } else {
+        raw.to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests;

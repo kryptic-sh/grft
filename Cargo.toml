@@ -22,6 +22,7 @@ grft-config = { version = "0.2.0", path = "crates/grft-config" }
 grft-hash = { version = "0.2.0", path = "crates/grft-hash" }
 grft-object = { version = "0.2.0", path = "crates/grft-object" }
 grft-odb = { version = "0.2.0", path = "crates/grft-odb" }
+grft-refs = { version = "0.2.0", path = "crates/grft-refs" }
 grft-repo = { version = "0.2.0", path = "crates/grft-repo" }
 thiserror = "2.0.21"
 

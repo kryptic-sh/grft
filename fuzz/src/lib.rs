@@ -41,6 +41,10 @@ use grft_odb::{
     decode_loose_header,
     decode_loose_object,
 };
+use grft_refs::{
+    PackedRefs,
+    parse_reflog,
+};
 use grft_repo::gitfile::{
     GitfileSyntax,
     parse_commondir,
@@ -79,6 +83,8 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("pack_index", pack_index),
     ("pack_delta", pack_delta),
     ("pack_file", pack_file),
+    ("packed_refs", packed_refs),
+    ("reflog", reflog),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -748,6 +754,78 @@ pub fn pack_file(data: &[u8]) {
                         Ok((_, next)) if next > offset => offset = next,
                         _ => break,
                     }
+                }
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git `packed-refs` files in both SHA-1 and SHA-256: any bytes parse or
+/// fail cleanly, and parsed tables maintain strictly sorted names,
+/// format-matching OIDs, and consistent lookups.
+pub fn packed_refs(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match PackedRefs::parse(format, data) {
+            Ok(packed) => {
+                let mut prev: Option<&[u8]> = None;
+                let mut count = 0usize;
+                for (name, oid, peeled) in packed.iter() {
+                    count += 1;
+                    assert!(!name.is_empty());
+                    assert_eq!(oid.format(), format);
+                    if let Some(p) = peeled {
+                        assert_eq!(p.format(), format);
+                    }
+                    if let Some(prev_name) = prev {
+                        assert!(prev_name < name);
+                    }
+                    prev = Some(name);
+                    if count <= LOOKUPS_CHECKED {
+                        assert_eq!(packed.get(name), Some((oid, peeled)));
+                    }
+                }
+                assert_eq!(count, packed.len());
+                assert_eq!(packed.is_empty(), count == 0);
+                let _ = packed.is_fully_peeled();
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git reflog files (`logs/<ref>`) in both SHA-1 and SHA-256: any bytes
+/// parse or fail cleanly, and parsed entries carry format-matching OIDs,
+/// well-formed identities, and newline-free messages.
+pub fn reflog(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match parse_reflog(format, data) {
+            Ok(entries) => {
+                for entry in &entries {
+                    assert_eq!(entry.old_oid.format(), format);
+                    assert_eq!(entry.new_oid.format(), format);
+                    assert!(!entry.identity.name.contains(&b'\n'));
+                    assert!(!entry.identity.name.contains(&b'<'));
+                    assert!(!entry.identity.name.contains(&b'>'));
+                    assert!(!entry.identity.email.contains(&b'\n'));
+                    assert!(!entry.identity.email.contains(&b'<'));
+                    assert!(!entry.identity.email.contains(&b'>'));
+                    assert_eq!(entry.identity.tz_offset.len(), 5);
+                    assert!(matches!(entry.identity.tz_offset[0], b'+' | b'-'));
+                    assert!(entry.identity.tz_offset[1..].iter().all(u8::is_ascii_digit));
+                    assert!(!entry.message.contains(&b'\n'));
                 }
             }
             Err(err) => {
