@@ -555,3 +555,83 @@ fn a_value_through_a_missing_directory() {
         assert!(!takes(&at("/r/sub/../*")), "{windows}");
     }
 }
+
+#[test]
+fn safe_settings_with_a_name_cut_at_a_nul() {
+    let load = |data: &[u8]| -> Vec<Loaded> {
+        grft_config::ConfigFile::parse(data, Path::new(".gitconfig"))
+            .unwrap()
+            .entries()
+            .iter()
+            .cloned()
+            .map(|entry| Loaded {
+                entry,
+                file: Some(b".gitconfig".to_vec()),
+            })
+            .collect()
+    };
+
+    // `safe.bareRepository` matches case-insensitively even standalone,
+    // reporting the standalone casing when not attached to an earlier key
+    // and the lowercased key when attached.
+    assert_eq!(
+        BarePolicy::read(&load(b"[safe \"BareRepository\0\"]\n\ty = explicit\n")).unwrap(),
+        BarePolicy::Explicit
+    );
+    let err = BarePolicy::read(&load(b"[safe \"BareRepository\0\"]\n\ty = bogus\n")).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "bad config variable 'safe.BareRepository' in file '.gitconfig' at line 2"
+    );
+    assert_eq!(
+        BarePolicy::read(&load(
+            b"[safe]\n\tbareRepository = all\n[safe \"BareRepository\0\"]\n\ty = explicit\n"
+        ))
+        .unwrap(),
+        BarePolicy::Explicit
+    );
+    let err = BarePolicy::read(&load(
+        b"[safe]\n\tbareRepository = all\n[safe \"BareRepository\0\"]\n\ty = bogus\n",
+    ))
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "bad config variable 'safe.barerepository' in file '.gitconfig' at line 4"
+    );
+
+    // `safe.directory` ignores a standalone mixed-case NUL-cut name and
+    // attaches it only when `safe.directory` was already set.
+    let cx = Interpolation::default();
+    let mut warnings = Vec::new();
+    assert!(
+        !safe_directory(
+            b"/repo",
+            b"/",
+            &load(b"[safe \"Directory\0\"]\n\ty = *\n"),
+            &cx,
+            &mut warnings,
+        )
+        .unwrap()
+    );
+    assert!(
+        safe_directory(
+            b"/repo",
+            b"/",
+            &load(b"[safe]\n\tdirectory =\n[safe \"Directory\0\"]\n\ty = *\n"),
+            &cx,
+            &mut warnings,
+        )
+        .unwrap()
+    );
+    assert!(
+        !safe_directory(
+            b"/repo",
+            b"/",
+            &load(b"[safe]\n\tdirectory = *\n[safe \"Directory\0\"]\n\ty =\n"),
+            &cx,
+            &mut warnings,
+        )
+        .unwrap()
+    );
+    assert!(warnings.is_empty());
+}

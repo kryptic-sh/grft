@@ -433,6 +433,39 @@ run = [
 expect_status = 0
 expect_stdout = "false\ntrue\n"
 
+# A NUL-cut name whose lowercased form already appeared attaches to that
+# lowercased key and is checked under it; without an earlier lowercased
+# key it is kept as written and ignored (unless already lowercase).
+[[cases]]
+name = "a_config_name_cut_at_a_nul_attaches_to_an_existing_key"
+formats = ["sha1"]
+setup = [
+  "init -q attached_editor",
+  "init -q attached_autocrlf",
+  "init -q alone",
+  "init -q before",
+  "init -q with_dot",
+  "init -q lower_alone",
+  "init -q repo_key",
+  { write = "attached_editor/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\teditor = vim\n[core \"Editor\u0000\"]\n\ty\n" },
+  { write = "attached_autocrlf/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tautocrlf = false\n[core \"Autocrlf\u0000\"]\n\ty = notabool\n" },
+  { write = "alone/.git/config", content = "[core]\n\trepositoryformatversion = 0\n[core \"Editor\u0000\"]\n\ty\n[core \"Autocrlf\u0000\"]\n\ty = notabool\n" },
+  { write = "before/.git/config", content = "[core]\n\trepositoryformatversion = 0\n[core \"Autocrlf\u0000\"]\n\ty = notabool\n[core]\n\tautocrlf = false\n" },
+  { write = "with_dot/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\teditor = vim\n[core \"Editor.x\u0000\"]\n\ty\n" },
+  { write = "lower_alone/.git/config", content = "[core]\n\trepositoryformatversion = 0\n[core \"autocrlf\u0000\"]\n\ty = notabool\n" },
+  { write = "repo_key/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tcommitgraph = true\n[core \"CommitGraph\u0000\"]\n\ty = maybe\n" },
+]
+run = [
+  "-C attached_editor rev-parse --git-dir",
+  "-C attached_autocrlf rev-parse --git-dir",
+  "-C alone rev-parse --git-dir",
+  "-C before rev-parse --git-dir",
+  "-C with_dot rev-parse --git-dir",
+  "-C lower_alone rev-parse --git-dir",
+  "-C repo_key rev-parse --git-dir",
+]
+expect_status = 128
+
 # git writes the config it is given; the line git cannot read is the sixth.
 [[cases]]
 name = "a_bad_config_line"

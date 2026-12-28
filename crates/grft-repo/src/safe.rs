@@ -5,8 +5,6 @@
 //! `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` making every repository someone
 //! else's (the tests name the probes).
 
-use grft_config::Entry;
-
 use crate::config::{
     self,
     Loaded,
@@ -123,9 +121,11 @@ impl BarePolicy {
     /// turn and stops at the first that is neither `all` nor `explicit`
     /// (exactly, in that case), naming where it is.
     pub(crate) fn read(loaded: &[Loaded]) -> Result<Self, DiscoverError> {
+        let mut keys = config::KeyResolver::default();
         let mut policy = Self::default();
         for item in loaded {
-            if item.entry.name() != b"safe.barerepository" {
+            let name = keys.resolve(&item.entry);
+            if !name.eq_ignore_ascii_case(b"safe.barerepository") {
                 continue;
             }
             // git 2.56.1 crashes on a `safe.bareRepository` with no `=`
@@ -140,7 +140,7 @@ impl BarePolicy {
                         problem: SettingProblem::UnknownBarePolicy(
                             other.unwrap_or_default().to_vec(),
                         ),
-                        name: item.entry.name(),
+                        name,
                         at: VariableSource::of(item),
                     }
                     .into());
@@ -219,11 +219,11 @@ pub(crate) fn safe_directory(
     interpolation: &Interpolation,
     warnings: &mut Vec<Warning>,
 ) -> Result<bool, DiscoverError> {
+    let mut keys = config::KeyResolver::default();
     let values = loaded
         .iter()
-        .map(|item| &item.entry)
-        .filter(|entry| entry.name() == b"safe.directory")
-        .map(Entry::value);
+        .filter(|item| keys.resolve(&item.entry) == b"safe.directory")
+        .map(|item| item.entry.value());
     safe_directory_values(dir, cwd, values, interpolation, warnings)
 }
 

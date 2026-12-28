@@ -26,6 +26,7 @@
 //!
 //! Every reading follows `include` and `includeIf` ([`crate::include`]).
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 
 use grft_config::{
@@ -221,6 +222,31 @@ pub(crate) fn file_sources(
 pub(crate) struct Loaded {
     pub(crate) entry: Entry,
     pub(crate) file: Option<Vec<u8>>,
+}
+
+/// Tracks config keys already seen in a cached lookup pass so a name cut
+/// at a NUL (`section.Sub` from `[section "Sub\0"]`) whose lowercased key
+/// is already present attaches to that existing key, as git's configset
+/// lookups do.
+#[derive(Default)]
+pub(crate) struct KeyResolver {
+    seen: HashSet<Vec<u8>>,
+}
+
+impl KeyResolver {
+    /// The key name git's configset resolves `entry` to: its normalized key
+    /// if that key already appeared earlier, otherwise its raw name.
+    pub(crate) fn resolve(&mut self, entry: &Entry) -> Vec<u8> {
+        let raw = entry.name();
+        if let Ok(normalized) = grft_config::parse_key(&raw)
+            && normalized != raw
+            && self.seen.contains(&normalized)
+        {
+            return normalized;
+        }
+        self.seen.insert(raw.clone());
+        raw
+    }
 }
 
 /// The file `name` (relative to `cwd`).

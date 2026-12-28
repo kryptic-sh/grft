@@ -14,7 +14,6 @@ deletes its file and its line.
 ## Compatibility with git
 
 - [Config error messages are not byte-exact](config-error-bytes.md)
-- [A config name cut at a NUL is not found by the settings check](config-name-cut-at-nul.md)
 - [Discovery and `safe.directory` differ from git in corners](discovery-and-safe-directory-differences.md)
 - [Give grft an install prefix and exec dir of its own](install-prefix.md)
 - [Options git has that grft refuses](unimplemented-options.md)

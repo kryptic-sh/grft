@@ -516,11 +516,12 @@ impl Reader {
             return Err(SettingError::Unknown.into());
         }
         let mut bare = None;
+        let mut keys = config::KeyResolver::default();
         let mut last: Vec<Option<&Loaded>> = vec![None; REPOSITORY_KEYS.len()];
         for item in &loaded {
-            let name = item.entry.name();
+            let name = keys.resolve(&item.entry);
             if name == b"core.bare" {
-                bare = Some(item.entry.bool()?);
+                bare = Some(bool_of(&item.entry, &name)?);
             }
             if let Some(kind) = kind_of(&name) {
                 check(item, &name, kind, warnings)?;
@@ -588,22 +589,22 @@ fn check(
         |words: &[&[u8]], value: &[u8]| words.iter().any(|w| w.eq_ignore_ascii_case(value));
     match kind {
         Kind::Bool => {
-            entry.bool()?;
+            bool_of(entry, name)?;
         }
         Kind::Int => {
-            entry.int()?;
+            int_of(entry, name)?;
         }
         Kind::Text => {
             text()?;
         }
         Kind::BoolOrWord(words) => {
             if !entry.value().is_some_and(|v| any_case(words, v)) {
-                entry.bool()?;
+                bool_of(entry, name)?;
             }
         }
         Kind::BoolOrExactWord(words) => {
             if !entry.value().is_some_and(|v| words.contains(&v)) {
-                entry.bool()?;
+                bool_of(entry, name)?;
             }
         }
         Kind::Word(words) => {
@@ -619,7 +620,7 @@ fn check(
             let value = text()?;
             let false_word = value.is_empty() || any_case(&[b"false", b"no", b"off"], value);
             if !false_word && !value.eq_ignore_ascii_case(b"auto") {
-                let length = i64::from(entry.int()?);
+                let length = i64::from(int_of(entry, name)?);
                 if length < MIN_ABBREV {
                     return Err(refuse(SettingProblem::AbbrevOutOfRange(length)));
                 }
@@ -655,7 +656,7 @@ fn check(
             }
         }
         Kind::Level { pack } => {
-            let level = entry.int()?;
+            let level = int_of(entry, name)?;
             if !ZLIB_LEVELS.contains(&level) {
                 return Err(if pack {
                     SettingError::PackLevel(level)
@@ -710,7 +711,7 @@ fn check(
             if !cfg!(windows) {
                 warnings.push(Warning::FsyncObjectFilesDeprecated);
             }
-            entry.bool()?;
+            bool_of(entry, name)?;
         }
         Kind::Negotiation => {
             let value = text()?;
@@ -721,6 +722,38 @@ fn check(
         }
     }
     Ok(())
+}
+
+/// `entry.bool()`, naming `name` rather than `entry.name()` on error so a
+/// NUL-cut key resolved to an earlier lowercase key reports the lowercase name.
+fn bool_of(entry: &Entry, name: &[u8]) -> Result<bool, ValueError> {
+    entry.bool().map_err(|err| value_with_name(err, name))
+}
+
+/// `entry.int()`, naming `name` rather than `entry.name()` on error.
+fn int_of(entry: &Entry, name: &[u8]) -> Result<i32, ValueError> {
+    entry.int().map_err(|err| value_with_name(err, name))
+}
+
+fn value_with_name(err: ValueError, name: &[u8]) -> ValueError {
+    match err {
+        ValueError::Bool { value, .. } => ValueError::Bool {
+            name: name.to_vec(),
+            value,
+        },
+        ValueError::Number {
+            value,
+            origin,
+            reason,
+            ..
+        } => ValueError::Number {
+            name: name.to_vec(),
+            value,
+            origin,
+            reason,
+        },
+        other => other,
+    }
 }
 
 /// The components `core.fsync` names; `none` is taken only as all that
@@ -1213,6 +1246,123 @@ mod tests {
             check_config(b"[core]\n\tuntrackedCache\n", b"c", false)
                 .1
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_config_name_cut_at_a_nul_attaches_to_an_existing_lowercased_key() {
+        // Existing then NUL-cut missing value for `core.editor`.
+        assert_eq!(
+            refusal("[core]\n\teditor = vim\n[core \"Editor\0\"]\n\ty\n"),
+            (
+                vec!["missing value for 'core.editor'".into()],
+                "bad config variable 'core.editor' in file '.git/config' at line 4".into()
+            )
+        );
+        // Existing in an earlier file then NUL-cut in a later file.
+        let cx = IncludeContext::default();
+        let mut reader = Reader::default();
+        reader.read(
+            ConfigFile::Data(b"[core]\n\teditor = vim\n".to_vec()),
+            Scope::Global,
+            b"global",
+        );
+        reader.read(
+            ConfigFile::Data(b"[core \"Editor\0\"]\n\ty\n".to_vec()),
+            Scope::Local,
+            b".git/config",
+        );
+        let err = reader.finish(true, &cx, &mut Vec::new()).unwrap_err();
+        assert_eq!(err.errors(), ["missing value for 'core.editor'"]);
+        assert_eq!(
+            err.to_string(),
+            "bad config variable 'core.editor' in file '.git/config' at line 2"
+        );
+
+        // Existing then NUL-cut bad boolean for `core.autocrlf` names lowercase.
+        assert_eq!(
+            refusal("[core]\n\tautocrlf = false\n[core \"Autocrlf\0\"]\n\ty = notabool\n"),
+            (
+                vec![],
+                "bad boolean config value 'notabool' for 'core.autocrlf'".into()
+            )
+        );
+        // Existing then NUL-cut bad integer for `core.compression` names lowercase.
+        assert_eq!(
+            refusal("[core]\n\tcompression = 0\n[core \"Compression\0\"]\n\ty = notanint\n"),
+            (
+                vec![],
+                "bad numeric config value 'notanint' for 'core.compression' in file .git/config: invalid unit".into()
+            )
+        );
+
+        // NUL-cut without an existing lowercased key is ignored.
+        for ok in [
+            "[core \"Editor\0\"]\n\ty\n",
+            "[core \"Autocrlf\0\"]\n\ty = notabool\n",
+            "[core \"Autocrlf\0\"]\n\ty = notabool\n[core]\n\tautocrlf = false\n",
+            "[core \"Editor\0\"]\n\ty = vim\n[core \"Editor\0\"]\n\tz\n",
+            "[core]\n\teditor = vim\n[core \"Editor.x\0\"]\n\ty\n",
+        ] {
+            assert!(read(ok).0.is_ok(), "{ok:?}");
+        }
+
+        // NUL-before-normal does not poison the normal key; the normal entry still fails on its own line.
+        assert_eq!(
+            refusal("[core \"Editor\0\"]\n\ty = vim\n[core]\n\teditor\n"),
+            (
+                vec!["missing value for 'core.editor'".into()],
+                "bad config variable 'core.editor' in file '.git/config' at line 4".into()
+            )
+        );
+
+        // Lowercase NUL-cut already equals the lowercased key and is checked alone.
+        assert_eq!(
+            refusal("[core \"autocrlf\0\"]\n\ty = notabool\n"),
+            (
+                vec![],
+                "bad boolean config value 'notabool' for 'core.autocrlf'".into()
+            )
+        );
+        assert_eq!(
+            refusal("[core \"editor\0\"]\n\ty\n"),
+            (
+                vec!["missing value for 'core.editor'".into()],
+                "bad config variable 'core.editor' in file '.git/config' at line 2".into()
+            )
+        );
+
+        // Repository keys and `core.bare` follow the same rule.
+        assert_eq!(
+            refusal("[core]\n\tcommitgraph = true\n[core \"CommitGraph\0\"]\n\ty = maybe\n"),
+            (
+                vec![],
+                "bad boolean config value 'maybe' for 'core.commitgraph'".into()
+            )
+        );
+        assert!(
+            read(
+                "[core]\n\tcommitgraph = true\n[core \"CommitGraph\0\"]\n\ty = maybe\n[core]\n\tcommitgraph = false\n"
+            )
+            .0
+            .is_ok()
+        );
+        assert_eq!(
+            refusal("[core]\n\tbare = false\n[core \"Bare\0\"]\n\ty = maybe\n"),
+            (
+                vec![],
+                "bad boolean config value 'maybe' for 'core.bare'".into()
+            )
+        );
+        let mut reader = Reader::default();
+        reader.read(
+            ConfigFile::Data(b"[core]\n\tbare = false\n[core \"Bare\0\"]\n\ty\n".to_vec()),
+            Scope::Local,
+            b".git/config",
+        );
+        assert_eq!(
+            reader.finish(true, &cx, &mut Vec::new()).unwrap(),
+            Some(true)
         );
     }
 }

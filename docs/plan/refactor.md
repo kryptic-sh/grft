@@ -349,8 +349,6 @@ workflow YAML itself, and, at a tag, the publish jobs.
   Its slice 8 (refs) takes `head.rs`: plan slice 1 first. Its slice 9 grows
   `rev_parse` and its slice 11 grows config: plan slices 2 and 17 first.
 - **Behaviour fixes in the backlog** stay apart.
-  [The config name cut at a NUL](../backlog/config-name-cut-at-nul.md) is in
-  `Reader::finish`: after slice 2.
   [Byte-exact error messages](../backlog/config-error-bytes.md) change
   the error types: after slice 21.
 - The [write path](write-path.md) and the [later phases](later-phases.md) start
