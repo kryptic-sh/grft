@@ -427,7 +427,10 @@ impl<'a, V: Visit> Walk<'a, V> {
         } else {
             return Ok(false);
         };
-        let flags = Flags { casefold };
+        let flags = Flags {
+            casefold,
+            ..Flags::default()
+        };
         Ok(match kind {
             Kind::GitDir | Kind::WorkTree => {
                 let Some(repo) = &self.cx.repo else {

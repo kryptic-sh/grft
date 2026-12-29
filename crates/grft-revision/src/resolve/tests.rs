@@ -28,7 +28,10 @@ use crate::{
     RevSuffix,
     RevisionError,
     SearchPattern,
+    independent_commits,
+    is_ancestor,
     merge_bases,
+    merge_bases_many,
     parse_range_spec,
     parse_rev_spec,
     resolve_range,
@@ -858,4 +861,21 @@ fn crisscross_merge_bases_and_tag_depth_limit() {
         resolve_single(&repo.odb, &repo.refs, b"deep^{}"),
         Err(RevisionError::TagLoop { max_depth: 64, .. })
     ));
+
+    assert!(is_ancestor(&repo.odb, root, a).unwrap());
+    assert!(!is_ancestor(&repo.odb, a, root).unwrap());
+    assert!(!is_ancestor(&repo.odb, a, unrelated).unwrap());
+
+    assert_eq!(
+        merge_bases_many(&repo.odb, &[a, b, root], false).unwrap(),
+        vec![y, x]
+    );
+    assert_eq!(
+        merge_bases_many(&repo.odb, &[a, b, root], true).unwrap(),
+        vec![root]
+    );
+    assert_eq!(
+        independent_commits(&repo.odb, &[root, a, x, unrelated, a]).unwrap(),
+        vec![a, unrelated]
+    );
 }

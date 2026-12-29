@@ -483,7 +483,14 @@ pub fn wildmatch(data: &[u8]) {
         None => (data, &b""[..]),
     };
     let exact = wildmatch(pattern, text, Flags::default());
-    let folded = wildmatch(pattern, text, Flags { casefold: true });
+    let folded = wildmatch(
+        pattern,
+        text,
+        Flags {
+            casefold: true,
+            ..Flags::default()
+        },
+    );
     let plain = !pattern.iter().any(|b| b"*?[\\".contains(b));
     // Folding lowers the text but not a set's characters or an escaped
     // one, so `[A]` and `\A` stop matching `A` (as in git); outside sets

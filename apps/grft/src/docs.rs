@@ -170,8 +170,12 @@ fn command() -> Command {
         .subcommand(Command::new("version").about("Print the version"))
         .subcommand(cat_file())
         .subcommand(count_objects())
+        .subcommand(describe())
         .subcommand(for_each_ref())
         .subcommand(ls_tree())
+        .subcommand(merge_base())
+        .subcommand(name_rev())
+        .subcommand(rev_list())
         .subcommand(rev_parse())
         .subcommand(show_ref())
         .subcommand(symbolic_ref())
@@ -213,6 +217,163 @@ fn ls_tree() -> Command {
                 .num_args(0..=1)
                 .require_equals(true),
         )
+}
+
+fn describe() -> Command {
+    Command::new("describe")
+        .about("Give an object a human readable name based on an available ref")
+        .arg(flag("all", "Use any ref"))
+        .arg(flag("tags", "Use any tag, even unannotated"))
+        .arg(flag("long", "Always use long format"))
+        .arg(flag("first-parent", "Only follow first parent"))
+        .arg(
+            value("abbrev", "n", "Use <n> digits to display object names")
+                .long("abbrev")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag("exact-match", "Only output exact matches"))
+        .arg(value("candidates", "n", "Consider <n> most recent tags").long("candidates"))
+        .arg(
+            value("match", "pattern", "Only consider tags matching <pattern>")
+                .long("match")
+                .action(ArgAction::Append),
+        )
+        .arg(
+            value(
+                "exclude",
+                "pattern",
+                "Do not consider tags matching <pattern>",
+            )
+            .long("exclude")
+            .action(ArgAction::Append),
+        )
+        .arg(flag("always", "Show abbreviated commit object as fallback"))
+}
+
+fn merge_base() -> Command {
+    Command::new("merge-base")
+        .about("Find as good common ancestors as possible for a merge")
+        .arg(short_flag("all", 'a', "Output all common ancestors").long("all"))
+        .arg(flag("octopus", "Find ancestors for a single n-way merge"))
+        .arg(flag(
+            "is-ancestor",
+            "Is the first one ancestor of the other?",
+        ))
+        .arg(flag("independent", "List revs not reachable from others"))
+}
+
+fn name_rev() -> Command {
+    Command::new("name-rev")
+        .about("Find symbolic names for given revs")
+        .arg(flag(
+            "name-only",
+            "Print only ref-based names (no object names)",
+        ))
+        .arg(flag("tags", "Only use tags to name the commits"))
+        .arg(
+            value("refs", "pattern", "Only use refs matching <pattern>")
+                .long("refs")
+                .action(ArgAction::Append),
+        )
+        .arg(
+            value("exclude", "pattern", "Ignore refs matching <pattern>")
+                .long("exclude")
+                .action(ArgAction::Append),
+        )
+        .arg(flag("all", "List all commits reachable from all refs"))
+        .arg(flag(
+            "undefined",
+            "Allow to print `undefined` names (default)",
+        ))
+        .arg(flag("no-undefined", "Die when a reference is undefined"))
+        .arg(flag("always", "Show abbreviated commit object as fallback"))
+}
+
+fn rev_list() -> Command {
+    Command::new("rev-list")
+        .about("Lists commit objects in reverse chronological order")
+        .arg(flag(
+            "all",
+            "Pretend as if all the refs in refs/ are listed",
+        ))
+        .arg(
+            value(
+                "branches",
+                "pattern",
+                "Pretend as if all branches are listed",
+            )
+            .long("branches")
+            .num_args(0..=1)
+            .require_equals(true),
+        )
+        .arg(
+            value("tags", "pattern", "Pretend as if all tags are listed")
+                .long("tags")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(
+            value("remotes", "pattern", "Pretend as if all remotes are listed")
+                .long("remotes")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag("not", "Reverses the meaning of the ^ prefix"))
+        .arg(
+            value("max-count", "n", "Limit the number of commits to output")
+                .short('n')
+                .long("max-count"),
+        )
+        .arg(
+            value(
+                "skip",
+                "n",
+                "Skip <n> commits before starting to show output",
+            )
+            .long("skip"),
+        )
+        .arg(flag("reverse", "Output the commits in reverse order"))
+        .arg(flag(
+            "count",
+            "Print a number stating how many commits would have been listed",
+        ))
+        .arg(flag(
+            "first-parent",
+            "Follow only the first parent commit upon seeing a merge",
+        ))
+        .arg(flag("merges", "Print only merge commits"))
+        .arg(flag(
+            "no-merges",
+            "Do not print commits with more than one parent",
+        ))
+        .arg(flag("topo-order", "Show commits in topological order"))
+        .arg(flag("date-order", "Show commits in commit timestamp order"))
+        .arg(flag(
+            "author-date-order",
+            "Show commits in author timestamp order",
+        ))
+        .arg(flag("parents", "Print also the parents of the commit"))
+        .arg(flag("boundary", "Output excluded boundary commits"))
+        .arg(flag(
+            "abbrev-commit",
+            "Show only a prefix of the full object name",
+        ))
+        .arg(
+            value("abbrev", "n", "Use <n> digits to display object names")
+                .long("abbrev")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag("no-abbrev", "Do not abbreviate object names"))
+        .arg(flag(
+            "oneline",
+            "Shorthand for --abbrev-commit and first line of commit message",
+        ))
+        .arg(flag(
+            "ancestry-path",
+            "Limit to commits directly on the ancestry chain",
+        ))
 }
 
 fn show_ref() -> Command {

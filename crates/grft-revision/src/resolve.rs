@@ -25,7 +25,12 @@ use grft_refs::{
     RefStore,
     is_valid_refname,
 };
-pub use merge_base::merge_bases;
+pub use merge_base::{
+    independent_commits,
+    is_ancestor,
+    merge_bases,
+    merge_bases_many,
+};
 use reflog::resolve_reflog_suffix;
 use search::{
     search_all_refs,
@@ -583,7 +588,7 @@ fn peel_with_kind(
     }
 }
 
-fn peel_tags_to_non_tag(
+pub(crate) fn peel_tags_to_non_tag(
     odb: &Odb,
     start: ObjectId,
 ) -> Result<(ObjectId, ObjectType), RevisionError> {
@@ -621,7 +626,7 @@ fn read_peeled_commit_parents(
     Ok((oid, parsed.parents))
 }
 
-fn peel_to_commit_oid(odb: &Odb, start: ObjectId) -> Result<ObjectId, RevisionError> {
+pub(crate) fn peel_to_commit_oid(odb: &Odb, start: ObjectId) -> Result<ObjectId, RevisionError> {
     let (oid, kind) = peel_tags_to_non_tag(odb, start)?;
     if kind != ObjectType::Commit {
         return Err(RevisionError::InvalidObjectType {

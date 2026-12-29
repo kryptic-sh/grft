@@ -1,0 +1,272 @@
+# History walking and inspection commands (`rev-list`, `merge-base`, `name-rev`,
+# `describe`) compared against git in both SHA-1 and SHA-256 repositories.
+
+[[cases]]
+name = "rev_list_linear_and_pagination"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "commit -q --allow-empty -m c3",
+  "commit -q --allow-empty -m 'c4\ncontinued\n\nbody'",
+]
+run = [
+  "rev-list HEAD",
+  "rev-list --count HEAD",
+  "rev-list -2 HEAD",
+  "rev-list -n 2 HEAD",
+  "rev-list --max-count=2 --skip=1 HEAD",
+  "rev-list --reverse HEAD",
+  "rev-list --reverse --max-count=2 --skip=1 HEAD",
+  "rev-list --oneline HEAD",
+  "rev-list --abbrev-commit HEAD",
+  "-c core.abbrev=no rev-list --abbrev-commit HEAD",
+  "rev-list --abbrev-commit --abbrev=4 HEAD",
+  "rev-list --abbrev-commit --abbrev=0 HEAD",
+  "rev-list --no-abbrev --abbrev-commit HEAD",
+  "rev-list --abbrev=5 HEAD",
+  "rev-list --parents HEAD",
+  "rev-list --oneline --parents HEAD",
+]
+
+[[cases]]
+name = "rev_list_branching_merges_and_ranges"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m root",
+  "tag -a v0 -m 'tag v0'",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m m1",
+  "checkout -q -b feat",
+  "commit -q --allow-empty --date='@1700005000 +0000' -m f1",
+  "commit -q --allow-empty --date='@1700006000 +0000' -m f2",
+  "tag light-f2",
+  "checkout -q main",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m m2",
+  "merge -q --no-ff feat -m 'merge feat'",
+  "commit -q --allow-empty --date='@1700007000 +0000' -m m3",
+]
+run = [
+  "rev-list --first-parent HEAD",
+  "rev-list --merges HEAD",
+  "rev-list --no-merges HEAD",
+  "rev-list --merges --no-merges HEAD",
+  "rev-list feat..main",
+  "rev-list main..feat",
+  "rev-list main...feat",
+  "rev-list ^feat main",
+  "rev-list --not feat --not main",
+  "rev-list --boundary feat..main",
+  "rev-list --boundary --first-parent feat..main",
+  "rev-list --boundary --parents feat..main",
+  "rev-list --boundary --reverse feat..main",
+  "rev-list --boundary --merges feat..main",
+  "rev-list --boundary --max-count=1 feat..main",
+  "rev-list --count --boundary feat..main",
+  "rev-list --topo-order HEAD",
+  "rev-list --date-order HEAD",
+  "rev-list --author-date-order HEAD",
+  "rev-list --topo-order --reverse HEAD",
+  "rev-list --all",
+  "rev-list --branches",
+  "rev-list --branches=ma*",
+  "rev-list --tags",
+  "rev-list --tags=v*",
+]
+
+[[cases]]
+name = "rev_list_ancestry_path_and_errors"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m root",
+  "commit -q --allow-empty -m m1",
+  "tag base-m1",
+  "checkout -q --orphan side",
+  "commit -q --allow-empty -m side1",
+  "checkout -q main",
+  "merge -q --allow-unrelated-histories --no-ff side -m 'merge side'",
+  "commit -q --allow-empty -m m2",
+]
+run = [
+  "rev-list base-m1..main",
+  "rev-list --ancestry-path base-m1..main",
+  "rev-list --ancestry-path --boundary base-m1..main",
+  "rev-list HEAD^{tree}",
+  "rev-list HEAD --",
+  "rev-list --tags=nonexistent*",
+  "rev-list",
+  "rev-list -- HEAD",
+  "rev-list --not",
+  "rev-list --unknown-flag",
+  "rev-list -n nope HEAD",
+  "rev-list --skip=nope HEAD",
+  "rev-list nonexistent",
+]
+
+[[cases]]
+name = "merge_base_common_ancestors_and_crisscross"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m root",
+  "tag base-root",
+  "checkout -q -b branch-b",
+  "commit -q --allow-empty -m b1",
+  "tag tip-b1",
+  "checkout -q main",
+  "commit -q --allow-empty -m a1",
+  "tag tip-a1",
+  "merge -q --no-ff tip-b1 -m a2",
+  "checkout -q branch-b",
+  "merge -q --no-ff tip-a1 -m b2",
+  "checkout -q main",
+  "branch side tip-a1",
+  "checkout -q --orphan unrelated",
+  "commit -q --allow-empty -m orphan1",
+  "checkout -q main",
+]
+run = [
+  "merge-base main branch-b",
+  "merge-base --all main branch-b",
+  "merge-base --octopus main branch-b",
+  "merge-base main branch-b base-root",
+  "merge-base --all main branch-b base-root",
+  "merge-base --octopus main branch-b base-root",
+  "merge-base --is-ancestor base-root main",
+  "merge-base --is-ancestor main base-root",
+  "merge-base --is-ancestor main unrelated",
+  "merge-base --independent main branch-b side base-root unrelated",
+  "merge-base --independent main main",
+  "merge-base main unrelated",
+  "merge-base --all main unrelated",
+  "merge-base --octopus main unrelated",
+  "merge-base",
+  "merge-base main",
+  "merge-base --is-ancestor main",
+  "merge-base --is-ancestor main main main",
+  "merge-base --is-ancestor --all main branch-b",
+  "merge-base --independent --octopus main",
+  "merge-base --no-is-ancestor main branch-b",
+  "merge-base HEAD^{tree} main",
+  "merge-base nonexistent main",
+]
+
+[[cases]]
+name = "merge_base_tag_to_blob"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m 'add file'",
+  "tag -a blobtag -m 'blob tag' HEAD:a.txt",
+]
+run = [
+  "merge-base blobtag main",
+]
+
+[[cases]]
+name = "name_rev_tags_branches_and_filters"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "tag -a v1 -m 'tag v1'",
+  "checkout -q -b feat",
+  "commit -q --allow-empty -m f1",
+  "checkout -q main",
+  "commit -q --allow-empty -m c2",
+  "merge -q --no-ff feat -m 'merge feat'",
+  "commit -q --allow-empty -m c3",
+  "checkout -q --orphan orphan",
+  "commit -q --allow-empty -m orphan1",
+  "checkout -q main",
+]
+run = [
+  "name-rev HEAD",
+  "name-rev HEAD~1",
+  "name-rev HEAD~1^2",
+  "name-rev v1",
+  "name-rev --tags HEAD",
+  "name-rev --tags v1",
+  "name-rev --name-only HEAD",
+  "name-rev --name-only --tags v1",
+  "name-rev --refs=heads/* HEAD",
+  "name-rev --refs=refs/heads/* HEAD",
+  "name-rev --refs=tags/* v1",
+  "name-rev --exclude=tags/* v1",
+  "name-rev --no-undefined orphan",
+  "name-rev --always --tags HEAD",
+  "name-rev --no-undefined --always --tags HEAD",
+  "name-rev --no-undefined --tags HEAD",
+  "name-rev HEAD^{tree}",
+  "name-rev --undefined 0000000",
+  "name-rev",
+  "name-rev --all HEAD",
+]
+
+[[cases]]
+name = "name_rev_all_single_commit"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m only",
+]
+run = [
+  "name-rev --all",
+  "name-rev --all --name-only",
+  "name-rev --all --tags",
+  "name-rev --all --tags --always",
+  "name-rev --all --tags --no-undefined",
+  "name-rev --all --tags --no-undefined --always",
+  "-c core.abbrev=no name-rev --all --tags --no-undefined --always",
+]
+
+[[cases]]
+name = "describe_tags_all_patterns_and_errors"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "tag -a v1.0 -m 'v1.0'",
+  "tag -a rel/v1.0 -m 'rel/v1.0'",
+  "commit -q --allow-empty -m c2",
+  "checkout -q -b feat/sub",
+  "commit -q --allow-empty -m f1",
+  "tag light-f1",
+  "checkout -q main",
+  "merge -q --no-ff feat/sub -m 'merge feat'",
+  "commit -q --allow-empty -m c3",
+  "checkout -q --orphan orphan",
+  "commit -q --allow-empty -m orphan1",
+  "checkout -q main",
+]
+run = [
+  "describe",
+  "describe HEAD",
+  "describe v1.0",
+  "describe --long v1.0",
+  "describe --tags HEAD",
+  "describe --all HEAD",
+  "describe --all v1.0",
+  "describe --first-parent HEAD",
+  "describe --abbrev=4 HEAD",
+  "describe --abbrev=0 HEAD",
+  "describe --no-abbrev HEAD",
+  "describe --exact-match v1.0",
+  "describe --exact-match HEAD",
+  "describe --exact-match --always HEAD",
+  "describe --candidates=0 v1.0",
+  "describe --candidates=0 HEAD",
+  "describe --no-candidates v1.0",
+  "describe --no-candidates HEAD",
+  "describe --match 'v1*' HEAD",
+  "describe --match 'rel*' HEAD",
+  "describe --tags --match 'light*' --exclude 'v*' HEAD",
+  "describe --match 'nope*' --always HEAD",
+  "describe --match 'nope*' --always --abbrev=0 HEAD",
+  "describe --match 'nope*' HEAD",
+  "describe orphan",
+  "describe --always orphan",
+  "describe HEAD^{tree}",
+  "describe nonexistent",
+  "describe --abbrev=0 --long HEAD",
+  "describe -h",
+  "rev-list --branches=feat",
+  "rev-list --branches=feat*",
+  "name-rev --refs=rel* rel/v1.0",
+]

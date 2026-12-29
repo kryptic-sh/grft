@@ -7,6 +7,7 @@ use std::io::Write;
 use grft_core::hash::ObjectId;
 use grft_core::object::{
     Commit,
+    EntryMode,
     ObjectType,
     Tag,
     Tree,
@@ -311,9 +312,47 @@ fn build_path_filter(
     Ok(PathFilter::Specs(specs))
 }
 
+struct OwnedTreeEntry {
+    mode: EntryMode,
+    name: Vec<u8>,
+    oid: ObjectId,
+}
+
+struct TreeFrame {
+    entries: Vec<OwnedTreeEntry>,
+    next_idx: usize,
+    pop_comp: bool,
+}
+
+fn read_tree_entries(
+    odb: &Odb,
+    repo: &Repository,
+    tree_oid: ObjectId,
+    stderr: &mut dyn Write,
+) -> Result<Vec<OwnedTreeEntry>, u8> {
+    let obj = match odb.read_object(&tree_oid) {
+        Ok(obj) => obj,
+        Err(err) => return Err(fatal_bytes(stderr, err.to_string().as_bytes())),
+    };
+    if obj.kind != ObjectType::Tree {
+        return Err(fatal_bytes(stderr, b"not a tree object"));
+    }
+    let tree = Tree::parse(repo.object_format(), &obj.data)
+        .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+    Ok(tree
+        .entries()
+        .iter()
+        .map(|entry| OwnedTreeEntry {
+            mode: entry.mode,
+            name: entry.name.to_vec(),
+            oid: entry.oid,
+        })
+        .collect())
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "recursive tree walk shares command state and output writers"
+    reason = "iterative tree walk shares command state and output writers"
 )]
 fn walk_tree(
     odb: &Odb,
@@ -330,19 +369,30 @@ fn walk_tree(
     if dir_comps.len() > MAX_TREE_DEPTH {
         return Err(fatal_bytes(stderr, b"exceeded maximum tree depth"));
     }
-    let obj = match odb.read_object(&tree_oid) {
-        Ok(obj) => obj,
-        Err(err) => return Err(fatal_bytes(stderr, err.to_string().as_bytes())),
-    };
-    if obj.kind != ObjectType::Tree {
-        return Err(fatal_bytes(stderr, b"not a tree object"));
-    }
-    let tree = Tree::parse(repo.object_format(), &obj.data)
-        .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+    let root_entries = read_tree_entries(odb, repo, tree_oid, stderr)?;
+    let mut stack = vec![TreeFrame {
+        entries: root_entries,
+        next_idx: 0,
+        pop_comp: false,
+    }];
 
-    for entry in tree.entries() {
-        dir_comps.push(entry.name.to_vec());
-        let is_tree = entry.mode.object_type() == ObjectType::Tree;
+    while let Some(frame) = stack.last_mut() {
+        if frame.next_idx >= frame.entries.len() {
+            let pop_comp = frame.pop_comp;
+            stack.pop();
+            if pop_comp {
+                dir_comps.pop();
+            }
+            continue;
+        }
+        let idx = frame.next_idx;
+        frame.next_idx += 1;
+        let mode = frame.entries[idx].mode;
+        let oid = frame.entries[idx].oid;
+        let name = frame.entries[idx].name.clone();
+
+        dir_comps.push(name);
+        let is_tree = mode.object_type() == ObjectType::Tree;
         let (matches, descend) = eval_filter(filter, dir_comps, is_tree, opts.recursive);
 
         let emit_self = if is_tree {
@@ -356,18 +406,30 @@ fn walk_tree(
         };
 
         if emit_self {
+            let borrowed_name = dir_comps.last().map_or(&[][..], Vec::as_slice);
+            let entry = TreeEntry {
+                mode,
+                name: borrowed_name,
+                oid,
+            };
             emit_entry(
-                odb, repo, opts, tokens, prefix, dir_comps, entry, stdout, stderr,
+                odb, repo, opts, tokens, prefix, dir_comps, &entry, stdout, stderr,
             )?;
         }
 
         if descend {
-            walk_tree(
-                odb, repo, opts, tokens, filter, prefix, entry.oid, dir_comps, stdout, stderr,
-            )?;
+            if dir_comps.len() > MAX_TREE_DEPTH {
+                return Err(fatal_bytes(stderr, b"exceeded maximum tree depth"));
+            }
+            let child_entries = read_tree_entries(odb, repo, oid, stderr)?;
+            stack.push(TreeFrame {
+                entries: child_entries,
+                next_idx: 0,
+                pop_comp: true,
+            });
+        } else {
+            dir_comps.pop();
         }
-
-        dir_comps.pop();
     }
 
     Ok(())

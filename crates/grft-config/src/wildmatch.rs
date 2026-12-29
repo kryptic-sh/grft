@@ -17,10 +17,22 @@
 //! end, an unknown `[:class:]`) matches nothing.
 
 /// How a pattern is matched.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flags {
     /// ASCII letters match in either case.
     pub casefold: bool,
+    /// Pathname matching (`WM_PATHNAME`): `*`, `?`, and `[...]` do not match `/`,
+    /// and `**/` / `**` match across path components. Defaults to `true`.
+    pub pathname: bool,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        Self {
+            casefold: false,
+            pathname: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +126,7 @@ impl Class {
 }
 
 /// The pattern's tokens, or `None` when it is not well formed.
-fn tokens(pattern: &[u8]) -> Option<Vec<Token>> {
+fn tokens(pattern: &[u8], pathname: bool) -> Option<Vec<Token>> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < pattern.len() {
@@ -132,16 +144,16 @@ fn tokens(pattern: &[u8]) -> Option<Vec<Token>> {
                 let starts_component = i == 0 || pattern[i - 1] == b'/';
                 let after = pattern.get(i + run);
                 let escaped_slash = pattern[i + run..].starts_with(b"\\/");
-                if run >= 2 && starts_component && after == Some(&b'/') {
+                if pathname && run >= 2 && starts_component && after == Some(&b'/') {
                     out.push(Token::AnyDirs);
                     i += run + 1;
-                } else if run >= 2 && starts_component && escaped_slash {
+                } else if pathname && run >= 2 && starts_component && escaped_slash {
                     // Before an escaped `/`, `**` runs across components,
                     // but the `/` must follow: `x/**\/y` takes `x/a/y`, not
                     // `x/y`.
                     out.push(Token::Rest);
                     i += run;
-                } else if run >= 2 && starts_component && after.is_none() {
+                } else if pathname && run >= 2 && starts_component && after.is_none() {
                     out.push(Token::Rest);
                     i += run;
                 } else {
@@ -212,7 +224,7 @@ fn set(pattern: &[u8], mut i: usize) -> Option<(One, usize)> {
 
 /// Whether `pattern` matches all of `text`, as git matches a path.
 pub fn wildmatch(pattern: &[u8], text: &[u8], flags: Flags) -> bool {
-    let Some(tokens) = tokens(pattern) else {
+    let Some(tokens) = tokens(pattern, flags.pathname) else {
         return false;
     };
     // matched[t] after token k: whether the tokens so far match text[..t].
@@ -227,8 +239,9 @@ pub fn wildmatch(pattern: &[u8], text: &[u8], flags: Flags) -> bool {
         match token {
             Token::Star => {
                 for t in 0..=n {
-                    // Through the run of non-`/` characters from a match.
-                    if row[t] || (t > 0 && next[t - 1] && text[t - 1] != b'/') {
+                    // Through the run of matching characters (`!`=`/` when pathname).
+                    if row[t] || (t > 0 && next[t - 1] && (!flags.pathname || text[t - 1] != b'/'))
+                    {
                         next[t] = true;
                     }
                 }
@@ -277,9 +290,9 @@ fn single(token: &One, c: u8, flags: Flags) -> bool {
     match token {
         One::Byte(b) => fold(*b) == fold(c),
         One::Escaped(b) => *b == fold(c),
-        One::Any => c != b'/',
+        One::Any => !flags.pathname || c != b'/',
         One::Set { negated, items } => {
-            if c == b'/' {
+            if flags.pathname && c == b'/' {
                 return false;
             }
             // Folding, git lowers the text's character and compares it with

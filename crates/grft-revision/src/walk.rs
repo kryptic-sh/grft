@@ -1,0 +1,742 @@
+//! Commit DAG history walking with ordering, range exclusion, ancestry-path,
+//! first-parent, merge-filter, boundary, and pagination options.
+
+use std::cmp::Reverse;
+use std::collections::{
+    BinaryHeap,
+    HashMap,
+    HashSet,
+    VecDeque,
+};
+
+use grft_hash::ObjectId;
+use grft_object::{
+    Commit,
+    ObjectType,
+};
+use grft_odb::Odb;
+
+use crate::RevisionError;
+use crate::resolve::peel_tags_to_non_tag;
+
+/// Number of `UNINTERESTING`-only commits walked past the oldest positive commit
+/// before stopping, matching git's `SLOP` heuristic for minor clock skew.
+const UNINTERESTING_SLOP: usize = 5;
+
+/// Ordering applied when walking commit history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WalkOrder {
+    /// Reverse chronological by committer timestamp using a priority queue.
+    #[default]
+    Default,
+    /// Topological order: no parent appears before all its children, grouping
+    /// branch lines together (LIFO stack).
+    Topo,
+    /// Topological order with tie-breaking by committer timestamp descending.
+    Date,
+    /// Topological order with tie-breaking by author timestamp descending.
+    AuthorDate,
+}
+
+/// Options controlling [`walk_commits`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WalkOptions {
+    /// Ordering mode.
+    pub order: WalkOrder,
+    /// Reverse the final commit list (applied after `skip` and `max_count`).
+    pub reverse: bool,
+    /// Follow only the first parent on positive commits.
+    pub first_parent: bool,
+    /// Emit only merge commits (two or more parents).
+    pub merges_only: bool,
+    /// Emit only non-merge commits (zero or one parent).
+    pub no_merges: bool,
+    /// Emit at most this many non-boundary commits.
+    pub max_count: Option<usize>,
+    /// Skip this many non-boundary commits before emitting.
+    pub skip: Option<usize>,
+    /// Restrict to commits on a path from at least one negative commit to at
+    /// least one positive commit.
+    pub ancestry_path: bool,
+    /// Also emit boundary commits (unemitted parents of emitted commits).
+    pub boundary: bool,
+}
+
+/// A commit produced by [`walk_commits`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkCommit {
+    /// The commit object ID.
+    pub oid: ObjectId,
+    /// The commit's parent IDs in commit-header order.
+    pub parents: Vec<ObjectId>,
+    /// Whether this entry is a boundary commit (an unemitted parent of an
+    /// emitted commit when [`WalkOptions::boundary`] is set).
+    pub boundary: bool,
+}
+
+#[derive(Clone)]
+struct CommitInfo {
+    committer_ts: i64,
+    author_ts: i64,
+    parents: Vec<ObjectId>,
+}
+
+#[derive(Clone, Copy)]
+struct NodeMark {
+    from_positive: bool,
+    uninteresting: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HeapItem {
+    ts: i64,
+    seq: usize,
+    oid: ObjectId,
+}
+
+impl Ord for HeapItem {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.ts
+            .cmp(&other.ts)
+            .then_with(|| Reverse(self.seq).cmp(&Reverse(other.seq)))
+            .then_with(|| self.oid.cmp(&other.oid))
+    }
+}
+
+impl PartialOrd for HeapItem {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Walks the commit DAG starting from `positive` tips and excluding commits
+/// reachable from `negative` tips, according to `opts`.
+///
+/// Annotated tags in `positive` and `negative` are peeled to commits; non-commit
+/// objects (trees, blobs) are ignored.
+///
+/// # Errors
+///
+/// Returns [`RevisionError`] if reading or parsing a commit or tag fails, or if
+/// a topological walk encounters a cycle in the commit graph.
+pub fn walk_commits(
+    odb: &Odb,
+    positive: &[ObjectId],
+    negative: &[ObjectId],
+    opts: &WalkOptions,
+) -> Result<Vec<WalkCommit>, RevisionError> {
+    let pos_tips = peel_commit_tips(odb, positive)?;
+    if pos_tips.is_empty() {
+        return Ok(Vec::new());
+    }
+    let neg_tips = peel_commit_tips(odb, negative)?;
+
+    let mut cache: HashMap<ObjectId, CommitInfo> = HashMap::new();
+    let mut nodes = collect_subgraph(odb, &pos_tips, &neg_tips, opts, &mut cache)?;
+
+    if opts.ancestry_path && !neg_tips.is_empty() {
+        filter_ancestry_path(&pos_tips, &neg_tips, opts.first_parent, &cache, &mut nodes);
+    }
+
+    let active_set: HashSet<ObjectId> = nodes
+        .iter()
+        .filter_map(|(&oid, mark)| (mark.from_positive && !mark.uninteresting).then_some(oid))
+        .collect();
+
+    if active_set.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let ordered = match opts.order {
+        WalkOrder::Default => order_default(&pos_tips, &active_set, opts.first_parent, &cache),
+        WalkOrder::Topo => order_topo(&pos_tips, &active_set, opts.first_parent, &cache)?,
+        WalkOrder::Date => {
+            order_topo_by_date(&pos_tips, &active_set, opts.first_parent, false, &cache)?
+        }
+        WalkOrder::AuthorDate => {
+            order_topo_by_date(&pos_tips, &active_set, opts.first_parent, true, &cache)?
+        }
+    };
+
+    let mut out = apply_filters_and_limits(&ordered, opts, &cache);
+
+    if opts.boundary {
+        append_boundary_commits(odb, &mut out, &mut cache)?;
+    }
+
+    if opts.reverse {
+        out.reverse();
+    }
+
+    Ok(out)
+}
+
+fn peel_commit_tips(odb: &Odb, oids: &[ObjectId]) -> Result<Vec<ObjectId>, RevisionError> {
+    let mut out = Vec::with_capacity(oids.len());
+    let mut seen = HashSet::new();
+    for &oid in oids {
+        let (target, kind) = peel_tags_to_non_tag(odb, oid)?;
+        if kind == ObjectType::Commit && seen.insert(target) {
+            out.push(target);
+        }
+    }
+    Ok(out)
+}
+
+fn load_commit<'a>(
+    odb: &Odb,
+    oid: ObjectId,
+    cache: &'a mut HashMap<ObjectId, CommitInfo>,
+) -> Result<&'a CommitInfo, RevisionError> {
+    use std::collections::hash_map::Entry;
+    match cache.entry(oid) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let obj = odb.read_object(&oid)?;
+            if obj.kind != ObjectType::Commit {
+                return Err(RevisionError::InvalidObjectType {
+                    oid,
+                    expected: "commit",
+                    actual: obj.kind,
+                });
+            }
+            let commit = Commit::parse(odb.format(), &obj.data)?;
+            Ok(entry.insert(CommitInfo {
+                committer_ts: commit.committer.timestamp,
+                author_ts: commit.author.timestamp,
+                parents: commit.parents,
+            }))
+        }
+    }
+}
+
+fn collect_subgraph(
+    odb: &Odb,
+    pos_tips: &[ObjectId],
+    neg_tips: &[ObjectId],
+    opts: &WalkOptions,
+    cache: &mut HashMap<ObjectId, CommitInfo>,
+) -> Result<HashMap<ObjectId, NodeMark>, RevisionError> {
+    let mut nodes: HashMap<ObjectId, NodeMark> = HashMap::new();
+    let mut queue: BinaryHeap<HeapItem> = BinaryHeap::new();
+    let mut queued_positive: HashSet<ObjectId> = HashSet::new();
+    let mut seq = 0usize;
+
+    for &oid in pos_tips {
+        let ts = load_commit(odb, oid, cache)?.committer_ts;
+        nodes.insert(
+            oid,
+            NodeMark {
+                from_positive: true,
+                uninteresting: false,
+            },
+        );
+        queued_positive.insert(oid);
+        queue.push(HeapItem { ts, seq, oid });
+        seq += 1;
+    }
+
+    for &oid in neg_tips {
+        let ts = load_commit(odb, oid, cache)?.committer_ts;
+        match nodes.get_mut(&oid) {
+            Some(mark) => {
+                mark.uninteresting = true;
+                queued_positive.remove(&oid);
+            }
+            None => {
+                nodes.insert(
+                    oid,
+                    NodeMark {
+                        from_positive: false,
+                        uninteresting: true,
+                    },
+                );
+                queue.push(HeapItem { ts, seq, oid });
+                seq += 1;
+            }
+        }
+    }
+
+    let mut min_positive_ts: Option<i64> = None;
+    let mut slop = UNINTERESTING_SLOP;
+
+    while let Some(item) = queue.pop() {
+        let Some(mark) = nodes.get(&item.oid).copied() else {
+            continue;
+        };
+        queued_positive.remove(&item.oid);
+
+        if !mark.uninteresting {
+            min_positive_ts = Some(min_positive_ts.map_or(item.ts, |prev| prev.min(item.ts)));
+            let parents = load_commit(odb, item.oid, cache)?.parents.clone();
+            let count = if opts.first_parent {
+                parents.len().min(1)
+            } else {
+                parents.len()
+            };
+            for &parent in &parents[..count] {
+                match nodes.get_mut(&parent) {
+                    Some(pmark) => {
+                        pmark.from_positive = true;
+                    }
+                    None => {
+                        let pts = load_commit(odb, parent, cache)?.committer_ts;
+                        nodes.insert(
+                            parent,
+                            NodeMark {
+                                from_positive: true,
+                                uninteresting: false,
+                            },
+                        );
+                        queued_positive.insert(parent);
+                        queue.push(HeapItem {
+                            ts: pts,
+                            seq,
+                            oid: parent,
+                        });
+                        seq += 1;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if queued_positive.is_empty()
+            && !opts.ancestry_path
+            && item.ts < min_positive_ts.unwrap_or(i64::MAX)
+        {
+            slop = slop.saturating_sub(1);
+            if slop == 0 {
+                break;
+            }
+        }
+
+        let parents = load_commit(odb, item.oid, cache)?.parents.clone();
+        for parent in parents {
+            match nodes.get(&parent).copied() {
+                Some(pmark) if pmark.uninteresting => {}
+                Some(_) => {
+                    mark_visited_uninteresting(parent, cache, &mut nodes, &mut queued_positive);
+                    slop = UNINTERESTING_SLOP;
+                    let pts = load_commit(odb, parent, cache)?.committer_ts;
+                    queue.push(HeapItem {
+                        ts: pts,
+                        seq,
+                        oid: parent,
+                    });
+                    seq += 1;
+                }
+                None => {
+                    let pts = load_commit(odb, parent, cache)?.committer_ts;
+                    nodes.insert(
+                        parent,
+                        NodeMark {
+                            from_positive: false,
+                            uninteresting: true,
+                        },
+                    );
+                    queue.push(HeapItem {
+                        ts: pts,
+                        seq,
+                        oid: parent,
+                    });
+                    seq += 1;
+                }
+            }
+        }
+    }
+
+    Ok(nodes)
+}
+
+fn mark_visited_uninteresting(
+    start: ObjectId,
+    cache: &HashMap<ObjectId, CommitInfo>,
+    nodes: &mut HashMap<ObjectId, NodeMark>,
+    queued_positive: &mut HashSet<ObjectId>,
+) {
+    let mut stack = vec![start];
+    let mut visited = HashSet::new();
+    while let Some(oid) = stack.pop() {
+        if !visited.insert(oid) {
+            continue;
+        }
+        if let Some(mark) = nodes.get_mut(&oid) {
+            if mark.uninteresting {
+                continue;
+            }
+            mark.uninteresting = true;
+            queued_positive.remove(&oid);
+            if let Some(info) = cache.get(&oid) {
+                for &p in &info.parents {
+                    if nodes.contains_key(&p) {
+                        stack.push(p);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn filter_ancestry_path(
+    pos_tips: &[ObjectId],
+    neg_tips: &[ObjectId],
+    first_parent: bool,
+    cache: &HashMap<ObjectId, CommitInfo>,
+    nodes: &mut HashMap<ObjectId, NodeMark>,
+) {
+    let mut children: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for (&oid, mark) in nodes.iter() {
+        let Some(info) = cache.get(&oid) else {
+            continue;
+        };
+        let limit = if mark.from_positive && !mark.uninteresting && first_parent {
+            info.parents.len().min(1)
+        } else {
+            info.parents.len()
+        };
+        for &p in &info.parents[..limit] {
+            children.entry(p).or_default().push(oid);
+        }
+    }
+
+    let mut descendants = HashSet::new();
+    let mut queue: VecDeque<ObjectId> = VecDeque::new();
+    for &neg in neg_tips {
+        if descendants.insert(neg) {
+            queue.push_back(neg);
+        }
+    }
+    while let Some(oid) = queue.pop_front() {
+        if let Some(kids) = children.get(&oid) {
+            for &kid in kids {
+                if descendants.insert(kid) {
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+
+    let pos_set: HashSet<ObjectId> = pos_tips.iter().copied().collect();
+    for (&oid, mark) in nodes.iter_mut() {
+        if mark.from_positive
+            && !mark.uninteresting
+            && !descendants.contains(&oid)
+            && !pos_set.contains(&oid)
+        {
+            mark.from_positive = false;
+        }
+    }
+    for &tip in pos_tips {
+        if !descendants.contains(&tip)
+            && let Some(mark) = nodes.get_mut(&tip)
+        {
+            mark.from_positive = false;
+        }
+    }
+}
+
+fn active_parents<'a>(
+    info: &'a CommitInfo,
+    active_set: &'a HashSet<ObjectId>,
+    first_parent: bool,
+) -> impl Iterator<Item = ObjectId> + 'a {
+    let limit = if first_parent {
+        info.parents.len().min(1)
+    } else {
+        info.parents.len()
+    };
+    let active = active_set;
+    info.parents[..limit]
+        .iter()
+        .copied()
+        .filter(|p| active.contains(p))
+}
+
+fn order_default(
+    pos_tips: &[ObjectId],
+    active_set: &HashSet<ObjectId>,
+    first_parent: bool,
+    cache: &HashMap<ObjectId, CommitInfo>,
+) -> Vec<ObjectId> {
+    let mut queue = BinaryHeap::new();
+    let mut seen = HashSet::new();
+    let mut seq = 0usize;
+
+    for &tip in pos_tips {
+        if active_set.contains(&tip)
+            && seen.insert(tip)
+            && let Some(info) = cache.get(&tip)
+        {
+            queue.push(HeapItem {
+                ts: info.committer_ts,
+                seq,
+                oid: tip,
+            });
+            seq += 1;
+        }
+    }
+
+    let mut out = Vec::with_capacity(active_set.len());
+    while let Some(item) = queue.pop() {
+        out.push(item.oid);
+        if let Some(info) = cache.get(&item.oid) {
+            let limit = if first_parent {
+                info.parents.len().min(1)
+            } else {
+                info.parents.len()
+            };
+            for &p in &info.parents[..limit] {
+                if active_set.contains(&p)
+                    && seen.insert(p)
+                    && let Some(pinfo) = cache.get(&p)
+                {
+                    queue.push(HeapItem {
+                        ts: pinfo.committer_ts,
+                        seq,
+                        oid: p,
+                    });
+                    seq += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn compute_in_degrees(
+    active_set: &HashSet<ObjectId>,
+    first_parent: bool,
+    cache: &HashMap<ObjectId, CommitInfo>,
+) -> HashMap<ObjectId, usize> {
+    let mut in_degree: HashMap<ObjectId, usize> = active_set.iter().map(|&oid| (oid, 0)).collect();
+    for &oid in active_set {
+        if let Some(info) = cache.get(&oid) {
+            let mut seen_parents = HashSet::new();
+            for p in active_parents(info, active_set, first_parent) {
+                if seen_parents.insert(p)
+                    && let Some(deg) = in_degree.get_mut(&p)
+                {
+                    *deg += 1;
+                }
+            }
+        }
+    }
+    in_degree
+}
+
+fn order_topo(
+    pos_tips: &[ObjectId],
+    active_set: &HashSet<ObjectId>,
+    first_parent: bool,
+    cache: &HashMap<ObjectId, CommitInfo>,
+) -> Result<Vec<ObjectId>, RevisionError> {
+    let mut in_degree = compute_in_degrees(active_set, first_parent, cache);
+    let mut stack = Vec::new();
+    let mut seeded = HashSet::new();
+
+    for &tip in pos_tips.iter().rev() {
+        if in_degree.get(&tip) == Some(&0) && seeded.insert(tip) {
+            stack.push(tip);
+        }
+    }
+    let mut extra_ready: Vec<ObjectId> = in_degree
+        .iter()
+        .filter_map(|(&oid, &deg)| (deg == 0 && !seeded.contains(&oid)).then_some(oid))
+        .collect();
+    extra_ready.sort();
+    for oid in extra_ready {
+        if seeded.insert(oid) {
+            stack.push(oid);
+        }
+    }
+
+    let mut out = Vec::with_capacity(active_set.len());
+    while let Some(oid) = stack.pop() {
+        out.push(oid);
+        if let Some(info) = cache.get(&oid) {
+            let mut seen_parents = HashSet::new();
+            for p in active_parents(info, active_set, first_parent) {
+                if seen_parents.insert(p)
+                    && let Some(deg) = in_degree.get_mut(&p)
+                {
+                    *deg -= 1;
+                    if *deg == 0 {
+                        stack.push(p);
+                    }
+                }
+            }
+        }
+    }
+
+    if out.len() < active_set.len() {
+        let emitted: HashSet<ObjectId> = out.into_iter().collect();
+        let cycle_oid = active_set
+            .iter()
+            .find(|oid| !emitted.contains(oid))
+            .copied()
+            .unwrap_or(pos_tips[0]);
+        return Err(RevisionError::CommitCycle(cycle_oid));
+    }
+
+    Ok(out)
+}
+
+fn order_topo_by_date(
+    pos_tips: &[ObjectId],
+    active_set: &HashSet<ObjectId>,
+    first_parent: bool,
+    use_author_date: bool,
+    cache: &HashMap<ObjectId, CommitInfo>,
+) -> Result<Vec<ObjectId>, RevisionError> {
+    let mut in_degree = compute_in_degrees(active_set, first_parent, cache);
+    let mut heap = BinaryHeap::new();
+    let mut seeded = HashSet::new();
+    let mut seq = 0usize;
+
+    let timestamp_of = |oid: ObjectId| -> i64 {
+        cache.get(&oid).map_or(0, |info| {
+            if use_author_date {
+                info.author_ts
+            } else {
+                info.committer_ts
+            }
+        })
+    };
+
+    for &tip in pos_tips {
+        if in_degree.get(&tip) == Some(&0) && seeded.insert(tip) {
+            heap.push(HeapItem {
+                ts: timestamp_of(tip),
+                seq,
+                oid: tip,
+            });
+            seq += 1;
+        }
+    }
+    let mut extra_ready: Vec<ObjectId> = in_degree
+        .iter()
+        .filter_map(|(&oid, &deg)| (deg == 0 && !seeded.contains(&oid)).then_some(oid))
+        .collect();
+    extra_ready.sort();
+    for oid in extra_ready {
+        if seeded.insert(oid) {
+            heap.push(HeapItem {
+                ts: timestamp_of(oid),
+                seq,
+                oid,
+            });
+            seq += 1;
+        }
+    }
+
+    let mut out = Vec::with_capacity(active_set.len());
+    while let Some(item) = heap.pop() {
+        out.push(item.oid);
+        if let Some(info) = cache.get(&item.oid) {
+            let mut seen_parents = HashSet::new();
+            for p in active_parents(info, active_set, first_parent) {
+                if seen_parents.insert(p)
+                    && let Some(deg) = in_degree.get_mut(&p)
+                {
+                    *deg -= 1;
+                    if *deg == 0 {
+                        heap.push(HeapItem {
+                            ts: timestamp_of(p),
+                            seq,
+                            oid: p,
+                        });
+                        seq += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if out.len() < active_set.len() {
+        let emitted: HashSet<ObjectId> = out.into_iter().collect();
+        let cycle_oid = active_set
+            .iter()
+            .find(|oid| !emitted.contains(oid))
+            .copied()
+            .unwrap_or(pos_tips[0]);
+        return Err(RevisionError::CommitCycle(cycle_oid));
+    }
+
+    Ok(out)
+}
+
+fn apply_filters_and_limits(
+    ordered: &[ObjectId],
+    opts: &WalkOptions,
+    cache: &HashMap<ObjectId, CommitInfo>,
+) -> Vec<WalkCommit> {
+    let mut out = Vec::new();
+    let mut remaining_skip = opts.skip.unwrap_or(0);
+
+    for &oid in ordered {
+        if let Some(max) = opts.max_count
+            && out.len() >= max
+        {
+            break;
+        }
+        let parents = cache
+            .get(&oid)
+            .map_or_else(Vec::new, |info| info.parents.clone());
+        if opts.merges_only && parents.len() < 2 {
+            continue;
+        }
+        if opts.no_merges && parents.len() > 1 {
+            continue;
+        }
+        if remaining_skip > 0 {
+            remaining_skip -= 1;
+            continue;
+        }
+        out.push(WalkCommit {
+            oid,
+            parents,
+            boundary: false,
+        });
+    }
+
+    out
+}
+
+fn append_boundary_commits(
+    odb: &Odb,
+    out: &mut Vec<WalkCommit>,
+    cache: &mut HashMap<ObjectId, CommitInfo>,
+) -> Result<(), RevisionError> {
+    let emitted: HashSet<ObjectId> = out.iter().map(|c| c.oid).collect();
+    let mut boundary_oids = Vec::new();
+    let mut seen_boundary = HashSet::new();
+
+    for c in out.iter() {
+        for &p in c.parents.iter().rev() {
+            if !emitted.contains(&p) && seen_boundary.insert(p) {
+                boundary_oids.push(p);
+            }
+        }
+    }
+
+    let mut boundaries = Vec::with_capacity(boundary_oids.len());
+    for oid in boundary_oids {
+        let info = load_commit(odb, oid, cache)?;
+        boundaries.push((
+            info.committer_ts,
+            WalkCommit {
+                oid,
+                parents: info.parents.clone(),
+                boundary: true,
+            },
+        ));
+    }
+
+    boundaries.sort_by(|(ts_a, _), (ts_b, _)| ts_b.cmp(ts_a));
+    out.extend(boundaries.into_iter().map(|(_, c)| c));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

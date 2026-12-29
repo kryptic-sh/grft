@@ -244,8 +244,12 @@ fn completions_print_a_script_for_every_shell() {
         let script = String::from_utf8(out.stdout).unwrap();
         assert!(script.contains("cat-file"), "{shell}: {script}");
         assert!(script.contains("count-objects"), "{shell}: {script}");
+        assert!(script.contains("describe"), "{shell}: {script}");
         assert!(script.contains("for-each-ref"), "{shell}: {script}");
         assert!(script.contains("ls-tree"), "{shell}: {script}");
+        assert!(script.contains("merge-base"), "{shell}: {script}");
+        assert!(script.contains("name-rev"), "{shell}: {script}");
+        assert!(script.contains("rev-list"), "{shell}: {script}");
         assert!(script.contains("rev-parse"), "{shell}: {script}");
         assert!(script.contains("show-ref"), "{shell}: {script}");
         assert!(script.contains("symbolic-ref"), "{shell}: {script}");
@@ -272,8 +276,12 @@ fn man_dir_writes_the_pages_and_says_nothing() {
     assert!(out.stderr.is_empty());
     assert!(dir.path().join("grft-cat-file.1").is_file());
     assert!(dir.path().join("grft-count-objects.1").is_file());
+    assert!(dir.path().join("grft-describe.1").is_file());
     assert!(dir.path().join("grft-for-each-ref.1").is_file());
     assert!(dir.path().join("grft-ls-tree.1").is_file());
+    assert!(dir.path().join("grft-merge-base.1").is_file());
+    assert!(dir.path().join("grft-name-rev.1").is_file());
+    assert!(dir.path().join("grft-rev-list.1").is_file());
     assert!(dir.path().join("grft-rev-parse.1").is_file());
     assert!(dir.path().join("grft-show-ref.1").is_file());
     assert!(dir.path().join("grft-symbolic-ref.1").is_file());

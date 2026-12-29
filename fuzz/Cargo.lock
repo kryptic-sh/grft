@@ -172,6 +172,7 @@ dependencies = [
 name = "grft-revision"
 version = "0.2.0"
 dependencies = [
+ "grft-config",
  "grft-hash",
  "grft-object",
  "grft-odb",

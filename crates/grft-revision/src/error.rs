@@ -139,6 +139,18 @@ pub enum RevisionError {
     #[error("commit cycle detected at {0}")]
     CommitCycle(ObjectId),
 
+    /// No candidate tags or refs matched the `describe` filters.
+    #[error("No names found, cannot describe anything.")]
+    NoNamesFound,
+
+    /// No tag directly pointed at the commit when exact match was requested.
+    #[error("no tag exactly matches '{0}'")]
+    NoExactTagMatch(ObjectId),
+
+    /// No candidate tag was reachable from the commit.
+    #[error("No tags can describe '{0}'.\nTry --always, or create some tags.")]
+    NoTagsCanDescribe(ObjectId),
+
     /// Reading from the object database failed.
     #[error(transparent)]
     Odb(#[from] OdbError),

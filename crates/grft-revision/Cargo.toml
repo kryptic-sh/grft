@@ -12,6 +12,7 @@ keywords = ["git", "vcs", "revisions", "gitrevisions"]
 categories = ["development-tools", "parser-implementations"]
 
 [dependencies]
+grft-config.workspace = true
 grft-hash.workspace = true
 grft-object.workspace = true
 grft-odb.workspace = true

@@ -232,7 +232,10 @@ fn patterns_match_as_git_matches_them() {
 /// at `<dir>/Ab/x`.
 #[test]
 fn folding_as_git_folds() {
-    let i = Flags { casefold: true };
+    let i = Flags {
+        casefold: true,
+        ..Flags::default()
+    };
     for (pattern, git) in [
         (&b"ab/x"[..], true),
         (b"[a-b]b/x", true),
@@ -306,10 +309,27 @@ fn sets_and_escapes_as_git_reads_them() {
 /// not.
 #[test]
 fn an_escaped_character_is_not_folded() {
-    let i = Flags { casefold: true };
+    let i = Flags {
+        casefold: true,
+        ..Flags::default()
+    };
     assert!(wildmatch(br"\rb/x", b"Rb/x", i));
     assert!(!wildmatch(br"\Rb/x", b"Rb/x", i));
     assert!(!wildmatch(br"\Rb/\X", b"Rb/x", i));
     assert!(wildmatch(br"[\r]b/x", b"Rb/x", i));
     assert!(wildmatch(br"\Rb/x", b"Rb/x", Flags::default()));
+}
+
+#[test]
+fn non_pathname_wildmatch_matches_slashes() {
+    let flags = Flags {
+        pathname: false,
+        ..Flags::default()
+    };
+    assert!(wildmatch(b"rel*", b"rel/v1.0", flags));
+    assert!(wildmatch(b"a?c", b"a/c", flags));
+    assert!(wildmatch(b"a[/]c", b"a/c", flags));
+    assert!(!wildmatch(b"**/foo", b"foo", flags));
+    assert!(wildmatch(b"**/foo", b"a/b/foo", flags));
+    assert!(!wildmatch(b"rel*", b"rel/v1.0", Flags::default()));
 }

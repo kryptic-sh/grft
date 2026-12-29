@@ -1,19 +1,39 @@
-//! Git revision specification (`gitrevisions`) parsing and resolution.
+//! Git revision specification (`gitrevisions`) parsing, resolution, and
+//! commit DAG history algorithms.
 //!
 //! Splits pure syntax parsing ([`spec`]) from repository resolution
-//! ([`resolve`]) so revision expressions can be fuzzed directly without I/O
-//! and resolved against an [`grft_odb::Odb`] and [`grft_refs::RefStore`] in
-//! both SHA-1 and SHA-256 repositories.
+//! ([`resolve`]), DAG walking ([`walk`]), symbolic commit naming
+//! ([`name_rev`]), and tag description ([`describe`]) across both SHA-1 and
+//! SHA-256 repositories.
 
+pub mod describe;
 mod error;
+pub mod name_rev;
 pub mod resolve;
 pub mod spec;
+pub mod walk;
 
+pub use describe::{
+    DescribeMode,
+    DescribeOptions,
+    DescribeResult,
+    describe_commit,
+};
 pub use error::RevisionError;
+pub use name_rev::{
+    NameRevOptions,
+    RevName,
+    all_reachable_commits,
+    build_name_map,
+    name_rev_all,
+};
 pub use resolve::{
     RangeEntry,
     ResolvedRevision,
+    independent_commits,
+    is_ancestor,
     merge_bases,
+    merge_bases_many,
     resolve_range,
     resolve_range_with_cwd,
     resolve_single,
@@ -29,4 +49,10 @@ pub use spec::{
     SearchPattern,
     parse_range_spec,
     parse_rev_spec,
+};
+pub use walk::{
+    WalkCommit,
+    WalkOptions,
+    WalkOrder,
+    walk_commits,
 };

@@ -334,3 +334,17 @@ pub fn format_reflog_out_of_range(full_arg: &[u8], refname: &[u8], count: usize)
     let tail = format!("' only has {count} entries");
     [b"log for '", display, tail.as_bytes()].concat()
 }
+
+/// Emits git's `ambiguous argument '<arg>': unknown revision or path not in the working tree.`
+/// fatal diagnostic and returns [`crate::FATAL`].
+pub fn ambiguous_argument_fatal(arg: &[u8], stderr: &mut dyn Write) -> u8 {
+    let msg = [
+        b"ambiguous argument '",
+        arg,
+        b"': unknown revision or path not in the working tree.\n\
+          Use '--' to separate paths from revisions, like this:\n\
+          'git <command> [<revision>...] -- [<file>...]'",
+    ]
+    .concat();
+    fatal_bytes(stderr, &msg)
+}

@@ -28,6 +28,7 @@ use grft_core::revision::{
 };
 
 use crate::rev_diag::{
+    ambiguous_argument_fatal,
     format_odb_oid,
     format_path_outside_worktree,
     format_reflog_out_of_range,
@@ -665,18 +666,6 @@ fn report_rev_error(
             ambiguous_argument_fatal(arg, stderr)
         }
     }
-}
-
-fn ambiguous_argument_fatal(arg: &[u8], stderr: &mut dyn Write) -> u8 {
-    let msg = [
-        b"ambiguous argument '",
-        arg,
-        b"': unknown revision or path not in the working tree.\n\
-          Use '--' to separate paths from revisions, like this:\n\
-          'git <command> [<revision>...] -- [<file>...]'",
-    ]
-    .concat();
-    fatal_bytes(stderr, &msg)
 }
 
 fn path_exists_in_worktree(repo: &Repository, arg: &[u8]) -> bool {

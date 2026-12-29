@@ -260,6 +260,7 @@ name = "grft-revision"
 version = "0.2.0"
 dependencies = [
  "flate2",
+ "grft-config",
  "grft-hash",
  "grft-object",
  "grft-odb",
