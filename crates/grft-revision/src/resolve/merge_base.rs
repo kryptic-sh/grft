@@ -289,16 +289,20 @@ fn commit_meta<'a>(
     cache: &'a mut CommitCache,
 ) -> Result<&'a (i64, Vec<ObjectId>), RevisionError> {
     if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(oid) {
-        let obj = odb.read_object(&oid)?;
-        if obj.kind != ObjectType::Commit {
-            return Err(RevisionError::InvalidObjectType {
-                oid,
-                expected: "commit",
-                actual: obj.kind,
-            });
+        if let Some(cg) = odb.commit_graph_entry(&oid) {
+            entry.insert((cg.commit_time, cg.parents));
+        } else {
+            let obj = odb.read_object(&oid)?;
+            if obj.kind != ObjectType::Commit {
+                return Err(RevisionError::InvalidObjectType {
+                    oid,
+                    expected: "commit",
+                    actual: obj.kind,
+                });
+            }
+            let commit = Commit::parse(odb.format(), &obj.data)?;
+            entry.insert((commit.committer.timestamp, commit.parents));
         }
-        let commit = Commit::parse(odb.format(), &obj.data)?;
-        entry.insert((commit.committer.timestamp, commit.parents));
     }
     Ok(cache.get(&oid).expect("inserted above"))
 }

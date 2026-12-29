@@ -186,12 +186,20 @@ fn peel_commit_tips(odb: &Odb, oids: &[ObjectId]) -> Result<Vec<ObjectId>, Revis
 fn load_commit<'a>(
     odb: &Odb,
     oid: ObjectId,
+    use_commit_graph: bool,
     cache: &'a mut HashMap<ObjectId, CommitInfo>,
 ) -> Result<&'a CommitInfo, RevisionError> {
     use std::collections::hash_map::Entry;
     match cache.entry(oid) {
         Entry::Occupied(entry) => Ok(entry.into_mut()),
         Entry::Vacant(entry) => {
+            if use_commit_graph && let Some(cg) = odb.commit_graph_entry(&oid) {
+                return Ok(entry.insert(CommitInfo {
+                    committer_ts: cg.commit_time,
+                    author_ts: 0,
+                    parents: cg.parents,
+                }));
+            }
             let obj = odb.read_object(&oid)?;
             if obj.kind != ObjectType::Commit {
                 return Err(RevisionError::InvalidObjectType {
@@ -217,13 +225,14 @@ fn collect_subgraph(
     opts: &WalkOptions,
     cache: &mut HashMap<ObjectId, CommitInfo>,
 ) -> Result<HashMap<ObjectId, NodeMark>, RevisionError> {
+    let use_commit_graph = opts.order != WalkOrder::AuthorDate;
     let mut nodes: HashMap<ObjectId, NodeMark> = HashMap::new();
     let mut queue: BinaryHeap<HeapItem> = BinaryHeap::new();
     let mut queued_positive: HashSet<ObjectId> = HashSet::new();
     let mut seq = 0usize;
 
     for &oid in pos_tips {
-        let ts = load_commit(odb, oid, cache)?.committer_ts;
+        let ts = load_commit(odb, oid, use_commit_graph, cache)?.committer_ts;
         nodes.insert(
             oid,
             NodeMark {
@@ -237,7 +246,7 @@ fn collect_subgraph(
     }
 
     for &oid in neg_tips {
-        let ts = load_commit(odb, oid, cache)?.committer_ts;
+        let ts = load_commit(odb, oid, use_commit_graph, cache)?.committer_ts;
         match nodes.get_mut(&oid) {
             Some(mark) => {
                 mark.uninteresting = true;
@@ -268,7 +277,9 @@ fn collect_subgraph(
 
         if !mark.uninteresting {
             min_positive_ts = Some(min_positive_ts.map_or(item.ts, |prev| prev.min(item.ts)));
-            let parents = load_commit(odb, item.oid, cache)?.parents.clone();
+            let parents = load_commit(odb, item.oid, use_commit_graph, cache)?
+                .parents
+                .clone();
             let count = if opts.first_parent {
                 parents.len().min(1)
             } else {
@@ -280,7 +291,7 @@ fn collect_subgraph(
                         pmark.from_positive = true;
                     }
                     None => {
-                        let pts = load_commit(odb, parent, cache)?.committer_ts;
+                        let pts = load_commit(odb, parent, use_commit_graph, cache)?.committer_ts;
                         nodes.insert(
                             parent,
                             NodeMark {
@@ -311,14 +322,16 @@ fn collect_subgraph(
             }
         }
 
-        let parents = load_commit(odb, item.oid, cache)?.parents.clone();
+        let parents = load_commit(odb, item.oid, use_commit_graph, cache)?
+            .parents
+            .clone();
         for parent in parents {
             match nodes.get(&parent).copied() {
                 Some(pmark) if pmark.uninteresting => {}
                 Some(_) => {
                     mark_visited_uninteresting(parent, cache, &mut nodes, &mut queued_positive);
                     slop = UNINTERESTING_SLOP;
-                    let pts = load_commit(odb, parent, cache)?.committer_ts;
+                    let pts = load_commit(odb, parent, use_commit_graph, cache)?.committer_ts;
                     queue.push(HeapItem {
                         ts: pts,
                         seq,
@@ -327,7 +340,7 @@ fn collect_subgraph(
                     seq += 1;
                 }
                 None => {
-                    let pts = load_commit(odb, parent, cache)?.committer_ts;
+                    let pts = load_commit(odb, parent, use_commit_graph, cache)?.committer_ts;
                     nodes.insert(
                         parent,
                         NodeMark {
@@ -725,8 +738,9 @@ fn append_boundary_commits(
     }
     boundary_oids.reverse();
 
+    let use_commit_graph = order != WalkOrder::AuthorDate;
     for &oid in &boundary_oids {
-        load_commit(odb, oid, cache)?;
+        load_commit(odb, oid, use_commit_graph, cache)?;
     }
 
     let ordered = match order {

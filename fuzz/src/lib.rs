@@ -32,6 +32,10 @@ use grft_object::{
     Tag,
     Tree,
 };
+use grft_odb::alternates::{
+    parse_alternate_env_list,
+    parse_alternates_file,
+};
 use grft_odb::pack::{
     PackFile,
     PackIndex,
@@ -39,6 +43,8 @@ use grft_odb::pack::{
     read_delta_header,
 };
 use grft_odb::{
+    CommitGraph,
+    MultiPackIndex,
     OdbError,
     decode_loose_header,
     decode_loose_object,
@@ -93,6 +99,9 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("packed_refs", packed_refs),
     ("reflog", reflog),
     ("revision_spec", revision_spec),
+    ("midx", midx),
+    ("commit_graph", commit_graph),
+    ("alternates", alternates),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -885,6 +894,115 @@ pub fn revision_spec(data: &[u8]) {
             Err(err) => {
                 let _ = err.to_string();
             }
+        }
+    }
+}
+
+/// Git `multi-pack-index` (`MIDX`) files in both SHA-1 and SHA-256: any bytes
+/// parse or fail cleanly, and parsed indexes preserve format-matching entries,
+/// strictly sorted OIDs, bounded pack indices, and working lookups.
+pub fn midx(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match MultiPackIndex::parse(format, data) {
+            Ok(midx) => {
+                assert_eq!(midx.format(), format);
+                assert!(matches!(midx.version(), 1 | 2));
+                assert_eq!(midx.checksum().format(), format);
+                let pack_count = midx.pack_names().len() as u32;
+                let mut prev = None;
+                let mut count = 0usize;
+                for (i, entry) in midx.entries().enumerate() {
+                    count += 1;
+                    assert_eq!(entry.oid.format(), format);
+                    assert!(entry.pack_index < pack_count);
+                    if let Some(p) = prev {
+                        assert!(p < entry.oid);
+                    }
+                    prev = Some(entry.oid);
+                    if i < LOOKUPS_CHECKED {
+                        assert_eq!(midx.lookup(&entry.oid), Some(entry));
+                    }
+                }
+                assert_eq!(count, midx.len());
+                assert_eq!(midx.is_empty(), count == 0);
+                let _ = midx.lookup(&format.null_id());
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git `commit-graph` (`CGPH`) files in both SHA-1 and SHA-256: any bytes
+/// parse or fail cleanly, and parsed graphs preserve format-matching OIDs,
+/// sorted commit lists, and consistent lookups when standalone.
+pub fn commit_graph(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match CommitGraph::parse(format, data) {
+            Ok(cg) => {
+                assert_eq!(cg.format(), format);
+                assert_eq!(cg.checksum().format(), format);
+                assert_eq!(cg.layer_count(), 1);
+                let mut prev = None;
+                let mut count = 0usize;
+                for (i, oid) in cg.commit_oids().enumerate() {
+                    count += 1;
+                    assert_eq!(oid.format(), format);
+                    if let Some(p) = prev {
+                        assert!(p < oid);
+                    }
+                    prev = Some(oid);
+                    if i < LOOKUPS_CHECKED
+                        && let Some(entry) = cg.lookup(&oid)
+                    {
+                        assert_eq!(entry.oid, oid);
+                        assert_eq!(entry.tree_oid.format(), format);
+                        assert!(entry.parents.iter().all(|p| p.format() == format));
+                    }
+                }
+                assert_eq!(count, cg.len());
+                assert_eq!(cg.is_empty(), count == 0);
+                let _ = cg.lookup(&format.null_id());
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Alternate object database (`info/alternates` and
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`) parsers: any bytes parse into non-empty
+/// path entries or fail cleanly with zero panics.
+pub fn alternates(data: &[u8]) {
+    match parse_alternates_file(data) {
+        Ok(paths) => {
+            for path in &paths {
+                assert!(!path.is_empty());
+            }
+        }
+        Err(err) => {
+            let _ = err.to_string();
+        }
+    }
+
+    match parse_alternate_env_list(data) {
+        Ok(paths) => {
+            for path in &paths {
+                assert!(!path.is_empty());
+            }
+        }
+        Err(err) => {
+            let _ = err.to_string();
         }
     }
 }

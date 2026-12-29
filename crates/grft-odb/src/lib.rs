@@ -5,13 +5,26 @@
 //! resolution, and object store lookups in both SHA-1 and SHA-256 object
 //! formats.
 
+pub mod alternates;
+mod chunk;
+pub mod commit_graph;
 pub mod count;
 mod loose;
+pub mod midx;
 pub mod pack;
 mod store;
 
 use std::io;
 
+pub use alternates::{
+    MAX_ALTERNATE_DEPTH,
+    parse_alternate_env_list,
+    parse_alternates_file,
+};
+pub use commit_graph::{
+    CommitGraph,
+    CommitGraphEntry,
+};
 pub use count::{
     GarbageFile,
     GarbageKind,
@@ -30,6 +43,10 @@ use grft_object::{
 pub use loose::{
     decode_loose_header,
     decode_loose_object,
+};
+pub use midx::{
+    MidxEntry,
+    MultiPackIndex,
 };
 pub use store::{
     Odb,
@@ -237,5 +254,51 @@ pub enum OdbError {
     DeltaDepthExceeded {
         /// The maximum permitted delta chain depth.
         max: usize,
+    },
+
+    /// An `info/alternates` file or `GIT_ALTERNATE_OBJECT_DIRECTORIES` entry is malformed.
+    #[error("malformed alternates: {0}")]
+    InvalidAlternates(&'static str),
+
+    /// A `multi-pack-index` file is malformed or truncated.
+    #[error("malformed multi-pack-index: {0}")]
+    InvalidMidx(&'static str),
+
+    /// A `multi-pack-index` version is not supported.
+    #[error("unsupported multi-pack-index version {0}")]
+    UnsupportedMidxVersion(u8),
+
+    /// A `multi-pack-index` hash version does not match the repository format.
+    #[error("multi-pack-index hash version {0} does not match object format")]
+    MidxHashMismatch(u8),
+
+    /// The `multi-pack-index` trailing checksum did not match its contents.
+    #[error("multi-pack-index checksum mismatch: expected {expected}, got {actual}")]
+    MidxChecksumMismatch {
+        /// The checksum recorded in the MIDX trailer.
+        expected: ObjectId,
+        /// The checksum computed over the MIDX body.
+        actual: ObjectId,
+    },
+
+    /// A `commit-graph` file or chain is malformed or truncated.
+    #[error("malformed commit-graph: {0}")]
+    InvalidCommitGraph(&'static str),
+
+    /// A `commit-graph` version is not supported.
+    #[error("unsupported commit-graph version {0}")]
+    UnsupportedCommitGraphVersion(u8),
+
+    /// A `commit-graph` hash version does not match the repository format.
+    #[error("commit-graph hash version {0} does not match object format")]
+    CommitGraphHashMismatch(u8),
+
+    /// The `commit-graph` trailing checksum did not match its contents.
+    #[error("commit-graph checksum mismatch: expected {expected}, got {actual}")]
+    CommitGraphChecksumMismatch {
+        /// The checksum recorded in the commit-graph trailer.
+        expected: ObjectId,
+        /// The checksum computed over the commit-graph body.
+        actual: ObjectId,
     },
 }

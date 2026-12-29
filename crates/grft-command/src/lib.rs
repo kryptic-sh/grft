@@ -607,10 +607,35 @@ pub(crate) fn ref_store(repo: &Repository) -> Result<RefStore, String> {
     Ok(RefStore::open(git_dir, common_dir, repo.object_format()))
 }
 
-/// Opens the repository's object database (respecting `GIT_OBJECT_DIRECTORY`).
+/// Opens the repository's object database (respecting `GIT_OBJECT_DIRECTORY`,
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `core.multiPackIndex`, and
+/// `core.commitGraph`).
 pub(crate) fn open_odb(repo: &Repository, env: &Environment) -> Result<Odb, String> {
     let dir = objects_dir(repo, env)?;
-    Ok(Odb::open(dir.fs_path, repo.object_format()))
+    let mut alt_dirs = Vec::new();
+    if let Some(raw_alts) = env.var(vars::GIT_ALTERNATE_OBJECT_DIRECTORIES)
+        && !raw_alts.is_empty()
+    {
+        let entries = grft_core::odb::parse_alternate_env_list(raw_alts.as_encoded_bytes())
+            .map_err(|e| e.to_string())?;
+        for raw_entry in entries {
+            let joined = path::join(repo.cwd(), &raw_entry);
+            let os_path = path::to_os(&joined)
+                .map(std::borrow::Cow::into_owned)
+                .map_err(|e| {
+                    format!(
+                        "Invalid path '{}': {}",
+                        String::from_utf8_lossy(&joined),
+                        path::os_error_message(&e)
+                    )
+                })?;
+            alt_dirs.push(os_path);
+        }
+    }
+    Ok(Odb::open(dir.fs_path, repo.object_format())
+        .with_alternate_dirs(alt_dirs)
+        .with_multi_pack_index(repo.multi_pack_index())
+        .with_commit_graph(repo.commit_graph()))
 }
 
 /// Peels an annotated tag chain starting at `oid`, returning `Some(target)` if
@@ -623,6 +648,9 @@ pub(crate) fn peel_tag(
     let mut current = oid;
     let mut depth = 0usize;
     loop {
+        if odb.commit_graph_entry(&current).is_some() {
+            return Ok((depth > 0).then_some(current));
+        }
         let obj = match odb.read_object(&current) {
             Ok(obj) => obj,
             Err(OdbError::NotFound(_)) => {

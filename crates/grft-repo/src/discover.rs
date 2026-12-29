@@ -162,6 +162,7 @@ pub mod vars {
     pub const GIT_WORK_TREE: &str = "GIT_WORK_TREE";
     pub const GIT_COMMON_DIR: &str = "GIT_COMMON_DIR";
     pub const GIT_OBJECT_DIRECTORY: &str = "GIT_OBJECT_DIRECTORY";
+    pub const GIT_ALTERNATE_OBJECT_DIRECTORIES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
     pub const GIT_CEILING_DIRECTORIES: &str = "GIT_CEILING_DIRECTORIES";
     pub const GIT_DISCOVERY_ACROSS_FILESYSTEM: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
     pub const GIT_IMPLICIT_WORK_TREE: &str = "GIT_IMPLICIT_WORK_TREE";
@@ -543,6 +544,8 @@ pub struct Repository {
     bare_config: Option<bool>,
     quote_path: bool,
     abbrev: Option<usize>,
+    commit_graph: bool,
+    multi_pack_index: bool,
     format: Format,
     shallow_file: Option<Vec<u8>>,
 }
@@ -634,6 +637,16 @@ impl Repository {
     /// (`Some(7)` for `auto` or unset, `None` for `no`/`false`/`off`/empty).
     pub const fn abbrev(&self) -> Option<usize> {
         self.abbrev
+    }
+
+    /// Whether `core.commitGraph` is enabled (git's default is `true`).
+    pub const fn commit_graph(&self) -> bool {
+        self.commit_graph
+    }
+
+    /// Whether `core.multiPackIndex` is enabled (git's default is `true`).
+    pub const fn multi_pack_index(&self) -> bool {
+        self.multi_pack_index
     }
 
     /// The repository format read from its config.
@@ -927,6 +940,8 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
         bare_config: settings.bare.or_else(|| opts.force_bare.then_some(true)),
         quote_path: settings.quote_path,
         abbrev: settings.abbrev,
+        commit_graph: settings.commit_graph,
+        multi_pack_index: settings.multi_pack_index,
         format,
         shallow_file: opts.shallow_file.clone(),
     })

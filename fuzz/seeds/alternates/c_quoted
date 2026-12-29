@@ -1,0 +1,3 @@
+"/quoted/with spaces/and\t\n\r\"quote\"\\slash/objects"
+"/octal/\040\141\142\143/objects"
+"/embedded:colon;semicolon/objects"

@@ -1,0 +1,162 @@
+# Alternates (`info/alternates` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`),
+# multi-pack-index, and commit-graph (single & split chain) compatibility tests
+# across SHA-1 and SHA-256 repositories.
+
+[[cases]]
+name = "alternates_relative_info_alternates"
+setup = [
+  "init -q -b main alt",
+  { write = "alt/a.txt", content = "hello from alt\n" },
+  "-C alt add a.txt",
+  "-C alt commit -q -m 'alt c1'",
+  { write = "alt/b.txt", content = "second from alt\n" },
+  "-C alt add b.txt",
+  "-C alt commit -q -m 'alt c2'",
+  "-C alt repack -ad -q",
+  "clone --shared -q alt main",
+  { write = "main/.git/objects/info/alternates", content = "../../../alt/.git/objects\n" },
+]
+cwd = "main"
+run = [
+  "rev-parse HEAD",
+  "rev-parse HEAD:a.txt",
+  "cat-file -t HEAD",
+  "cat-file -s HEAD",
+  "cat-file -e HEAD",
+  "cat-file -p HEAD",
+  "cat-file -p HEAD:a.txt",
+  "rev-list HEAD",
+  "log --oneline",
+]
+
+[[cases]]
+name = "alternates_absolute_info_alternates"
+setup = [
+  "init -q -b main alt",
+  { write = "alt/a.txt", content = "abs alt content\n" },
+  "-C alt add a.txt",
+  "-C alt commit -q -m 'alt c1'",
+  "-C alt tag -a v1 -m 'tag v1'",
+  "-C alt commit -q --allow-empty -m 'alt c2'",
+  "clone --shared -q alt main",
+]
+cwd = "main"
+run = [
+  "rev-parse HEAD",
+  "rev-parse v1^{commit}",
+  "cat-file -t v1",
+  "cat-file -s HEAD:a.txt",
+  "cat-file -e HEAD:a.txt",
+  "cat-file -p v1",
+  "rev-list HEAD",
+  "log --oneline",
+]
+
+[[cases]]
+name = "alternates_env_git_alternate_object_directories"
+setup = [
+  "init -q -b main alt",
+  { write = "alt/a.txt", content = "env alt content\n" },
+  "-C alt add a.txt",
+  "-C alt commit -q -m 'env c1'",
+  "clone --shared -q alt main",
+  { write = "main/.git/objects/info/alternates", content = "" },
+]
+cwd = "main"
+run_env = { GIT_ALTERNATE_OBJECT_DIRECTORIES = "{work}/alt/.git/objects" }
+run = [
+  "rev-parse HEAD",
+  "cat-file -t HEAD",
+  "cat-file -s HEAD",
+  "cat-file -e HEAD",
+  "cat-file -p HEAD",
+  "cat-file -p HEAD:a.txt",
+  "rev-list HEAD",
+  "log --oneline",
+]
+
+[[cases]]
+name = "multi_pack_index_across_multiple_packs"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "pack one\n" },
+  "add a.txt",
+  "commit -q -m 'c1'",
+  "repack -ad -q",
+  { write = "b.txt", content = "pack two\n" },
+  "add b.txt",
+  "commit -q -m 'c2'",
+  "repack -d -q",
+  "multi-pack-index write",
+]
+run = [
+  "cat-file -t HEAD",
+  "cat-file -s HEAD",
+  "cat-file -p HEAD",
+  "cat-file -p HEAD~1:a.txt",
+  "rev-list HEAD",
+  "log --oneline",
+  "count-objects -v",
+  "-c core.multiPackIndex=false rev-list HEAD",
+]
+
+[[cases]]
+name = "commit_graph_single_reachable_with_octopus"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700000100 +0000' -m root",
+  "tag -a v1 -m 'tag v1'",
+  "checkout -q -b b1",
+  "commit -q --allow-empty --date='@1700000200 +0000' -m b1",
+  "checkout -q main",
+  "checkout -q -b b2",
+  "commit -q --allow-empty --date='@1700000300 +0000' -m b2",
+  "checkout -q main",
+  "commit -q --allow-empty --date='@1700000400 +0000' -m m1",
+  "merge -q --no-ff b1 b2 -m 'octopus merge'",
+  "commit -q --allow-empty --date='@1700000500 +0000' -m m2",
+  "commit-graph write --reachable",
+]
+run = [
+  "rev-list HEAD",
+  "rev-list --topo-order HEAD",
+  "rev-list --date-order HEAD",
+  "rev-list --parents HEAD",
+  "merge-base b1 b2",
+  "merge-base --octopus main b1 b2",
+  "log --oneline",
+  "describe HEAD",
+  "name-rev HEAD",
+  "name-rev HEAD~1",
+  "name-rev b1",
+  "name-rev b2",
+  "name-rev v1",
+  "-c core.commitGraph=false rev-list HEAD",
+]
+
+[[cases]]
+name = "commit_graph_split_chain"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m base1",
+  "tag -a v1 -m 'tag v1'",
+  "commit-graph write --reachable --split=no-merge",
+  "checkout -q -b feat",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m feat1",
+  "checkout -q main",
+  "commit -q --allow-empty --date='@1700003000 +0000' -m main1",
+  "merge -q --no-ff feat -m 'merge feat'",
+  "commit-graph write --reachable --split=no-merge",
+]
+run = [
+  "rev-list HEAD",
+  "rev-list --topo-order HEAD",
+  "rev-list --parents HEAD",
+  "merge-base main feat",
+  "merge-base --is-ancestor v1 HEAD",
+  "log --oneline",
+  "describe HEAD",
+  "name-rev HEAD",
+  "name-rev HEAD^2",
+  "name-rev v1",
+]

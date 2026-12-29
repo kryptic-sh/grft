@@ -283,3 +283,96 @@ fn boundary_tie_breaking_uses_fifo_across_commits_and_reverse_parent_order() {
         vec![(merge, false), (p2, true), (p1, true)]
     );
 }
+
+#[test]
+fn commit_graph_accelerates_walk_and_merge_base_without_commit_objects() {
+    use grft_hash::{
+        Hasher,
+        ObjectFormat,
+    };
+
+    use crate::merge_bases;
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        let dir = tempfile::tempdir().unwrap();
+        let objects_dir = dir.path().join("objects");
+        fs::create_dir_all(objects_dir.join("info")).unwrap();
+
+        let hash_len = format.raw_len();
+        let make_oid = |first: u8| {
+            let mut raw = vec![0u8; hash_len];
+            raw[0] = first;
+            ObjectId::from_bytes(format, &raw).unwrap()
+        };
+        let c0 = make_oid(0x10);
+        let c1 = make_oid(0x20);
+        let c2 = make_oid(0x30);
+        let tree = make_oid(0xaa);
+
+        // Build a valid commit-graph for c0 <- c1 and c0 <- c2 with NO commit objects on disk.
+        let mut fanout = [0u32; 256];
+        for b in [0x10usize, 0x20, 0x30] {
+            for slot in &mut fanout[b..] {
+                *slot += 1;
+            }
+        }
+        let mut oidf = Vec::with_capacity(1024);
+        for c in fanout {
+            oidf.extend_from_slice(&c.to_be_bytes());
+        }
+        let mut oidl = Vec::with_capacity(3 * hash_len);
+        oidl.extend_from_slice(c0.as_bytes());
+        oidl.extend_from_slice(c1.as_bytes());
+        oidl.extend_from_slice(c2.as_bytes());
+
+        let mut cdat = Vec::with_capacity(3 * (hash_len + 16));
+        let none = 0x7000_0000u32;
+        for (p1, p2, generation, ts) in [
+            (none, none, 1u32, 1000u32),
+            (0u32, none, 2u32, 2000u32),
+            (0u32, none, 2u32, 3000u32),
+        ] {
+            cdat.extend_from_slice(tree.as_bytes());
+            cdat.extend_from_slice(&p1.to_be_bytes());
+            cdat.extend_from_slice(&p2.to_be_bytes());
+            cdat.extend_from_slice(&(generation << 2).to_be_bytes());
+            cdat.extend_from_slice(&ts.to_be_bytes());
+        }
+
+        let toc_end = 8 + 4 * 12;
+        let mut cg = Vec::new();
+        cg.extend_from_slice(b"CGPH");
+        cg.push(1);
+        cg.push(match format {
+            ObjectFormat::Sha1 => 1,
+            ObjectFormat::Sha256 => 2,
+        });
+        cg.push(3);
+        cg.push(0);
+
+        let mut off = toc_end as u64;
+        for (id, body) in [(b"OIDF", &oidf), (b"OIDL", &oidl), (b"CDAT", &cdat)] {
+            cg.extend_from_slice(id);
+            cg.extend_from_slice(&off.to_be_bytes());
+            off += body.len() as u64;
+        }
+        cg.extend_from_slice(&[0u8; 4]);
+        cg.extend_from_slice(&off.to_be_bytes());
+        cg.extend_from_slice(&oidf);
+        cg.extend_from_slice(&oidl);
+        cg.extend_from_slice(&cdat);
+
+        let mut hasher = Hasher::new(format);
+        hasher.update(&cg);
+        cg.extend_from_slice(hasher.finalize().unwrap().as_bytes());
+        fs::write(objects_dir.join("info/commit-graph"), cg).unwrap();
+
+        let odb = Odb::open(&objects_dir, format);
+        let walked = walk_commits(&odb, &[c1], &[], &WalkOptions::default()).unwrap();
+        assert_eq!(
+            walked.iter().map(|c| c.oid).collect::<Vec<_>>(),
+            vec![c1, c0]
+        );
+        assert_eq!(merge_bases(&odb, c1, c2).unwrap(), vec![c0]);
+    }
+}

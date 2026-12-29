@@ -1,0 +1,6 @@
+# leading comment
+
+../relative/objects
+/abs/path/objects
+/abs/crlf/objects
+# trailing comment

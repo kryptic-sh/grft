@@ -181,26 +181,30 @@ fn build_name_map_parts(
             }
         };
 
-        let Ok(obj) = odb.read_object(&target_oid) else {
-            continue;
-        };
+        let (commit_oid, deref, tip_date) = if let Some(cg) = odb.commit_graph_entry(&target_oid) {
+            (target_oid, false, cg.commit_time)
+        } else {
+            let Ok(obj) = odb.read_object(&target_oid) else {
+                continue;
+            };
 
-        let (commit_oid, deref, tip_date) = if obj.kind == ObjectType::Tag {
-            let tag = Tag::parse(odb.format(), &obj.data)?;
-            let (peeled, kind) = peel_tags_to_non_tag(odb, target_oid)?;
-            if kind != ObjectType::Commit {
+            if obj.kind == ObjectType::Tag {
+                let tag = Tag::parse(odb.format(), &obj.data)?;
+                let (peeled, kind) = peel_tags_to_non_tag(odb, target_oid)?;
+                if kind != ObjectType::Commit {
+                    continue;
+                }
+                let date = match tag.tagger {
+                    Some(t) => t.timestamp,
+                    None => read_commit_parents_and_ts(odb, peeled)?.1,
+                };
+                (peeled, true, date)
+            } else if obj.kind == ObjectType::Commit {
+                let commit = Commit::parse(odb.format(), &obj.data)?;
+                (target_oid, false, commit.committer.timestamp)
+            } else {
                 continue;
             }
-            let date = match tag.tagger {
-                Some(t) => t.timestamp,
-                None => read_commit_parents_and_ts(odb, peeled)?.1,
-            };
-            (peeled, true, date)
-        } else if obj.kind == ObjectType::Commit {
-            let commit = Commit::parse(odb.format(), &obj.data)?;
-            (target_oid, false, commit.committer.timestamp)
-        } else {
-            continue;
         };
 
         let from_tag = reference.name.starts_with(b"refs/tags/");
@@ -457,6 +461,9 @@ fn read_commit_parents_and_ts(
     odb: &Odb,
     oid: ObjectId,
 ) -> Result<(Vec<ObjectId>, i64), RevisionError> {
+    if let Some(cg) = odb.commit_graph_entry(&oid) {
+        return Ok((cg.parents, cg.commit_time));
+    }
     let obj = odb.read_object(&oid)?;
     if obj.kind != ObjectType::Commit {
         return Err(RevisionError::InvalidObjectType {

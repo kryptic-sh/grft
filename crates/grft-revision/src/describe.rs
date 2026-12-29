@@ -289,30 +289,37 @@ fn collect_candidates(
             }
         };
 
-        let Ok(obj) = odb.read_object(&target_oid) else {
-            continue;
-        };
-
-        let (commit_oid, priority, date) = if obj.kind == ObjectType::Tag {
-            let tag = Tag::parse(odb.format(), &obj.data)?;
-            let (peeled, kind) = peel_tags_to_non_tag(odb, target_oid)?;
-            if kind != ObjectType::Commit {
-                continue;
-            }
-            let date = match tag.tagger {
-                Some(t) => t.timestamp,
-                None => commit_committer_ts(odb, peeled)?,
-            };
-            (peeled, 2u8, date)
-        } else if obj.kind == ObjectType::Commit {
+        let (commit_oid, priority, date) = if let Some(cg) = odb.commit_graph_entry(&target_oid) {
             if opts.mode == DescribeMode::AnnotatedTags {
                 continue;
             }
-            let priority = u8::from(is_tag);
-            let date = Commit::parse(odb.format(), &obj.data)?.committer.timestamp;
-            (target_oid, priority, date)
+            (target_oid, u8::from(is_tag), cg.commit_time)
         } else {
-            continue;
+            let Ok(obj) = odb.read_object(&target_oid) else {
+                continue;
+            };
+
+            if obj.kind == ObjectType::Tag {
+                let tag = Tag::parse(odb.format(), &obj.data)?;
+                let (peeled, kind) = peel_tags_to_non_tag(odb, target_oid)?;
+                if kind != ObjectType::Commit {
+                    continue;
+                }
+                let date = match tag.tagger {
+                    Some(t) => t.timestamp,
+                    None => commit_committer_ts(odb, peeled)?,
+                };
+                (peeled, 2u8, date)
+            } else if obj.kind == ObjectType::Commit {
+                if opts.mode == DescribeMode::AnnotatedTags {
+                    continue;
+                }
+                let priority = u8::from(is_tag);
+                let date = Commit::parse(odb.format(), &obj.data)?.committer.timestamp;
+                (target_oid, priority, date)
+            } else {
+                continue;
+            }
         };
 
         let cand = TagCandidate {
@@ -376,6 +383,9 @@ fn classify_ref(
 }
 
 fn commit_committer_ts(odb: &Odb, oid: ObjectId) -> Result<i64, RevisionError> {
+    if let Some(cg) = odb.commit_graph_entry(&oid) {
+        return Ok(cg.commit_time);
+    }
     let obj = odb.read_object(&oid)?;
     if obj.kind != ObjectType::Commit {
         return Err(RevisionError::InvalidObjectType {
@@ -468,17 +478,21 @@ fn find_best_ancestor_match<'a>(
             continue;
         }
 
-        let obj = odb.read_object(&item.oid)?;
-        if obj.kind != ObjectType::Commit {
-            continue;
-        }
-        let commit = Commit::parse(odb.format(), &obj.data)?;
-        let limit = if first_parent {
-            commit.parents.len().min(1)
+        let parents = if let Some(cg) = odb.commit_graph_entry(&item.oid) {
+            cg.parents
         } else {
-            commit.parents.len()
+            let obj = odb.read_object(&item.oid)?;
+            if obj.kind != ObjectType::Commit {
+                continue;
+            }
+            Commit::parse(odb.format(), &obj.data)?.parents
         };
-        for &parent in &commit.parents[..limit] {
+        let limit = if first_parent {
+            parents.len().min(1)
+        } else {
+            parents.len()
+        };
+        for &parent in &parents[..limit] {
             let pbits = bits_map.entry(parent).or_default();
             pbits.or_assign(&cur_bits);
             if queued_or_popped.insert(parent) {

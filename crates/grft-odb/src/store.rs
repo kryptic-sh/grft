@@ -1,6 +1,10 @@
-//! Filesystem object database (loose objects and packfiles).
+//! Filesystem object database (loose objects, packfiles, MIDX, alternates,
+//! and commit-graph).
 
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeSet,
+    HashSet,
+};
 use std::fs::File;
 use std::io;
 use std::path::{
@@ -20,6 +24,12 @@ use grft_hash::{
 };
 use grft_object::ObjectType;
 
+use crate::alternates::discover_alternates;
+use crate::commit_graph::{
+    CommitGraph,
+    CommitGraphEntry,
+};
+use crate::midx::MultiPackIndex;
 use crate::pack::{
     MAX_DELTA_DEPTH,
     PackFile,
@@ -73,6 +83,31 @@ impl PackSlot {
     }
 }
 
+#[derive(Debug, Clone)]
+struct MidxPackSlot {
+    pack_path: PathBuf,
+    pack: Arc<OnceLock<PackFile>>,
+    format: ObjectFormat,
+}
+
+impl MidxPackSlot {
+    fn pack_file(&self) -> Result<&PackFile, OdbError> {
+        if let Some(pack) = self.pack.get() {
+            return Ok(pack);
+        }
+        let loaded = PackFile::open(self.format, &self.pack_path)?;
+        let _ = self.pack.set(loaded);
+        Ok(self.pack.get().expect("pack initialized"))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct PackCatalog {
+    midx: Option<MultiPackIndex>,
+    midx_packs: Vec<MidxPackSlot>,
+    extra_packs: Vec<PackSlot>,
+}
+
 /// Result of resolving an abbreviated or full [`ShortId`] in an [`Odb`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrefixMatch {
@@ -91,7 +126,12 @@ pub struct Odb {
     objects_dir: PathBuf,
     format: ObjectFormat,
     max_object_bytes: usize,
-    packs: OnceLock<Vec<PackSlot>>,
+    use_midx: bool,
+    use_commit_graph: bool,
+    extra_alternate_dirs: Vec<PathBuf>,
+    packs: OnceLock<PackCatalog>,
+    alternates: OnceLock<Vec<Self>>,
+    commit_graph: OnceLock<Option<CommitGraph>>,
 }
 
 impl PartialEq for Odb {
@@ -99,6 +139,9 @@ impl PartialEq for Odb {
         self.objects_dir == other.objects_dir
             && self.format == other.format
             && self.max_object_bytes == other.max_object_bytes
+            && self.use_midx == other.use_midx
+            && self.use_commit_graph == other.use_commit_graph
+            && self.extra_alternate_dirs == other.extra_alternate_dirs
     }
 }
 
@@ -112,7 +155,12 @@ impl Odb {
             objects_dir: objects_dir.into(),
             format,
             max_object_bytes: DEFAULT_OBJECT_MAX_BYTES,
+            use_midx: true,
+            use_commit_graph: true,
+            extra_alternate_dirs: Vec::new(),
             packs: OnceLock::new(),
+            alternates: OnceLock::new(),
+            commit_graph: OnceLock::new(),
         }
     }
 
@@ -120,6 +168,32 @@ impl Odb {
     /// [`Self::read_object`].
     pub const fn with_max_object_bytes(mut self, max_bytes: usize) -> Self {
         self.max_object_bytes = max_bytes;
+        self
+    }
+
+    /// Adds explicit alternate object directories (such as from
+    /// `GIT_ALTERNATE_OBJECT_DIRECTORIES`) to search before
+    /// `<objects_dir>/info/alternates`.
+    pub fn with_alternate_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.extra_alternate_dirs = dirs;
+        self.alternates = OnceLock::new();
+        self
+    }
+
+    /// Enables or disables using `pack/multi-pack-index` when present
+    /// (`core.multiPackIndex`). Enabled by default.
+    pub fn with_multi_pack_index(mut self, enabled: bool) -> Self {
+        self.use_midx = enabled;
+        self.packs = OnceLock::new();
+        self
+    }
+
+    /// Enables or disables using `info/commit-graph` /
+    /// `info/commit-graphs/commit-graph-chain` (`core.commitGraph`). Enabled by
+    /// default.
+    pub fn with_commit_graph(mut self, enabled: bool) -> Self {
+        self.use_commit_graph = enabled;
+        self.commit_graph = OnceLock::new();
         self
     }
 
@@ -146,8 +220,80 @@ impl Odb {
         self.objects_dir.join(fanout).join(rest)
     }
 
+    /// Returns the discovered alternate object databases in lookup order,
+    /// including `GIT_ALTERNATE_OBJECT_DIRECTORIES` entries and transitive
+    /// `info/alternates` up to [`crate::MAX_ALTERNATE_DEPTH`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError`] if an `info/alternates` file is unreadable,
+    /// malformed, or exceeds the size limit.
+    pub fn alternates(&self) -> Result<&[Self], OdbError> {
+        if let Some(alts) = self.alternates.get() {
+            return Ok(alts);
+        }
+        let dirs = discover_alternates(&self.objects_dir, &self.extra_alternate_dirs)?;
+        let alts: Vec<Self> = dirs
+            .into_iter()
+            .map(|dir| {
+                let empty_alts = OnceLock::new();
+                let _ = empty_alts.set(Vec::new());
+                Self {
+                    objects_dir: dir,
+                    format: self.format,
+                    max_object_bytes: self.max_object_bytes,
+                    use_midx: self.use_midx,
+                    use_commit_graph: self.use_commit_graph,
+                    extra_alternate_dirs: Vec::new(),
+                    packs: OnceLock::new(),
+                    alternates: empty_alts,
+                    commit_graph: OnceLock::new(),
+                }
+            })
+            .collect();
+        let _ = self.alternates.set(alts);
+        Ok(self.alternates.get().expect("alternates initialized"))
+    }
+
+    /// Looks up commit metadata for `oid` from the repository's commit-graph
+    /// (or an alternate's commit-graph), lazily loading the graph on first
+    /// call.
+    ///
+    /// Returns `None` if `core.commitGraph` is disabled, no valid commit-graph
+    /// exists, or `oid` is not present in the graph.
+    pub fn commit_graph_entry(&self, oid: &ObjectId) -> Option<CommitGraphEntry> {
+        if !self.use_commit_graph || oid.format() != self.format {
+            return None;
+        }
+        if let Some(entry) = self.local_commit_graph().and_then(|cg| cg.lookup(oid)) {
+            return Some(entry);
+        }
+        if let Ok(alts) = self.alternates() {
+            for alt in alts {
+                if let Some(entry) = alt.local_commit_graph().and_then(|cg| cg.lookup(oid)) {
+                    return Some(entry);
+                }
+            }
+        }
+        None
+    }
+
+    fn local_commit_graph(&self) -> Option<&CommitGraph> {
+        if !self.use_commit_graph {
+            return None;
+        }
+        self.commit_graph
+            .get_or_init(|| {
+                CommitGraph::open_from_objects_dir(&self.objects_dir, self.format)
+                    .ok()
+                    .flatten()
+            })
+            .as_ref()
+    }
+
     /// Resolves an abbreviated or full [`ShortId`] against loose and packed
-    /// objects in this store, deduplicating objects present in both.
+    /// objects in this store and its alternates, deduplicating objects present
+    /// in multiple stores.
     ///
     /// Full-length prefixes use [`Self::exists`] (including well-known empty
     /// trees). Abbreviated prefixes inspect the matching loose fanout directory
@@ -157,7 +303,7 @@ impl Odb {
     ///
     /// Returns [`OdbError::FormatMismatch`] if `prefix.format() != self.format()`,
     /// [`OdbError::Io`] if scanning loose or pack directories fails, or a pack
-    /// index error if a `.idx` file is malformed.
+    /// index / alternates error if an index or `info/alternates` file is malformed.
     pub fn resolve_prefix(&self, prefix: &ShortId) -> Result<PrefixMatch, OdbError> {
         if prefix.format() != self.format {
             return Err(OdbError::FormatMismatch {
@@ -175,15 +321,9 @@ impl Odb {
         }
 
         let mut matches = BTreeSet::new();
-        for oid in self.loose_bucket_oids(prefix.prefix_byte())? {
-            if prefix.matches(&oid) {
-                matches.insert(oid);
-            }
-        }
-        for slot in self.packs()? {
-            for oid in slot.index.prefix_matches(prefix) {
-                matches.insert(oid);
-            }
+        self.collect_prefix_matches_local(prefix, &mut matches)?;
+        for alt in self.alternates()? {
+            alt.collect_prefix_matches_local(prefix, &mut matches)?;
         }
 
         match matches.len() {
@@ -195,15 +335,39 @@ impl Odb {
         }
     }
 
+    fn collect_prefix_matches_local(
+        &self,
+        prefix: &ShortId,
+        matches: &mut BTreeSet<ObjectId>,
+    ) -> Result<(), OdbError> {
+        for oid in self.loose_bucket_oids(prefix.prefix_byte())? {
+            if prefix.matches(&oid) {
+                matches.insert(oid);
+            }
+        }
+        let catalog = self.pack_catalog()?;
+        if let Some(midx) = &catalog.midx {
+            for oid in midx.prefix_matches(prefix) {
+                matches.insert(oid);
+            }
+        }
+        for slot in &catalog.extra_packs {
+            for oid in slot.index.prefix_matches(prefix) {
+                matches.insert(oid);
+            }
+        }
+        Ok(())
+    }
+
     /// Computes the shortest prefix length (in hex digits, at least
     /// `max(min_len, MIN_SHORT_ID_LEN)`) needed to uniquely distinguish `oid`
-    /// from all other objects in this store.
+    /// from all other objects in this store and its alternates.
     ///
     /// # Errors
     ///
     /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
     /// [`OdbError::Io`] if scanning loose or pack directories fails, or a pack
-    /// index error if a `.idx` file is malformed.
+    /// index / alternates error if an index or `info/alternates` file is malformed.
     pub fn shortest_unique_prefix_len(
         &self,
         oid: &ObjectId,
@@ -224,16 +388,34 @@ impl Odb {
             }
         };
 
-        for loose_oid in self.loose_bucket_oids(bucket)? {
-            check_other(loose_oid);
-        }
-        for slot in self.packs()? {
-            for packed_oid in slot.index.bucket_oids(bucket) {
-                check_other(packed_oid);
-            }
+        self.visit_bucket_oids_local(bucket, &mut check_other)?;
+        for alt in self.alternates()? {
+            alt.visit_bucket_oids_local(bucket, &mut check_other)?;
         }
 
         Ok(needed)
+    }
+
+    fn visit_bucket_oids_local(
+        &self,
+        bucket: u8,
+        visitor: &mut impl FnMut(ObjectId),
+    ) -> Result<(), OdbError> {
+        for loose_oid in self.loose_bucket_oids(bucket)? {
+            visitor(loose_oid);
+        }
+        let catalog = self.pack_catalog()?;
+        if let Some(midx) = &catalog.midx {
+            for packed_oid in midx.bucket_oids(bucket) {
+                visitor(packed_oid);
+            }
+        }
+        for slot in &catalog.extra_packs {
+            for packed_oid in slot.index.bucket_oids(bucket) {
+                visitor(packed_oid);
+            }
+        }
+        Ok(())
     }
 
     /// Returns whether an object exists in loose or packed storage for `oid`.
@@ -251,6 +433,18 @@ impl Odb {
         if is_empty_tree(oid) {
             return Ok(true);
         }
+        if self.exists_local(oid)? {
+            return Ok(true);
+        }
+        for alt in self.alternates()? {
+            if alt.exists_local(oid)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn exists_local(&self, oid: &ObjectId) -> Result<bool, OdbError> {
         match std::fs::metadata(self.loose_path(oid)) {
             Ok(meta) if meta.is_file() => return Ok(true),
             Ok(_) => {}
@@ -261,7 +455,13 @@ impl Odb {
                 ) => {}
             Err(err) => return Err(OdbError::Io(err)),
         }
-        for slot in self.packs()? {
+        let catalog = self.pack_catalog()?;
+        if let Some(midx) = &catalog.midx
+            && midx.lookup(oid).is_some()
+        {
+            return Ok(true);
+        }
+        for slot in &catalog.extra_packs {
             if slot.index.lookup(oid).is_some() {
                 return Ok(true);
             }
@@ -313,24 +513,53 @@ impl Odb {
                 size: 0,
             });
         }
-        match self.open_loose_file(oid) {
-            Ok(file) => return decode_loose_header(file),
-            Err(OdbError::NotFound(_)) => {}
+        match self.read_header_local(self, oid, depth) {
+            Ok(Some(hdr)) => return Ok(hdr),
+            Ok(None) => {}
             Err(err) => return Err(err),
         }
-        for slot in self.packs()? {
-            if let Some(entry) = slot.index.lookup(oid) {
-                let pack = slot.pack_file()?;
-                return pack.read_header_at_depth(
-                    entry.offset,
-                    depth,
-                    &mut |base_oid, next_depth| {
-                        Ok(self.read_header_with_depth(base_oid, next_depth)?.kind)
-                    },
-                );
+        for alt in self.alternates()? {
+            if let Some(hdr) = alt.read_header_local(self, oid, depth)? {
+                return Ok(hdr);
             }
         }
         Err(OdbError::NotFound(*oid))
+    }
+
+    fn read_header_local(
+        &self,
+        root: &Self,
+        oid: &ObjectId,
+        depth: usize,
+    ) -> Result<Option<ObjectHeader>, OdbError> {
+        match self.open_loose_file(oid) {
+            Ok(file) => return decode_loose_header(file).map(Some),
+            Err(OdbError::NotFound(_)) => {}
+            Err(err) => return Err(err),
+        }
+        let catalog = self.pack_catalog()?;
+        if let Some(midx) = &catalog.midx
+            && let Some(entry) = midx.lookup(oid)
+            && let Some(slot) = catalog.midx_packs.get(entry.pack_index as usize)
+        {
+            let pack = slot.pack_file()?;
+            return pack
+                .read_header_at_depth(entry.offset, depth, &mut |base_oid, next_depth| {
+                    Ok(root.read_header_with_depth(base_oid, next_depth)?.kind)
+                })
+                .map(Some);
+        }
+        for slot in &catalog.extra_packs {
+            if let Some(entry) = slot.index.lookup(oid) {
+                let pack = slot.pack_file()?;
+                return pack
+                    .read_header_at_depth(entry.offset, depth, &mut |base_oid, next_depth| {
+                        Ok(root.read_header_with_depth(base_oid, next_depth)?.kind)
+                    })
+                    .map(Some);
+            }
+        }
+        Ok(None)
     }
 
     fn read_object_with_depth(&self, oid: &ObjectId, depth: usize) -> Result<RawObject, OdbError> {
@@ -346,6 +575,25 @@ impl Odb {
                 data: Vec::new(),
             });
         }
+        match self.read_object_local(self, oid, depth) {
+            Ok(Some(obj)) => return Ok(obj),
+            Ok(None) => {}
+            Err(err) => return Err(err),
+        }
+        for alt in self.alternates()? {
+            if let Some(obj) = alt.read_object_local(self, oid, depth)? {
+                return Ok(obj);
+            }
+        }
+        Err(OdbError::NotFound(*oid))
+    }
+
+    fn read_object_local(
+        &self,
+        root: &Self,
+        oid: &ObjectId,
+        depth: usize,
+    ) -> Result<Option<RawObject>, OdbError> {
         match self.open_loose_file(oid) {
             Ok(file) => {
                 let (actual, object) =
@@ -356,19 +604,40 @@ impl Odb {
                         actual,
                     });
                 }
-                return Ok(object);
+                return Ok(Some(object));
             }
             Err(OdbError::NotFound(_)) => {}
             Err(err) => return Err(err),
         }
-        for slot in self.packs()? {
+        let catalog = self.pack_catalog()?;
+        if let Some(midx) = &catalog.midx
+            && let Some(entry) = midx.lookup(oid)
+            && let Some(slot) = catalog.midx_packs.get(entry.pack_index as usize)
+        {
+            let pack = slot.pack_file()?;
+            let object = pack.read_object_at_depth(
+                entry.offset,
+                self.max_object_bytes,
+                depth,
+                &mut |base_oid, next_depth| root.read_object_with_depth(base_oid, next_depth),
+            )?;
+            let actual = grft_object::hash_object(self.format, object.kind, &object.data)?;
+            if actual != *oid {
+                return Err(OdbError::HashMismatch {
+                    expected: *oid,
+                    actual,
+                });
+            }
+            return Ok(Some(object));
+        }
+        for slot in &catalog.extra_packs {
             if let Some(entry) = slot.index.lookup(oid) {
                 let pack = slot.pack_file()?;
                 let object = pack.read_object_at_depth(
                     entry.offset,
                     self.max_object_bytes,
                     depth,
-                    &mut |base_oid, next_depth| self.read_object_with_depth(base_oid, next_depth),
+                    &mut |base_oid, next_depth| root.read_object_with_depth(base_oid, next_depth),
                 )?;
                 let actual = grft_object::hash_object(self.format, object.kind, &object.data)?;
                 if actual != *oid {
@@ -377,10 +646,10 @@ impl Odb {
                         actual,
                     });
                 }
-                return Ok(object);
+                return Ok(Some(object));
             }
         }
-        Err(OdbError::NotFound(*oid))
+        Ok(None)
     }
 
     fn loose_bucket_oids(&self, prefix_byte: u8) -> Result<Vec<ObjectId>, OdbError> {
@@ -429,16 +698,16 @@ impl Odb {
         Ok(oids)
     }
 
-    fn packs(&self) -> Result<&[PackSlot], OdbError> {
-        if let Some(packs) = self.packs.get() {
-            return Ok(packs);
+    fn pack_catalog(&self) -> Result<&PackCatalog, OdbError> {
+        if let Some(catalog) = self.packs.get() {
+            return Ok(catalog);
         }
-        let loaded = self.scan_packs()?;
+        let loaded = self.scan_pack_catalog()?;
         let _ = self.packs.set(loaded);
         Ok(self.packs.get().expect("packs initialized"))
     }
 
-    fn scan_packs(&self) -> Result<Vec<PackSlot>, OdbError> {
+    fn scan_pack_catalog(&self) -> Result<PackCatalog, OdbError> {
         let pack_dir = self.objects_dir.join("pack");
         let entries = match std::fs::read_dir(&pack_dir) {
             Ok(entries) => entries,
@@ -448,7 +717,7 @@ impl Odb {
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                 ) =>
             {
-                return Ok(Vec::new());
+                return Ok(PackCatalog::default());
             }
             Err(err) => return Err(OdbError::Io(err)),
         };
@@ -463,13 +732,73 @@ impl Odb {
         }
         idx_paths.sort();
 
+        if self.use_midx
+            && let Some(catalog) = self.try_load_midx_catalog(&pack_dir, &idx_paths)?
+        {
+            return Ok(catalog);
+        }
+
+        let extra_packs = self.open_idx_slots(&idx_paths, None)?;
+        Ok(PackCatalog {
+            midx: None,
+            midx_packs: Vec::new(),
+            extra_packs,
+        })
+    }
+
+    fn try_load_midx_catalog(
+        &self,
+        pack_dir: &Path,
+        idx_paths: &[PathBuf],
+    ) -> Result<Option<PackCatalog>, OdbError> {
+        let midx_path = pack_dir.join("multi-pack-index");
+        let Ok(midx) = MultiPackIndex::open(self.format, &midx_path) else {
+            return Ok(None);
+        };
+
+        let mut midx_packs = Vec::with_capacity(midx.pack_names().len());
+        let mut indexed_names = HashSet::with_capacity(midx.pack_names().len());
+        for raw_name in midx.pack_names() {
+            let Some(pack_path) = resolve_midx_pack_path(pack_dir, raw_name) else {
+                return Ok(None);
+            };
+            if !pack_path.is_file() {
+                return Ok(None);
+            }
+            indexed_names.insert(raw_name.as_slice());
+            midx_packs.push(MidxPackSlot {
+                pack_path,
+                pack: Arc::new(OnceLock::new()),
+                format: self.format,
+            });
+        }
+
+        let extra_packs = self.open_idx_slots(idx_paths, Some(&indexed_names))?;
+        Ok(Some(PackCatalog {
+            midx: Some(midx),
+            midx_packs,
+            extra_packs,
+        }))
+    }
+
+    fn open_idx_slots(
+        &self,
+        idx_paths: &[PathBuf],
+        skip_names: Option<&HashSet<&[u8]>>,
+    ) -> Result<Vec<PackSlot>, OdbError> {
         let mut slots = Vec::with_capacity(idx_paths.len());
         for idx_path in idx_paths {
+            if let Some(skip) = skip_names
+                && let Some(name) = idx_path.file_name()
+                && skip.contains(name.as_encoded_bytes())
+            {
+                continue;
+            }
             let pack_path = idx_path.with_extension("pack");
             if !pack_path.is_file() {
                 continue;
             }
-            let index = PackIndex::open(self.format, &idx_path)?;
+            let index = PackIndex::open(self.format, idx_path)?;
             slots.push(PackSlot {
                 pack_path,
                 index,
@@ -504,6 +833,20 @@ impl Odb {
             }
         })
     }
+}
+
+fn resolve_midx_pack_path(pack_dir: &Path, raw_idx_name: &[u8]) -> Option<PathBuf> {
+    let Ok(idx_name) = std::str::from_utf8(raw_idx_name) else {
+        return None;
+    };
+    if idx_name.contains('/') || idx_name.contains('\\') || idx_name.contains('\0') {
+        return None;
+    }
+    let stem = idx_name.strip_suffix(".idx")?;
+    if stem.is_empty() || stem == "." || stem == ".." {
+        return None;
+    }
+    Some(pack_dir.join(format!("{stem}.pack")))
 }
 
 fn common_hex_prefix_len(a: &[u8], b: &[u8]) -> usize {

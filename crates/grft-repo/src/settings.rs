@@ -466,6 +466,8 @@ pub(crate) struct Settings {
     pub bare: Option<bool>,
     pub quote_path: bool,
     pub abbrev: Option<usize>,
+    pub commit_graph: bool,
+    pub multi_pack_index: bool,
 }
 
 impl Default for Settings {
@@ -474,6 +476,8 @@ impl Default for Settings {
             bare: None,
             quote_path: true,
             abbrev: Some(7),
+            commit_graph: true,
+            multi_pack_index: true,
         }
     }
 }
@@ -556,6 +560,11 @@ impl Reader {
             for (item, (name, kind)) in last.iter().zip(REPOSITORY_KEYS) {
                 if let Some(item) = item {
                     check(item, name, *kind, warnings)?;
+                    if *name == b"core.commitgraph" {
+                        settings.commit_graph = bool_of(&item.entry, name)?;
+                    } else if *name == b"core.multipackindex" {
+                        settings.multi_pack_index = bool_of(&item.entry, name)?;
+                    }
                 }
             }
         }
