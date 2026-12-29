@@ -457,9 +457,7 @@ fn resolve_base_name(
     name: &[u8],
 ) -> Result<(ResolvedRevision, Option<Vec<u8>>), RevisionError> {
     let format = odb.format();
-    if let Ok(short) = ShortId::from_hex(format, name)
-        && let Some(full_oid) = short.to_full()
-    {
+    if let Ok(full_oid) = ObjectId::from_hex(format, name) {
         return Ok((
             ResolvedRevision {
                 oid: full_oid,
@@ -506,14 +504,6 @@ fn resolve_short_id(
     short: &ShortId,
     raw_name: &[u8],
 ) -> Result<ResolvedRevision, RevisionError> {
-    if let Some(full) = short.to_full() {
-        return Ok(ResolvedRevision {
-            oid: full,
-            refname: None,
-            object_type: None,
-            ref_ambiguous: false,
-        });
-    }
     match odb.resolve_prefix(short)? {
         PrefixMatch::Unique(oid) => Ok(ResolvedRevision {
             oid,

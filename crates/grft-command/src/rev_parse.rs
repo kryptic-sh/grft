@@ -1,34 +1,48 @@
 //! `git rev-parse`, for its questions about the repository (where the git
 //! dir, common dir and work tree are, where the command runs within them,
-//! and the repository's formats) and reference / object ID resolution
-//! (`HEAD`, branch/tag/remote names, full OIDs, `--verify`, `-q`/`--quiet`,
-//! `--symbolic`, `--symbolic-full-name`, `--abbrev-ref`, `--short`).
-//! Revision operators (`~`, `^`, `@{`, `:`, `..`) come in Slice 9.
+//! and the repository's formats) and full `gitrevisions` resolution
+//! (`HEAD`, `@`, refs, short OIDs, SHA-1 zero-padded OIDs, `~`, `^`, `^{...}`,
+//! `<rev>:<path>`, `@{<n>}`, `@{-<n>}`, `:/<text>`, `^{/<text>}`, ranges,
+//! `--verify`, `-q`/`--quiet`, `--symbolic`, `--symbolic-full-name`,
+//! `--abbrev-ref`, `--short`).
 
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 
-use grft_core::hash::ObjectId;
-use grft_core::refs::{
-    RefError,
-    RefStore,
-};
+use grft_core::odb::Odb;
+use grft_core::refs::RefStore;
 use grft_core::repo::path;
 use grft_core::repo::{
     self,
     Repository,
 };
+use grft_core::revision::{
+    RangeEntry,
+    RangeSpec,
+    ResolvedRevision,
+    RevisionError,
+    parse_range_spec,
+    resolve_range_with_cwd,
+    resolve_single_with_cwd,
+};
 
+use crate::rev_diag::{
+    format_odb_oid,
+    format_path_outside_worktree,
+    format_reflog_out_of_range,
+    format_tree_path_not_found,
+    report_ambiguous_oid,
+    report_invalid_object_type,
+};
 use crate::{
     Context,
-    DEFAULT_ABBREV_LEN,
     FATAL,
     MIN_ABBREV_LEN,
     fatal_bytes,
-    format_oid,
     named,
     not_implemented,
+    open_odb,
     ref_store,
 };
 
@@ -137,22 +151,13 @@ fn with_value<'a>(arg: &'a [u8], opt: &[u8]) -> Option<Option<&'a [u8]>> {
     }
 }
 
-/// Returns whether a non-flag argument uses revision operators deferred to
-/// Slice 9 (`~`, `^`, `@{`, `:`, `..`).
-fn has_revision_operator(arg: &[u8]) -> bool {
-    arg.contains(&b'~')
-        || arg.contains(&b'^')
-        || arg.contains(&b':')
-        || arg.windows(2).any(|w| w == b"@{" || w == b"..")
-}
-
 /// The first argument grft cannot answer the way git would, if any.
 /// git echoes a flag it does not know, so those pass; a flag it knows
-/// that grft does not answer, and revision operators, do not.
+/// that grft does not answer does not.
 fn first_unanswerable(args: &[OsString]) -> Option<&[u8]> {
     args.iter().map(|a| a.as_encoded_bytes()).find(|&arg| {
         if !arg.starts_with(b"-") {
-            return has_revision_operator(arg);
+            return false;
         }
         if named(ANSWERED, arg).is_some()
             || with_value(arg, SHOW_OBJECT_FORMAT.as_bytes()).is_some()
@@ -231,6 +236,10 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         Ok(store) => store,
         Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
     };
+    let odb = match open_odb(&repo, &cx.env) {
+        Ok(odb) => odb,
+        Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
+    };
 
     let mut state = RevState {
         verify: false,
@@ -245,7 +254,8 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         if !arg.starts_with(b"-") {
             if state.verify {
                 state.verify_revs.push(arg);
-            } else if let Err(code) = resolve_and_print(arg, &repo, &store, &state, stdout, stderr)
+            } else if let Err(code) =
+                resolve_and_print(arg, &repo, &store, &odb, &state, stdout, stderr)
             {
                 return code;
             }
@@ -266,11 +276,12 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         }
 
         if let Some(val) = with_value(arg, b"--short") {
-            let len = match val {
-                None => DEFAULT_ABBREV_LEN,
-                Some(raw_len) => parse_short_len(raw_len).max(MIN_ABBREV_LEN),
+            let abbrev = match val {
+                None => repo.abbrev(),
+                Some(raw_len) => Some(parse_short_len(raw_len).max(MIN_ABBREV_LEN)),
             };
-            state.abbrev = Some(len);
+            state.abbrev = abbrev;
+            state.verify = true;
             continue;
         }
 
@@ -302,7 +313,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
             }
             return fatal_bytes(stderr, b"Needed a single revision");
         };
-        if let Err(code) = resolve_and_print(rev, &repo, &store, &state, stdout, stderr) {
+        if let Err(code) = resolve_verify(rev, &repo, &store, &odb, &state, stdout, stderr) {
             return code;
         }
     }
@@ -310,107 +321,376 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     0
 }
 
-fn resolve_and_print(
-    arg: &[u8],
+fn resolve_verify(
+    rev: &[u8],
     repo: &Repository,
     store: &RefStore,
+    odb: &Odb,
     state: &RevState<'_>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<(), u8> {
-    if let Ok(oid) = ObjectId::from_hex(repo.object_format(), arg) {
-        match state.symbolic {
-            SymbolicMode::None => {
-                let hex = format_oid(&oid, state.abbrev);
-                let _ = stdout.write_all(hex.as_bytes());
-                let _ = stdout.write_all(b"\n");
-            }
-            SymbolicMode::Symbolic => {
-                let _ = stdout.write_all(arg);
-                let _ = stdout.write_all(b"\n");
-            }
-            SymbolicMode::FullName | SymbolicMode::Abbrev { .. } => {}
-        }
-        return Ok(());
-    }
-
-    match store.resolve_dwim_detailed(arg) {
-        Ok(Some(dwim)) => {
-            if dwim.ambiguous && !state.quiet {
-                let msg = [b"refname '", arg, b"' is ambiguous."].concat();
-                let _ = stderr.write_all(&repo::report_line("warning", &msg));
-            }
-            if dwim.ambiguous
-                && matches!(
-                    state.symbolic,
-                    SymbolicMode::FullName | SymbolicMode::Abbrev { .. }
-                )
-            {
-                let msg = [b"refname '", arg, b"' is ambiguous"].concat();
-                let _ = stderr.write_all(&repo::report_line("error", &msg));
-                return Ok(());
-            }
-
-            match state.symbolic {
-                SymbolicMode::None => {
-                    let hex = format_oid(&dwim.resolved.oid, state.abbrev);
-                    let _ = stdout.write_all(hex.as_bytes());
-                    let _ = stdout.write_all(b"\n");
-                }
-                SymbolicMode::Symbolic => {
-                    let _ = stdout.write_all(arg);
-                    let _ = stdout.write_all(b"\n");
-                }
-                SymbolicMode::FullName => {
-                    let _ = stdout.write_all(&dwim.resolved.name);
-                    let _ = stdout.write_all(b"\n");
-                }
-                SymbolicMode::Abbrev { strict } => {
-                    let short = store
-                        .shorten_ref(&dwim.resolved.name, strict)
-                        .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
-                    let _ = stdout.write_all(&short);
-                    let _ = stdout.write_all(b"\n");
-                }
-            }
-            Ok(())
-        }
-        Ok(_) | Err(RefError::InvalidRefname { .. }) => {
-            if state.verify {
-                if state.quiet {
-                    return Err(1);
-                }
-                return Err(fatal_bytes(stderr, b"Needed a single revision"));
-            }
-
-            let _ = stdout.write_all(arg);
-            let _ = stdout.write_all(b"\n");
-            if path_exists_in_worktree(repo, arg) {
-                return Ok(());
-            }
-            let msg = [
-                b"ambiguous argument '",
-                arg,
-                b"': unknown revision or path not in the working tree.\n\
-                  Use '--' to separate paths from revisions, like this:\n\
-                  'git <command> [<revision>...] -- [<file>...]'",
-            ]
-            .concat();
-            Err(fatal_bytes(stderr, &msg))
-        }
-        Err(err) => Err(fatal_bytes(stderr, err.to_string().as_bytes())),
+    match resolve_single_with_cwd(odb, store, repo.prefix(), rev) {
+        Ok(res) => print_single(rev, &res, store, odb, state, stdout, stderr),
+        Err(err) => Err(report_rev_error(
+            rev,
+            repo,
+            odb,
+            &err,
+            true,
+            state.quiet,
+            stdout,
+            stderr,
+        )),
     }
 }
 
+fn resolve_and_print(
+    arg: &[u8],
+    repo: &Repository,
+    store: &RefStore,
+    odb: &Odb,
+    state: &RevState<'_>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<(), u8> {
+    let parsed_range = match parse_range_spec(arg) {
+        Ok(spec) => spec,
+        Err(err) => {
+            return Err(report_rev_error(
+                arg,
+                repo,
+                odb,
+                &err,
+                false,
+                state.quiet,
+                stdout,
+                stderr,
+            ));
+        }
+    };
+
+    if matches!(parsed_range, RangeSpec::Single(_)) {
+        return match resolve_single_with_cwd(odb, store, repo.prefix(), arg) {
+            Ok(res) => print_single(arg, &res, store, odb, state, stdout, stderr),
+            Err(err) => Err(report_rev_error(
+                arg,
+                repo,
+                odb,
+                &err,
+                false,
+                state.quiet,
+                stdout,
+                stderr,
+            )),
+        };
+    }
+
+    let entries = match resolve_range_with_cwd(odb, store, repo.prefix(), arg) {
+        Ok(entries) => entries,
+        Err(err) => {
+            return Err(report_rev_error(
+                arg,
+                repo,
+                odb,
+                &err,
+                false,
+                state.quiet,
+                stdout,
+                stderr,
+            ));
+        }
+    };
+
+    match state.symbolic {
+        SymbolicMode::None => {
+            for entry in &entries {
+                let hex = format_odb_oid(odb, &entry.oid, state.abbrev)
+                    .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+                if entry.excluded {
+                    let _ = stdout.write_all(b"^");
+                }
+                let _ = stdout.write_all(hex.as_bytes());
+                let _ = stdout.write_all(b"\n");
+            }
+        }
+        SymbolicMode::Symbolic => {
+            print_symbolic_range(
+                arg,
+                &parsed_range,
+                &entries,
+                odb,
+                state.abbrev,
+                stdout,
+                stderr,
+            )?;
+        }
+        SymbolicMode::FullName | SymbolicMode::Abbrev { .. } => {}
+    }
+
+    Ok(())
+}
+
+fn print_single(
+    arg: &[u8],
+    res: &ResolvedRevision,
+    store: &RefStore,
+    odb: &Odb,
+    state: &RevState<'_>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<(), u8> {
+    if res.ref_ambiguous && !state.quiet {
+        let msg = [b"refname '", arg, b"' is ambiguous."].concat();
+        let _ = stderr.write_all(&repo::report_line("warning", &msg));
+    }
+    if res.ref_ambiguous
+        && matches!(
+            state.symbolic,
+            SymbolicMode::FullName | SymbolicMode::Abbrev { .. }
+        )
+    {
+        let msg = [b"refname '", arg, b"' is ambiguous"].concat();
+        let _ = stderr.write_all(&repo::report_line("error", &msg));
+        return Ok(());
+    }
+
+    match state.symbolic {
+        SymbolicMode::None => {
+            let hex = format_odb_oid(odb, &res.oid, state.abbrev)
+                .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+            let _ = stdout.write_all(hex.as_bytes());
+            let _ = stdout.write_all(b"\n");
+        }
+        SymbolicMode::Symbolic => {
+            let _ = stdout.write_all(arg);
+            let _ = stdout.write_all(b"\n");
+        }
+        SymbolicMode::FullName => {
+            if let Some(refname) = &res.refname {
+                let _ = stdout.write_all(refname);
+                let _ = stdout.write_all(b"\n");
+            }
+        }
+        SymbolicMode::Abbrev { strict } => {
+            if let Some(refname) = &res.refname {
+                let short = store
+                    .shorten_ref(refname, strict)
+                    .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+                let _ = stdout.write_all(&short);
+                let _ = stdout.write_all(b"\n");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_symbolic_range(
+    arg: &[u8],
+    range_spec: &RangeSpec,
+    entries: &[RangeEntry],
+    odb: &Odb,
+    abbrev: Option<usize>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<(), u8> {
+    let write_line = |out: &mut dyn Write, line: &[u8]| {
+        let _ = out.write_all(line);
+        let _ = out.write_all(b"\n");
+    };
+    match range_spec {
+        RangeSpec::Single(_) | RangeSpec::Exclude(_) => {
+            write_line(stdout, arg);
+        }
+        RangeSpec::TwoDot { .. } => {
+            if let Some((left, right)) = split_range_sides(arg, b"..") {
+                write_line(stdout, if right.is_empty() { b"HEAD" } else { right });
+                let mut excl = b"^".to_vec();
+                excl.extend_from_slice(if left.is_empty() { b"HEAD" } else { left });
+                write_line(stdout, &excl);
+            }
+        }
+        RangeSpec::ThreeDot { .. } => {
+            if let Some((left, right)) = split_range_sides(arg, b"...") {
+                write_line(stdout, if right.is_empty() { b"HEAD" } else { right });
+                write_line(stdout, if left.is_empty() { b"HEAD" } else { left });
+                for entry in entries.iter().skip(2) {
+                    let hex = format_odb_oid(odb, &entry.oid, abbrev)
+                        .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+                    let _ = stdout.write_all(b"^");
+                    write_line(stdout, hex.as_bytes());
+                }
+            }
+        }
+        RangeSpec::AllParents(_) => {
+            let base = arg.strip_suffix(b"^@").unwrap_or(arg);
+            for idx in 1..=entries.len() {
+                let mut line = base.to_vec();
+                line.extend_from_slice(format!("^{idx}").as_bytes());
+                write_line(stdout, &line);
+            }
+        }
+        RangeSpec::ExcludeParents(_) => {
+            let base = arg.strip_suffix(b"^!").unwrap_or(arg);
+            write_line(stdout, base);
+            for idx in 1..entries.len() {
+                let mut line = b"^".to_vec();
+                line.extend_from_slice(base);
+                line.extend_from_slice(format!("^{idx}").as_bytes());
+                write_line(stdout, &line);
+            }
+        }
+        RangeSpec::ExcludeNthParent { parent, .. } => {
+            let base = arg
+                .windows(2)
+                .rposition(|w| w == b"^-")
+                .map_or(arg, |pos| &arg[..pos]);
+            write_line(stdout, base);
+            let mut line = b"^".to_vec();
+            line.extend_from_slice(base);
+            line.extend_from_slice(format!("^{parent}").as_bytes());
+            write_line(stdout, &line);
+        }
+    }
+    Ok(())
+}
+
+fn split_range_sides<'a>(arg: &'a [u8], sep: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let mut pos = 0usize;
+    while pos < arg.len() {
+        if arg[pos..].starts_with(b"^{") || arg[pos..].starts_with(b"@{") {
+            let mut depth = 1usize;
+            pos += 2;
+            while pos < arg.len() && depth > 0 {
+                match arg[pos] {
+                    b'{' => depth += 1,
+                    b'}' => depth -= 1,
+                    _ => {}
+                }
+                pos += 1;
+            }
+            continue;
+        }
+        if arg[pos] == b':' {
+            return None;
+        }
+        if arg[pos..].starts_with(sep) {
+            return Some((&arg[..pos], &arg[pos + sep.len()..]));
+        }
+        pos += 1;
+    }
+    None
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "error formatting dispatches across verify/non-verify git output rules"
+)]
+fn report_rev_error(
+    arg: &[u8],
+    repo: &Repository,
+    odb: &Odb,
+    err: &RevisionError,
+    verify: bool,
+    quiet: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> u8 {
+    match err {
+        RevisionError::PathOutsideWorktree(raw_path) => {
+            if verify && quiet {
+                return 1;
+            }
+            let msg = format_path_outside_worktree(repo, raw_path);
+            fatal_bytes(stderr, &msg)
+        }
+        RevisionError::ReflogOutOfRange { refname, count, .. } => {
+            if verify && quiet {
+                return 1;
+            }
+            let msg = format_reflog_out_of_range(arg, refname, *count);
+            fatal_bytes(stderr, &msg)
+        }
+        RevisionError::AmbiguousObjectId { prefix, candidates } => {
+            if verify {
+                if quiet {
+                    return 1;
+                }
+                report_ambiguous_oid(odb, repo, prefix, candidates, stderr);
+                return fatal_bytes(stderr, b"Needed a single revision");
+            }
+            report_ambiguous_oid(odb, repo, prefix, candidates, stderr);
+            let _ = stdout.write_all(arg);
+            let _ = stdout.write_all(b"\n");
+            ambiguous_argument_fatal(arg, stderr)
+        }
+        RevisionError::InvalidObjectType {
+            expected, actual, ..
+        } => {
+            report_invalid_object_type(arg, expected, *actual, stderr);
+            if verify {
+                if quiet {
+                    return 1;
+                }
+                return fatal_bytes(stderr, b"Needed a single revision");
+            }
+            let _ = stdout.write_all(arg);
+            let _ = stdout.write_all(b"\n");
+            ambiguous_argument_fatal(arg, stderr)
+        }
+        RevisionError::PathNotFound(raw_path) | RevisionError::PathNotATree(raw_path) => {
+            if verify {
+                if quiet {
+                    return 1;
+                }
+                return fatal_bytes(stderr, b"Needed a single revision");
+            }
+            let _ = stdout.write_all(arg);
+            let _ = stdout.write_all(b"\n");
+            let msg = format_tree_path_not_found(repo, arg, raw_path);
+            fatal_bytes(stderr, &msg)
+        }
+        _ => {
+            if verify {
+                if quiet {
+                    return 1;
+                }
+                return fatal_bytes(stderr, b"Needed a single revision");
+            }
+            let _ = stdout.write_all(arg);
+            let _ = stdout.write_all(b"\n");
+            if path_exists_in_worktree(repo, arg) {
+                return 0;
+            }
+            ambiguous_argument_fatal(arg, stderr)
+        }
+    }
+}
+
+fn ambiguous_argument_fatal(arg: &[u8], stderr: &mut dyn Write) -> u8 {
+    let msg = [
+        b"ambiguous argument '",
+        arg,
+        b"': unknown revision or path not in the working tree.\n\
+          Use '--' to separate paths from revisions, like this:\n\
+          'git <command> [<revision>...] -- [<file>...]'",
+    ]
+    .concat();
+    fatal_bytes(stderr, &msg)
+}
+
 fn path_exists_in_worktree(repo: &Repository, arg: &[u8]) -> bool {
-    if repo.work_tree().is_none() || arg.is_empty() {
+    let Some(work_tree) = repo.work_tree() else {
+        return false;
+    };
+    if arg.is_empty() {
         return false;
     }
     let rel = match repo.prefix() {
         Some(prefix) => [prefix, arg].concat(),
         None => arg.to_vec(),
     };
-    let joined = path::join(repo.cwd(), &rel);
+    let joined = path::join(work_tree, &rel);
     path::to_os(&joined).is_ok_and(|os_path| fs::symlink_metadata(os_path.as_ref()).is_ok())
 }
 
@@ -514,7 +794,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_questions_and_ref_resolution_flags_are_answered() {
+    fn repo_questions_and_revision_expressions_are_answered() {
         assert_eq!(
             first_unanswerable(&args(&[
                 "--git-dir",
@@ -527,6 +807,15 @@ mod tests {
                 "--abbrev-ref=loose",
                 "--short=7",
                 "HEAD",
+                "HEAD~1",
+                "HEAD^",
+                "HEAD^{tree}",
+                "HEAD@{0}",
+                ":/msg",
+                "HEAD:file.txt",
+                "main..HEAD",
+                "main...HEAD",
+                "^HEAD",
                 "refs/heads/main",
                 "--frob",
             ])),
@@ -536,23 +825,8 @@ mod tests {
     }
 
     #[test]
-    fn revision_operators_and_deferred_options_are_not_answered_yet() {
-        for a in [
-            "HEAD~1",
-            "HEAD^",
-            "HEAD^{tree}",
-            "HEAD@{0}",
-            ":/msg",
-            "HEAD:file.txt",
-            "main..HEAD",
-            "main...HEAD",
-            "^HEAD",
-            "--",
-            "-n5",
-            "--path-format=absolute",
-            "--since=x",
-            "--all",
-        ] {
+    fn deferred_options_are_not_answered_yet() {
+        for a in ["--", "-n5", "--path-format=absolute", "--since=x", "--all"] {
             assert_eq!(first_unanswerable(&args(&[a])), Some(a.as_bytes()), "{a}");
         }
         // Not git's `--short`, so an unknown flag git echoes.

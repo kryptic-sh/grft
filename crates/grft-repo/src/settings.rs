@@ -465,6 +465,7 @@ fn kind_of(name: &[u8]) -> Option<Kind> {
 pub(crate) struct Settings {
     pub bare: Option<bool>,
     pub quote_path: bool,
+    pub abbrev: Option<usize>,
 }
 
 impl Default for Settings {
@@ -472,6 +473,7 @@ impl Default for Settings {
         Self {
             bare: None,
             quote_path: true,
+            abbrev: Some(7),
         }
     }
 }
@@ -541,6 +543,8 @@ impl Reader {
                 settings.bare = Some(bool_of(&item.entry, &name)?);
             } else if name == b"core.quotepath" {
                 settings.quote_path = bool_of(&item.entry, &name)?;
+            } else if name == b"core.abbrev" {
+                settings.abbrev = parse_abbrev(item, &name)?;
             } else if let Some(kind) = kind_of(&name) {
                 check(item, &name, kind, warnings)?;
             }
@@ -635,14 +639,7 @@ fn check(
             }
         }
         Kind::Abbrev => {
-            let value = text()?;
-            let false_word = value.is_empty() || any_case(&[b"false", b"no", b"off"], value);
-            if !false_word && !value.eq_ignore_ascii_case(b"auto") {
-                let length = i64::from(int_of(entry, name)?);
-                if length < MIN_ABBREV {
-                    return Err(refuse(SettingProblem::AbbrevOutOfRange(length)));
-                }
-            }
+            parse_abbrev(item, name)?;
         }
         Kind::Disambiguate => {
             let value = text()?;
@@ -740,6 +737,36 @@ fn check(
         }
     }
     Ok(())
+}
+
+/// Parses `core.abbrev` into an optional minimum abbreviation length (`None`
+/// for `false`/`no`/`off`/empty, `Some(7)` for `auto`, `Some(len)` otherwise).
+fn parse_abbrev(item: &Loaded, name: &[u8]) -> Result<Option<usize>, SettingError> {
+    let refuse = |problem| SettingError::Variable {
+        problem,
+        name: name.to_vec(),
+        at: VariableSource::of(item),
+    };
+    let value = item.entry.value().ok_or_else(|| {
+        refuse(SettingProblem::Entry(EntryProblem::MissingValue(
+            name.to_vec(),
+        )))
+    })?;
+    let false_word = value.is_empty()
+        || [b"false".as_slice(), b"no", b"off"]
+            .iter()
+            .any(|w| w.eq_ignore_ascii_case(value));
+    if false_word {
+        return Ok(None);
+    }
+    if value.eq_ignore_ascii_case(b"auto") {
+        return Ok(Some(7));
+    }
+    let length = i64::from(int_of(&item.entry, name)?);
+    if length < MIN_ABBREV {
+        return Err(refuse(SettingProblem::AbbrevOutOfRange(length)));
+    }
+    Ok(Some(usize::try_from(length).unwrap_or(usize::MAX)))
 }
 
 /// `entry.bool()`, naming `name` rather than `entry.name()` on error so a

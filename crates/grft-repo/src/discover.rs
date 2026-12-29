@@ -525,6 +525,7 @@ pub struct Repository {
     prefix: Option<Vec<u8>>,
     bare_config: Option<bool>,
     quote_path: bool,
+    abbrev: Option<usize>,
     format: Format,
     shallow_file: Option<Vec<u8>>,
 }
@@ -610,6 +611,12 @@ impl Repository {
     /// Whether `core.quotePath` is enabled (git's default is `true`).
     pub const fn quote_path(&self) -> bool {
         self.quote_path
+    }
+
+    /// The configured minimum abbreviation length from `core.abbrev`
+    /// (`Some(7)` for `auto` or unset, `None` for `no`/`false`/`off`/empty).
+    pub const fn abbrev(&self) -> Option<usize> {
+        self.abbrev
     }
 
     /// The repository format read from its config.
@@ -887,6 +894,7 @@ fn set_up(opts: &Options, warnings: &mut Vec<Warning>) -> Result<Repository, Dis
         prefix,
         bare_config: settings.bare.or_else(|| opts.force_bare.then_some(true)),
         quote_path: settings.quote_path,
+        abbrev: settings.abbrev,
         format,
         shallow_file: opts.shallow_file.clone(),
     })

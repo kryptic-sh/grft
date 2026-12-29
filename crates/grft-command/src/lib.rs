@@ -6,15 +6,18 @@
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
 //! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
-//! `count-objects` (`-v`, `-H`), `for-each-ref`, `rev-parse` (repository
-//! questions and reference resolution), `show-ref`, `symbolic-ref` (reading),
-//! and `verify-pack` (`-v`, `-s`, `--object-format`). Anything else exits 1 with
-//! an error saying it is not implemented. Before any of it, as git does, the
-//! system and global config files are read ([`grft_core::repo::config`]).
+//! `count-objects` (`-v`, `-H`), `for-each-ref`, `ls-tree`, `rev-parse`
+//! (repository questions and full `gitrevisions` resolution), `show-ref`,
+//! `symbolic-ref` (reading), and `verify-pack` (`-v`, `-s`, `--object-format`).
+//! Anything else exits 1 with an error saying it is not implemented. Before
+//! any of it, as git does, the system and global config files are read
+//! ([`grft_core::repo::config`]).
 
 mod cat_file;
 mod count_objects;
 mod for_each_ref;
+mod ls_tree;
+mod rev_diag;
 mod rev_parse;
 mod show_ref;
 mod symbolic_ref;
@@ -106,6 +109,7 @@ enum Builtin {
     CatFile,
     CountObjects,
     ForEachRef,
+    LsTree,
     RevParse,
     ShowRef,
     SymbolicRef,
@@ -121,6 +125,7 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("cat-file", Builtin::CatFile),
     ("count-objects", Builtin::CountObjects),
     ("for-each-ref", Builtin::ForEachRef),
+    ("ls-tree", Builtin::LsTree),
     ("rev-parse", Builtin::RevParse),
     ("show-ref", Builtin::ShowRef),
     ("symbolic-ref", Builtin::SymbolicRef),
@@ -158,6 +163,7 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
                 Builtin::CatFile => cat_file::option_names().collect(),
                 Builtin::CountObjects => count_objects::option_names().collect(),
                 Builtin::ForEachRef => for_each_ref::option_names().collect(),
+                Builtin::LsTree => ls_tree::option_names().collect(),
                 Builtin::RevParse => rev_parse::option_names().collect(),
                 Builtin::ShowRef => show_ref::option_names().collect(),
                 Builtin::SymbolicRef => symbolic_ref::option_names().collect(),
@@ -297,6 +303,7 @@ pub fn run(
         Some(Builtin::CatFile) => cat_file::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::CountObjects) => count_objects::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::ForEachRef) => for_each_ref::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::LsTree) => ls_tree::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::ShowRef) => show_ref::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::SymbolicRef) => symbolic_ref::run(&args[i + 1..], &cx, stdout, stderr),

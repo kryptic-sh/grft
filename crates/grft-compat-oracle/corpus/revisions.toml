@@ -1,0 +1,423 @@
+# Full `gitrevisions` resolution in `rev-parse` and `cat-file`, plus `ls-tree`,
+# in both SHA-1 and SHA-256 object formats.
+
+[[cases]]
+name = "cat_file_pretty_prints_a_commit"
+setup = [
+  "init -q",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m first",
+]
+run = "cat-file -p HEAD"
+
+[[cases]]
+name = "rev_parse_resolves_head_then_its_tree"
+setup = [
+  "init -q",
+  { write = "dir/b.txt", content = "no newline" },
+  "add dir",
+  "commit -q -m 'with a dir'",
+]
+run = ["rev-parse HEAD", "rev-parse HEAD^{tree}", "rev-parse --show-toplevel"]
+
+[[cases]]
+name = "rev_parse_revisions_and_ranges"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  "checkout -q -b feat",
+  { write = "f.txt", content = "feat\n" },
+  "add f.txt",
+  "commit -q -m 'feature work'",
+  "checkout -q main",
+  { write = "b.txt", content = "second\n" },
+  "add b.txt",
+  "commit -q -m 'second commit'",
+  "merge -q --no-ff feat -m 'merge feat'",
+  "tag -a v1 -m 'tag v1' HEAD~1",
+]
+run = [
+  "rev-parse @",
+  "rev-parse HEAD~",
+  "rev-parse HEAD~2",
+  "rev-parse HEAD^",
+  "rev-parse HEAD^2",
+  "rev-parse HEAD^0",
+  "rev-parse v1^{tree}",
+  "rev-parse v1^{commit}",
+  "rev-parse v1^{}",
+  "rev-parse v1^{tag}",
+  "rev-parse HEAD:a.txt",
+  "rev-parse HEAD:sub/b.txt",
+  "rev-parse HEAD@{0}",
+  "rev-parse @@{0}",
+  "rev-parse @{-1}",
+  "rev-parse --symbolic-full-name @",
+  "rev-parse --symbolic-full-name @{-1}",
+  "rev-parse --symbolic-full-name HEAD@{0}",
+  "rev-parse --abbrev-ref @{-1}",
+  "rev-parse ':/feature work'",
+  "rev-parse 'HEAD^{/first commit}'",
+  "rev-parse main..feat",
+  "rev-parse feat..main",
+  "rev-parse main...feat",
+  "rev-parse ^feat main",
+  "rev-parse HEAD^@",
+  "rev-parse HEAD^!",
+  "rev-parse HEAD^-1",
+  "rev-parse HEAD^-2",
+  "rev-parse --short HEAD~1",
+  "rev-parse --short HEAD:a.txt",
+  "rev-parse --short=5 HEAD",
+  "-c core.abbrev=12 rev-parse --short HEAD",
+  "-c core.abbrev=no rev-parse --short HEAD",
+  "rev-parse --short main HEAD",
+  "rev-parse --symbolic main..feat",
+  "rev-parse --symbolic main...feat",
+  "rev-parse --symbolic ^feat",
+  "rev-parse --symbolic HEAD^@",
+  "rev-parse --symbolic HEAD^!",
+  "rev-parse --symbolic HEAD^-2",
+  "rev-parse --verify HEAD~1",
+  "rev-parse --verify HEAD^{tree}",
+  "rev-parse --verify HEAD:a.txt",
+]
+
+[[cases]]
+name = "rev_parse_cwd_relative_tree_paths"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  { write = "root_untracked.txt", content = "root\n" },
+  { write = "sub/sub_untracked.txt", content = "sub\n" },
+]
+cwd = "sub"
+run = [
+  "rev-parse HEAD:./b.txt",
+  "rev-parse HEAD:../a.txt",
+  "rev-parse HEAD:./missing",
+  "rev-parse HEAD:../../a.txt",
+  "rev-parse --verify HEAD:./b.txt",
+  "rev-parse --verify -q HEAD:./missing",
+  "rev-parse HEAD:root_untracked.txt",
+  "rev-parse HEAD:sub_untracked.txt",
+  "rev-parse sub_untracked.txt",
+]
+
+[[cases]]
+name = "rev_parse_short_and_zero_padded_oids_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  { write = "amb1.txt", content = "ambig-69\n" },
+  { write = "amb2.txt", content = "ambig-224\n" },
+  "add amb1.txt amb2.txt",
+  "commit -q -m 'ambig blobs'",
+]
+run = [
+  "rev-parse f24cb04",
+  "rev-parse ce0136250",
+  "rev-parse --verify f24cb04",
+  "rev-parse f24cb04c009622dcbf5da547ab5bbf4ddc6a85ad0",
+  "rev-parse f24cb04c009622dcbf5da547ab5bbf4ddc6a85ad000000000000000000000000",
+  "rev-parse --verify f24cb04c009622dcbf5da547ab5bbf4ddc6a85ad0000",
+  "rev-parse f24cb04c009622dcbf5da547ab5bbf4ddc6a85ad0001",
+  "rev-parse f24cb04c009622dcbf5da547ab5bbf4ddc6a85ad0000000000000000000000000",
+  "rev-parse 0123456789abcdef0123456789abcdef012345670000",
+  "rev-parse 151e",
+  "rev-parse --verify 151e",
+  "rev-parse --verify -q 151e",
+  "rev-parse --short=4 151e95af16108314be514bebfde018b5dcc1e1ac",
+]
+
+[[cases]]
+name = "rev_parse_short_and_ambiguous_oids_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  { write = "amb1.txt", content = "ambig-136\n" },
+  { write = "amb2.txt", content = "ambig-598\n" },
+  "add amb1.txt amb2.txt",
+  "commit -q -m 'ambig blobs'",
+]
+run = [
+  "rev-parse eeb9493",
+  "rev-parse 2cf8d83d9",
+  "rev-parse --verify eeb9493",
+  "rev-parse eeb94930527c0abc8c57b71e97b587b35cd5e8bb793bcdf7e075dd6e50897db60",
+  "rev-parse b753",
+  "rev-parse --verify b753",
+  "rev-parse --verify -q b753",
+  "rev-parse --short=4 b753d6c89d50610a2147a1098a5f1c6960ea993be4a114fe08c0eae7d8f90f91",
+]
+
+[[cases]]
+name = "rev_parse_revision_errors"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m 'first commit'",
+]
+run = [
+  "rev-parse HEAD~99",
+  "rev-parse --verify HEAD~99",
+  "rev-parse --verify -q HEAD~99",
+  "rev-parse HEAD^2",
+  "rev-parse HEAD:missing",
+  "rev-parse --verify HEAD:missing",
+  "rev-parse HEAD:a.txt/sub",
+  "rev-parse HEAD@{99}",
+  "rev-parse :/missing-msg",
+  "rev-parse HEAD^{/missing-msg}",
+  "rev-parse HEAD^{bogus}",
+  "rev-parse --verify HEAD^{tree}^{commit}",
+  "rev-parse --verify -q HEAD^{tree}^{commit}",
+  "rev-parse --verify HEAD:a.txt^{commit}",
+]
+
+[[cases]]
+name = "cat_file_with_revisions"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  "tag -a v1 -m 'tag v1' HEAD",
+  { write = "a.txt", content = "updated\n" },
+  "add a.txt",
+  "commit -q -m 'second commit'",
+]
+run = [
+  "cat-file -t HEAD",
+  "cat-file -t HEAD^{tree}",
+  "cat-file -s HEAD:a.txt",
+  "cat-file -p HEAD:a.txt",
+  "cat-file -p main~1:a.txt",
+  "cat-file -e main~1",
+  "cat-file -p v1",
+  "cat-file commit v1",
+  "cat-file tree v1",
+  "cat-file blob HEAD:sub/b.txt",
+  "cat-file -e HEAD:missing",
+  "cat-file -p HEAD:missing",
+  "cat-file -t HEAD~99",
+  "cat-file -e HEAD~99",
+]
+
+[[cases]]
+name = "cat_file_short_and_padded_oids_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  { write = "amb1.txt", content = "ambig-69\n" },
+  { write = "amb2.txt", content = "ambig-224\n" },
+  "add amb1.txt amb2.txt",
+  "commit -q -m 'ambig blobs'",
+]
+run = [
+  "cat-file -t ce01362",
+  "cat-file -p ce01362",
+  "cat-file -p f24cb04c009622dcbf5da547ab5bbf4ddc6a85ad0000",
+  "cat-file -e 0123456789abcdef0123456789abcdef012345670000",
+  "cat-file -t 0123456789abcdef0123456789abcdef012345670000",
+  "cat-file -t 151e",
+  "cat-file -e 151e",
+]
+
+[[cases]]
+name = "cat_file_short_and_ambiguous_oids_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  "add a.txt sub/b.txt",
+  "commit -q -m 'first commit'",
+  { write = "amb1.txt", content = "ambig-136\n" },
+  { write = "amb2.txt", content = "ambig-598\n" },
+  "add amb1.txt amb2.txt",
+  "commit -q -m 'ambig blobs'",
+]
+run = [
+  "cat-file -t 2cf8d83",
+  "cat-file -p 2cf8d83",
+  "cat-file -t b753",
+  "cat-file -e b753",
+]
+
+[[cases]]
+name = "ls_tree_modes_formats_and_pathspecs"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "café.txt", content = "cafe\n" },
+  { write = "run.sh", content = "#!/bin/sh\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  { write = "sub/deep/c.txt", content = "deep\n" },
+  "add a.txt café.txt run.sh sub/b.txt sub/deep/c.txt",
+  "update-index --chmod=+x run.sh",
+  "commit -q -m 'first commit'",
+  "tag -a v1 -m 'tag v1' HEAD",
+]
+run = [
+  "ls-tree HEAD",
+  "ls-tree v1",
+  "ls-tree HEAD^{tree}",
+  "ls-tree -r HEAD",
+  "ls-tree -r -t HEAD",
+  "ls-tree -t HEAD",
+  "ls-tree -d HEAD",
+  "ls-tree -d -r HEAD",
+  "ls-tree -l HEAD",
+  "ls-tree -l -r -t HEAD",
+  "ls-tree -z HEAD",
+  "ls-tree -z --name-only HEAD",
+  "ls-tree --name-only HEAD",
+  "ls-tree --name-status HEAD",
+  "ls-tree --object-only HEAD",
+  "ls-tree --abbrev HEAD",
+  "ls-tree --abbrev=5 HEAD",
+  "ls-tree --abbrev=2 HEAD",
+  "ls-tree --abbrev=0 HEAD",
+  "ls-tree --abbrev=-1 HEAD",
+  "ls-tree --abbrev=7 --no-abbrev HEAD",
+  "-c core.abbrev=12 ls-tree --abbrev HEAD",
+  "-c core.abbrev=no ls-tree --abbrev HEAD",
+  "-c core.quotePath=false ls-tree HEAD",
+  "ls-tree --format='%(objectmode) %(objecttype) %(objectname) %(objectsize) %(objectsize:padded) %(path)' HEAD",
+  "ls-tree --format='%%|%x00|%x0a|%(path)' HEAD",
+  "ls-tree --format='%(objectname) %(path)' --abbrev=7 HEAD",
+  "ls-tree -z --format='%(objectname) %(path)' HEAD",
+  "ls-tree HEAD sub",
+  "ls-tree HEAD sub/",
+  "ls-tree -d HEAD sub",
+  "ls-tree -d HEAD sub/",
+  "ls-tree -d -r HEAD sub/",
+  "ls-tree -t HEAD sub/",
+  "ls-tree HEAD sub/b.txt",
+  "ls-tree HEAD sub/deep/c.txt a.txt",
+  "ls-tree HEAD sub sub/b.txt",
+  "ls-tree -- HEAD a.txt",
+]
+
+[[cases]]
+name = "ls_tree_with_gitlink_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,submod",
+  "commit -q -m 'with gitlink'",
+]
+run = [
+  "ls-tree -l HEAD",
+  "ls-tree --format='%(objectmode) %(objecttype) %(objectname) %(objectsize) %(objectsize:padded) %(path)' HEAD",
+]
+
+[[cases]]
+name = "ls_tree_with_gitlink_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111111111111111111111111111,submod",
+  "commit -q -m 'with gitlink'",
+]
+run = [
+  "ls-tree -l HEAD",
+  "ls-tree --format='%(objectmode) %(objecttype) %(objectname) %(objectsize) %(objectsize:padded) %(path)' HEAD",
+]
+
+[[cases]]
+name = "ls_tree_subdir_prefix_full_name_and_full_tree"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  { write = "sub/b.txt", content = "world\n" },
+  { write = "sub/deep/c.txt", content = "deep\n" },
+  "add a.txt sub/b.txt sub/deep/c.txt",
+  "commit -q -m 'first commit'",
+]
+cwd = "sub"
+run = [
+  "ls-tree HEAD",
+  "ls-tree -t HEAD",
+  "ls-tree -r -t HEAD",
+  "ls-tree -d HEAD",
+  "ls-tree -d -r HEAD",
+  "ls-tree --full-name HEAD",
+  "ls-tree --full-name -t HEAD",
+  "ls-tree --full-tree HEAD",
+  "ls-tree --full-tree b.txt",
+  "ls-tree --full-tree --no-full-tree HEAD",
+  "ls-tree --full-name --no-full-name HEAD",
+  "ls-tree --full-name --full-tree --no-full-tree HEAD",
+  "ls-tree HEAD b.txt",
+  "ls-tree --full-name HEAD b.txt",
+  "ls-tree HEAD ../a.txt",
+  "ls-tree HEAD .",
+  "ls-tree HEAD ..",
+  "ls-tree HEAD ../../outside",
+]
+
+[[cases]]
+name = "ls_tree_errors_and_usage"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q -m 'first commit'",
+]
+run = [
+  "ls-tree -h",
+  "ls-tree",
+  "ls-tree --unknown HEAD",
+  "ls-tree -x HEAD",
+  "ls-tree --abbrev=abc HEAD",
+  "ls-tree --format",
+  "ls-tree --format=%(unknown) HEAD",
+  "ls-tree --format='%(objectname' HEAD",
+  "ls-tree --format=%xzz HEAD",
+  "ls-tree --format=% HEAD",
+  "ls-tree --format=%(path) -l HEAD",
+  "ls-tree --format=%(path) --name-only HEAD",
+  "ls-tree -l --name-only HEAD",
+  "ls-tree -l --object-only HEAD",
+  "ls-tree --object-only --name-only HEAD",
+  "ls-tree --name-only --name-status HEAD",
+  "ls-tree --no-format HEAD",
+  "ls-tree missing_ref",
+  "ls-tree HEAD:a.txt",
+  "ls-tree HEAD^{tree}^{commit}",
+  "ls-tree HEAD ''",
+]
+
+[[cases]]
+name = "ls_tree_outside_repository"
+run = [
+  "ls-tree HEAD",
+  "ls-tree -h",
+]

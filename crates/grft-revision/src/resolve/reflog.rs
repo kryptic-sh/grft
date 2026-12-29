@@ -26,7 +26,7 @@ pub(super) fn resolve_reflog_suffix(
 ) -> Result<ResolvedRevision, RevisionError> {
     match selector {
         ReflogSelector::Index(idx) => {
-            let log_ref = match base {
+            let mut log_ref = match base {
                 RevBase::Empty if is_first_suffix => current_branch_or_head(refs)?,
                 _ => reflog_target.map(<[u8]>::to_vec).ok_or_else(|| {
                     RevisionError::InvalidSyntax {
@@ -35,7 +35,18 @@ pub(super) fn resolve_reflog_suffix(
                     }
                 })?,
             };
-            let entries = refs.read_reflog(&log_ref)?;
+            let mut entries = refs.read_reflog(&log_ref)?;
+            if entries.is_empty()
+                && matches!(base, RevBase::Empty)
+                && is_first_suffix
+                && log_ref != b"HEAD"
+            {
+                let head_entries = refs.read_reflog(b"HEAD")?;
+                if !head_entries.is_empty() {
+                    log_ref = b"HEAD".to_vec();
+                    entries = head_entries;
+                }
+            }
             if entries.is_empty() {
                 return Err(RevisionError::ReflogNotFound { refname: log_ref });
             }
@@ -46,10 +57,11 @@ pub(super) fn resolve_reflog_suffix(
                 .ok_or_else(|| RevisionError::ReflogOutOfRange {
                     refname: log_ref.clone(),
                     index: *idx,
+                    count: entries.len(),
                 })?;
             Ok(ResolvedRevision {
                 oid: entry.new_oid,
-                refname: Some(log_ref),
+                refname: None,
                 object_type: None,
                 ref_ambiguous: false,
             })

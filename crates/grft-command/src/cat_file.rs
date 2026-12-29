@@ -20,11 +20,14 @@ use grft_core::repo::{
     Repository,
 };
 
+use crate::rev_diag::resolve_object_arg;
 use crate::{
     Context,
     FATAL,
     USAGE,
     not_implemented,
+    open_odb,
+    ref_store,
 };
 
 /// Maximum number of annotated tags peeled in `<type> <object>` mode before
@@ -132,8 +135,19 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     let obj_arg = match action {
         Action::Flag(_, object) | Action::Typed { object, .. } => object,
     };
-    let Ok(oid) = ObjectId::from_hex(repo.object_format(), obj_arg) else {
-        return fatal_bytes(stderr, &[b"Not a valid object name ", obj_arg].concat());
+
+    let store = match ref_store(&repo) {
+        Ok(store) => store,
+        Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
+    };
+    let odb = match open_odb(&repo, &cx.env) {
+        Ok(odb) => odb,
+        Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
+    };
+
+    let oid = match resolve_object_arg(&odb, &store, &repo, obj_arg, stderr) {
+        Ok(oid) => oid,
+        Err(code) => return code,
     };
 
     let expected_type = match action {
@@ -145,12 +159,6 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
             }
         },
     };
-
-    let dir = match crate::objects_dir(&repo, &cx.env) {
-        Ok(dir) => dir.fs_path,
-        Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
-    };
-    let odb = Odb::open(dir, repo.object_format());
 
     match action {
         Action::Flag(FlagMode::Exists, _) => match odb.exists(&oid) {

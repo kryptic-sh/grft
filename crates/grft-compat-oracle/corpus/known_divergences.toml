@@ -21,28 +21,6 @@ expect_status = 1
 # Reading a repository.
 
 [[cases]]
-name = "cat_file_pretty_prints_a_commit"
-note = "cat-file does not resolve revisions like HEAD yet"
-setup = [
-  "init -q",
-  { write = "a.txt", content = "hello\n" },
-  "add a.txt",
-  "commit -q -m first",
-]
-run = "cat-file -p HEAD"
-
-[[cases]]
-name = "rev_parse_resolves_head_then_its_tree"
-note = "rev-parse answers repository questions but does not resolve revisions yet"
-setup = [
-  "init -q",
-  { write = "dir/b.txt", content = "no newline" },
-  "add dir",
-  "commit -q -m 'with a dir'",
-]
-run = ["rev-parse HEAD", "rev-parse HEAD^{tree}", "rev-parse --show-toplevel"]
-
-[[cases]]
 name = "log_oneline_lists_history"
 note = "log is not implemented"
 setup = [

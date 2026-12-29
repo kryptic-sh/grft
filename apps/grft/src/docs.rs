@@ -171,6 +171,7 @@ fn command() -> Command {
         .subcommand(cat_file())
         .subcommand(count_objects())
         .subcommand(for_each_ref())
+        .subcommand(ls_tree())
         .subcommand(rev_parse())
         .subcommand(show_ref())
         .subcommand(symbolic_ref())
@@ -186,6 +187,31 @@ fn for_each_ref() -> Command {
             value("sort", "key", "Field name to sort on")
                 .long("sort")
                 .action(ArgAction::Append),
+        )
+}
+
+fn ls_tree() -> Command {
+    Command::new("ls-tree")
+        .about("List the contents of a tree object")
+        .arg(short_flag("d", 'd', "Only show trees"))
+        .arg(short_flag("r", 'r', "Recurse into subtrees"))
+        .arg(short_flag("t", 't', "Show trees when recursing"))
+        .arg(short_flag("z", 'z', "Terminate entries with NUL byte"))
+        .arg(short_flag("long", 'l', "Include object size").long("long"))
+        .arg(flag("name-only", "List only filenames"))
+        .arg(flag("name-status", "List only filenames"))
+        .arg(flag("object-only", "List only objects"))
+        .arg(flag("full-name", "Use full path names"))
+        .arg(flag(
+            "full-tree",
+            "List entire tree; not just current directory",
+        ))
+        .arg(value("format", "format", "Format to use for the output").long("format"))
+        .arg(
+            value("abbrev", "n", "Use <n> digits to display object names")
+                .long("abbrev")
+                .num_args(0..=1)
+                .require_equals(true),
         )
 }
 

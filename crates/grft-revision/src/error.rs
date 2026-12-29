@@ -118,6 +118,8 @@ pub enum RevisionError {
         refname: Vec<u8>,
         /// The requested 0-based reflog index.
         index: usize,
+        /// The number of entries in the reflog.
+        count: usize,
     },
 
     /// No reachable commit matched a `:/<text>` or `^{/<text>}` search.
