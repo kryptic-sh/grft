@@ -2,9 +2,8 @@
 
 ## The library owns everything
 
-Every piece of git behaviour lives in a library crate: deciding an exit code
-today, parsing a revision and formatting `log` output when the
-[read path](plan/read-path.md) builds them. `grft-command` takes argv, the
+Every piece of git behaviour lives in a library crate: deciding an exit code,
+parsing a revision, and formatting `log` output. `grft-command` takes argv, the
 environment and two writers and returns the exit code; `apps/grft` collects
 those from the process, and answers only the flags git lacks (`--completions`,
 `--man`, `--man-dir`). The test of the split: another program could reproduce

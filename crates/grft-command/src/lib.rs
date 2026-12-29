@@ -59,13 +59,17 @@ use grft_core::odb::{
     Odb,
     OdbError,
 };
-use grft_core::refs::RefStore;
+use grft_core::refs::{
+    RefBackend,
+    RefStore,
+};
 use grft_core::repo::config::Locations;
 use grft_core::repo::{
     self,
     DiscoverError,
     Discovery,
     Options,
+    RefStorage,
     Repository,
     path,
     report_line,
@@ -604,7 +608,16 @@ pub(crate) fn ref_store(repo: &Repository) -> Result<RefStore, String> {
     };
     let git_dir = to_fs_path(repo.git_dir())?;
     let common_dir = to_fs_path(repo.common_dir())?;
-    Ok(RefStore::open(git_dir, common_dir, repo.object_format()))
+    let backend = match repo.ref_storage() {
+        RefStorage::Files => RefBackend::Files,
+        RefStorage::Reftable => RefBackend::Reftable,
+    };
+    Ok(RefStore::open_with_backend(
+        git_dir,
+        common_dir,
+        repo.object_format(),
+        backend,
+    ))
 }
 
 /// Opens the repository's object database (respecting `GIT_OBJECT_DIRECTORY`,

@@ -152,6 +152,7 @@ dependencies = [
 name = "grft-refs"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "grft-hash",
  "grft-object",
  "thiserror",
@@ -163,6 +164,7 @@ version = "0.2.0"
 dependencies = [
  "grft-config",
  "grft-hash",
+ "grft-refs",
  "libc",
  "thiserror",
  "windows-sys",

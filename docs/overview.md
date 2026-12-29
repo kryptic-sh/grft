@@ -67,9 +67,9 @@ Confirmed by the owner on 2026-11-28; the plans are written against them.
 - **SHA-1 and SHA-256 from the design up.** The object ID type carries its hash
   algorithm, and each format reader is to take it from the repository, so that
   SHA-256 needs no second code path, landing in the same phase as each format.
-  Today `extensions.objectFormat` is read and object IDs are hashed; the object,
-  pack, ref and index readers are not built ([read path](plan/read-path.md),
-  [write path](plan/write-path.md)).
+  Today `extensions.objectFormat` is read, object IDs are hashed, and the
+  object, pack, and ref readers handle both formats; the index reader comes with
+  the [write path](plan/write-path.md).
 - **Built in-house.** No gitoxide crates: grft exists to replace gitoxide, so it
   cannot have gitoxide at its core. General-purpose crates (zlib, SHA-1/SHA-256,
   a TOML parser for the corpus) are fine, each one a decision recorded when it

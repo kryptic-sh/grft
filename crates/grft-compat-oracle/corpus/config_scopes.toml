@@ -848,7 +848,7 @@ run = [
 ]
 
 # A reftable repository's HEAD file says `refs/heads/.invalid`, which is
-# not what its branch is; `onbranch:main` is in known_divergences.toml.
+# not what its branch is; `onbranch:main` is in `reftable.toml`.
 [[cases]]
 name = "onbranch_in_a_reftable_repository"
 formats = ["sha1"]

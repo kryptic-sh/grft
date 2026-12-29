@@ -742,6 +742,7 @@ impl Repository {
                 &self.git_dir,
                 &self.common_dir,
                 self.format.ref_storage,
+                self.format.object_format,
             ),
         }
     }
@@ -1209,27 +1210,34 @@ fn read_settings(
             git_dir: path::join(cwd, git_dir),
             git_dir_real: path::realpath(cwd, git_dir, Missing::Last).ok(),
             work_tree: work_tree.map(<[u8]>::to_vec),
-            branch: head_branch(cwd, git_dir, common_dir, format.ref_storage),
+            branch: head_branch(
+                cwd,
+                git_dir,
+                common_dir,
+                format.ref_storage,
+                format.object_format,
+            ),
         }),
     };
     reader.finish(opts.repository_settings, &cx, warnings)
 }
 
-/// The branch `HEAD` in `git_dir` resolves to, after `refs/heads/`: `HEAD`
-/// by a link's target or a `ref:` line (blanks around the name dropped as
-/// git drops them), then each loose ref in `common_dir` that is itself a
-/// `ref:` line, as many as [`MAX_SYMREF_READS`] allow. `None` for a
-/// detached `HEAD`, one resolving to no branch, a chain too long, and
-/// every repository of the reftable format, whose `HEAD` file says
-/// nothing (grft has no reftable reader yet).
+/// The branch `HEAD` in `git_dir` resolves to, after `refs/heads/`: for
+/// `files`, `HEAD` by a link's target or a `ref:` line (blanks around the
+/// name dropped as git drops them), then each loose ref in `common_dir`
+/// that is itself a `ref:` line, as many as [`MAX_SYMREF_READS`] allow; for
+/// `reftable`, `HEAD` and chained symbolic refs read from the reftable
+/// stacks. `None` for a detached `HEAD`, one resolving to no branch, or a
+/// chain too long.
 fn head_branch(
     cwd: &[u8],
     git_dir: &[u8],
     common_dir: &[u8],
     storage: RefStorage,
+    object_format: ObjectFormat,
 ) -> Option<Vec<u8>> {
     if storage == RefStorage::Reftable {
-        return None;
+        return head_branch_reftable(cwd, git_dir, common_dir, object_format);
     }
     let head = path::os_path(cwd, &file_in(git_dir, b"HEAD")).ok()?;
     let mut name = match fs::read_link(&head) {
@@ -1247,6 +1255,50 @@ fn head_branch(
                 let branch = name.strip_prefix(b"refs/heads/")?;
                 return (!branch.is_empty()).then(|| branch.to_vec());
             }
+        }
+    }
+    None
+}
+
+fn head_branch_reftable(
+    cwd: &[u8],
+    git_dir: &[u8],
+    common_dir: &[u8],
+    object_format: ObjectFormat,
+) -> Option<Vec<u8>> {
+    let git_os = path::os_path(cwd, git_dir).ok()?;
+    let common_os = path::os_path(cwd, common_dir).ok()?;
+    let store = grft_refs::RefStore::open_with_backend(
+        git_os,
+        common_os,
+        object_format,
+        grft_refs::RefBackend::Reftable,
+    );
+    let Some(grft_refs::Reference {
+        target: grft_refs::RefTarget::Symbolic(mut name),
+        ..
+    }) = store.read_raw(b"HEAD").ok().flatten()
+    else {
+        return None;
+    };
+    for _ in 1..MAX_SYMREF_READS {
+        if !name.starts_with(b"refs/") || name.split(|&b| b == b'/').any(is_unsafe_component) {
+            break;
+        }
+        match store.read_raw(&name) {
+            Ok(Some(grft_refs::Reference {
+                target: grft_refs::RefTarget::Symbolic(next),
+                ..
+            })) => name = next,
+            Ok(Some(grft_refs::Reference {
+                target: grft_refs::RefTarget::Direct(_),
+                ..
+            }))
+            | Ok(None) => {
+                let branch = name.strip_prefix(b"refs/heads/")?;
+                return (!branch.is_empty()).then(|| branch.to_vec());
+            }
+            Err(_) => return None,
         }
     }
     None
@@ -1379,8 +1431,8 @@ mod tests {
     /// `onbranch` names what `HEAD` resolves to. git 2.56.1, with `HEAD`
     /// naming `refs/heads/alias`, itself `ref: refs/heads/main`:
     /// `onbranch:main` holds and `onbranch:alias` does not; four symbolic
-    /// refs deep resolve and five do not; and a reftable repository's
-    /// `HEAD` file (`refs/heads/.invalid`) says nothing.
+    /// refs deep resolve and five do not; and a reftable repository reads
+    /// `HEAD` and chained symbolic refs from its reftable stack.
     #[test]
     #[cfg_attr(
         miri,
@@ -1391,11 +1443,12 @@ mod tests {
         let root = path::from_os(&fs::canonicalize(dir.path()).unwrap());
         fs::create_dir_all(dir.path().join("g/refs/heads")).unwrap();
         let head = |data: &str| fs::write(dir.path().join("g/HEAD"), data).unwrap();
-        let branch = |storage| head_branch(&root, b"g", b"g", storage);
+        let branch = |storage| head_branch(&root, b"g", b"g", storage, ObjectFormat::Sha1);
         let files = RefStorage::Files;
         fs::write(dir.path().join("g/refs/heads/main"), "0".repeat(40)).unwrap();
         head("ref: refs/heads/main\n");
         assert_eq!(branch(files), Some(b"main".to_vec()));
+        // Without a reftable stack, a reftable repo has no HEAD branch.
         assert_eq!(branch(RefStorage::Reftable), None);
         // An unborn branch is the branch all the same, and a blank-padded
         // name is trimmed.
@@ -1426,6 +1479,139 @@ mod tests {
         .unwrap();
         head("ref: refs/heads/out\n");
         assert_eq!(branch(files), None);
+    }
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
+    fn head_branch_reads_reftable_symbolic_and_detached_head() {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &b in bytes {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        fn encode_varint(mut val: u64, out: &mut Vec<u8>) {
+            let mut buf = [0u8; 10];
+            let mut i = buf.len() - 1;
+            buf[i] = (val & 0x7f) as u8;
+            val >>= 7;
+            while val > 0 {
+                val -= 1;
+                i -= 1;
+                buf[i] = 0x80 | (val & 0x7f) as u8;
+                val >>= 7;
+            }
+            out.extend_from_slice(&buf[i..]);
+        }
+        fn make_table(format: ObjectFormat, records: &[(&[u8], Option<&[u8]>)]) -> Vec<u8> {
+            let mut header = b"REFT".to_vec();
+            let version = match format {
+                ObjectFormat::Sha1 => 1u8,
+                ObjectFormat::Sha256 => 2u8,
+            };
+            header.push(version);
+            header.extend_from_slice(&[0x00, 0x10, 0x00]); // block_size = 4096
+            header.extend_from_slice(&1u64.to_be_bytes());
+            header.extend_from_slice(&1u64.to_be_bytes());
+            if version == 2 {
+                header.extend_from_slice(b"s256");
+            }
+
+            let mut block = Vec::new();
+            block.push(b'r');
+            block.extend_from_slice(&[0, 0, 0]);
+            let mut restarts = Vec::new();
+            for (name, sym_target) in records {
+                restarts.push(header.len() + block.len());
+                encode_varint(0, &mut block);
+                let vtype = if sym_target.is_some() { 0x3u64 } else { 0x1u64 };
+                encode_varint(((name.len() as u64) << 3) | vtype, &mut block);
+                block.extend_from_slice(name);
+                encode_varint(0, &mut block);
+                if let Some(target) = sym_target {
+                    encode_varint(target.len() as u64, &mut block);
+                    block.extend_from_slice(target);
+                } else {
+                    block.extend(std::iter::repeat_n(0x11u8, format.raw_len()));
+                }
+            }
+            for off in &restarts {
+                block.push(((off >> 16) & 0xff) as u8);
+                block.push(((off >> 8) & 0xff) as u8);
+                block.push((off & 0xff) as u8);
+            }
+            block.extend_from_slice(&(restarts.len() as u16).to_be_bytes());
+            let total_len = header.len() + block.len();
+            block[1] = ((total_len >> 16) & 0xff) as u8;
+            block[2] = ((total_len >> 8) & 0xff) as u8;
+            block[3] = (total_len & 0xff) as u8;
+
+            let mut footer = header.clone();
+            footer.extend_from_slice(&[0u8; 40]);
+            let sum = crc32(&footer);
+            footer.extend_from_slice(&sum.to_be_bytes());
+
+            let mut out = header;
+            out.extend_from_slice(&block);
+            out.extend_from_slice(&footer);
+            out
+        }
+
+        for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = path::from_os(&fs::canonicalize(dir.path()).unwrap());
+            let rt_dir = dir.path().join("g/reftable");
+            fs::create_dir_all(&rt_dir).unwrap();
+            fs::write(rt_dir.join("tables.list"), "0001.ref\n").unwrap();
+
+            // Unborn HEAD -> refs/heads/main
+            fs::write(
+                rt_dir.join("0001.ref"),
+                make_table(format, &[(b"HEAD", Some(b"refs/heads/main"))]),
+            )
+            .unwrap();
+            assert_eq!(
+                head_branch(&root, b"g", b"g", RefStorage::Reftable, format),
+                Some(b"main".to_vec())
+            );
+
+            // Chained symref HEAD -> refs/heads/alias -> refs/heads/topic
+            fs::write(
+                rt_dir.join("0001.ref"),
+                make_table(
+                    format,
+                    &[
+                        (b"HEAD", Some(b"refs/heads/alias")),
+                        (b"refs/heads/alias", Some(b"refs/heads/topic")),
+                        (b"refs/heads/topic", None),
+                    ],
+                ),
+            )
+            .unwrap();
+            assert_eq!(
+                head_branch(&root, b"g", b"g", RefStorage::Reftable, format),
+                Some(b"topic".to_vec())
+            );
+
+            // Detached HEAD -> None
+            fs::write(
+                rt_dir.join("0001.ref"),
+                make_table(format, &[(b"HEAD", None)]),
+            )
+            .unwrap();
+            assert_eq!(
+                head_branch(&root, b"g", b"g", RefStorage::Reftable, format),
+                None
+            );
+        }
     }
 
     fn options(cwd: &[u8]) -> Options {

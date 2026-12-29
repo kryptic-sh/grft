@@ -1,0 +1,178 @@
+# Reftable reference storage compatibility tests in both SHA-1 and SHA-256.
+
+[[cases]]
+name = "onbranch_in_a_reftable_repository_names_the_real_branch"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-c includeIf.onbranch:main.path={work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.onbranch:*.path={work}/inc/maybe rev-parse --git-dir",
+]
+
+[[cases]]
+name = "reftable_unborn_head"
+setup = ["init -q -b main --ref-format=reftable"]
+run = [
+  "show-ref --head",
+  "symbolic-ref HEAD",
+  "symbolic-ref --short HEAD",
+  "rev-parse --verify HEAD",
+  "rev-parse --verify -q HEAD",
+  "rev-parse --symbolic-full-name HEAD",
+  "rev-parse --abbrev-ref HEAD",
+]
+
+[[cases]]
+name = "reftable_show_ref_and_for_each_ref"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  { write = "a.txt", content = "one\n" },
+  "add a.txt",
+  "commit -q -m one",
+  "checkout -q -b feat/topic",
+  { write = "b.txt", content = "two\n" },
+  "add b.txt",
+  "commit -q -m two",
+  "checkout -q main",
+  "tag v0",
+  "tag -a v1 -m 'tag v1'",
+  "tag -a v1-nested -m 'nested tag' v1",
+  "symbolic-ref refs/heads/alias refs/heads/main",
+  "symbolic-ref refs/heads/dangling refs/heads/nonexistent",
+]
+run = [
+  "show-ref",
+  "show-ref --head",
+  "show-ref --branches",
+  "show-ref --tags",
+  "show-ref -d",
+  "show-ref --dereference --head",
+  "show-ref -s -d",
+  "show-ref --verify HEAD",
+  "show-ref --verify -d refs/tags/v1",
+  "show-ref --verify -q refs/heads/dangling",
+  "for-each-ref",
+  "for-each-ref '--format=%(HEAD) %(refname) %(objectname:short=7) %(objecttype) [%(symref)]'",
+]
+
+[[cases]]
+name = "reftable_symbolic_ref_and_rev_parse_reflog"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  { write = "a.txt", content = "first\n" },
+  "add a.txt",
+  "commit -q -m 'first commit'",
+  { write = "a.txt", content = "second\n" },
+  "add a.txt",
+  "commit -q -m 'second commit'",
+  "branch side",
+  "tag -a v1 -m 'annotated tag'",
+  "symbolic-ref refs/heads/alias refs/heads/main",
+]
+run = [
+  "symbolic-ref HEAD",
+  "symbolic-ref --short HEAD",
+  "symbolic-ref refs/heads/alias",
+  "symbolic-ref --no-recurse refs/heads/alias",
+  "rev-parse HEAD",
+  "rev-parse main",
+  "rev-parse side",
+  "rev-parse v1",
+  "rev-parse v1^{commit}",
+  "rev-parse HEAD@{0}",
+  "rev-parse HEAD@{1}",
+  "rev-parse main@{0}",
+  "rev-parse --symbolic-full-name HEAD",
+  "rev-parse --abbrev-ref HEAD",
+  "describe --tags",
+]
+
+[[cases]]
+name = "reftable_log_and_rev_list"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  { write = "a.txt", content = "first\n" },
+  "add a.txt",
+  "commit -q -m 'first commit'",
+  { write = "a.txt", content = "second\n" },
+  "add a.txt",
+  "commit -q -m 'second commit'",
+  "branch topic HEAD~1",
+]
+run = [
+  "log --oneline",
+  "log --oneline main ^topic",
+  "rev-list HEAD",
+  "rev-list --count HEAD",
+]
+
+[[cases]]
+name = "reftable_ref_deletion_tombstone"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  "commit -q --allow-empty -m one",
+  "branch temp",
+  "branch keep",
+  "branch -D temp",
+]
+run = [
+  "show-ref",
+  "for-each-ref '--format=%(refname)'",
+  "rev-parse --verify refs/heads/temp",
+  "rev-parse --verify refs/heads/keep",
+]
+
+[[cases]]
+name = "reftable_onbranch_born_and_non_matching"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  "commit -q --allow-empty -m one",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-c includeIf.onbranch:main.path={work}/inc/maybe rev-parse --git-dir",
+  "-c includeIf.onbranch:other.path={work}/inc/maybe rev-parse --git-dir",
+]
+
+[[cases]]
+name = "reftable_multi_layer_stack_updates_and_tombstones"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  "commit -q --allow-empty -m one",
+  "branch temp",
+  "commit -q --allow-empty -m two",
+  "branch -D temp",
+  "branch temp HEAD~1",
+  "branch -D temp",
+  "branch keep HEAD~1",
+]
+run = [
+  "show-ref --head",
+  "for-each-ref '--format=%(refname) %(objectname)'",
+  "rev-parse --verify refs/heads/temp",
+  "rev-parse main",
+  "rev-parse keep",
+  "rev-parse HEAD@{0}",
+  "rev-parse HEAD@{1}",
+]
+
+[[cases]]
+name = "reftable_linked_worktree"
+setup = [
+  "init -q -b main --ref-format=reftable",
+  "commit -q --allow-empty -m one",
+  "worktree add -q -b wt-branch wt",
+  "-C wt commit -q --allow-empty -m two",
+  { write = "inc/maybe", content = "[core]\n\tfilemode = maybe\n" },
+]
+run = [
+  "-C wt show-ref --head",
+  "-C wt symbolic-ref HEAD",
+  "-C wt rev-parse HEAD",
+  "-C wt rev-parse main",
+  "-C wt rev-parse HEAD@{0}",
+  "-C wt -c includeIf.onbranch:wt-branch.path={work}/inc/maybe rev-parse --git-dir",
+  "-C wt -c includeIf.onbranch:main.path={work}/inc/maybe rev-parse --git-dir",
+]

@@ -51,7 +51,12 @@ use grft_odb::{
 };
 use grft_refs::{
     PackedRefs,
+    Reftable,
+    ReftableLogValue,
+    ReftableRefValue,
+    ReftableStack,
     parse_reflog,
+    parse_tables_list,
 };
 use grft_repo::gitfile::{
     GitfileSyntax,
@@ -98,6 +103,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("pack_file", pack_file),
     ("packed_refs", packed_refs),
     ("reflog", reflog),
+    ("reftable", reftable),
     ("revision_spec", revision_spec),
     ("midx", midx),
     ("commit_graph", commit_graph),
@@ -858,6 +864,125 @@ pub fn reflog(data: &[u8]) {
                     assert!(matches!(entry.identity.tz_offset[0], b'+' | b'-'));
                     assert!(entry.identity.tz_offset[1..].iter().all(u8::is_ascii_digit));
                     assert!(!entry.message.contains(&b'\n'));
+                }
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Reftable files (`REFT` v1/v2) and `tables.list` stacks in both SHA-1 and
+/// SHA-256: any bytes parse or fail cleanly, and parsed tables maintain
+/// sorted ref/log keys, format-matching OIDs, and consistent ref & reflog
+/// lookups.
+pub fn reftable(data: &[u8]) {
+    if data.len() > PACK_FUZZ_MAX_BYTES {
+        return;
+    }
+
+    match parse_tables_list(data) {
+        Ok(names) => {
+            for name in &names {
+                assert!(!name.is_empty());
+                assert_ne!(name.as_slice(), b".");
+                assert!(!name.windows(2).any(|w| w == b".."));
+                assert!(!name.contains(&b'/'));
+                assert!(!name.contains(&b'\\'));
+                assert!(!name.contains(&0));
+            }
+        }
+        Err(err) => {
+            let _ = err.to_string();
+        }
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match Reftable::parse(format, data) {
+            Ok(table) => {
+                assert_eq!(table.format(), format);
+                let version = table.header().version;
+                assert!(matches!(version, 1 | 2));
+                if format == ObjectFormat::Sha256 {
+                    assert_eq!(version, 2);
+                }
+                assert!(table.header().min_update_index <= table.header().max_update_index);
+
+                let refs = match table.iter_refs() {
+                    Ok(refs) => refs,
+                    Err(err) => {
+                        let _ = err.to_string();
+                        Vec::new()
+                    }
+                };
+                let check_ref_value = |value: &ReftableRefValue| match value {
+                    ReftableRefValue::Deletion => {}
+                    ReftableRefValue::Direct(oid) => assert_eq!(oid.format(), format),
+                    ReftableRefValue::Peeled { oid, peeled } => {
+                        assert_eq!(oid.format(), format);
+                        assert_eq!(peeled.format(), format);
+                    }
+                    ReftableRefValue::Symbolic(target) => assert!(!target.is_empty()),
+                };
+                let mut prev_ref: Option<&[u8]> = None;
+                for (i, rec) in refs.iter().enumerate() {
+                    assert!(!rec.name.is_empty());
+                    if let Some(prev) = prev_ref {
+                        assert!(prev < rec.name.as_slice());
+                    }
+                    prev_ref = Some(&rec.name);
+                    check_ref_value(&rec.value);
+                    if i < LOOKUPS_CHECKED {
+                        match table.lookup_ref(&rec.name) {
+                            Ok(Some(found)) => {
+                                assert_eq!(found.name, rec.name);
+                                check_ref_value(&found.value);
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                let _ = err.to_string();
+                            }
+                        }
+                    }
+                }
+                let _ = table.lookup_ref(b"HEAD");
+
+                let logs = match table.iter_logs() {
+                    Ok(logs) => logs,
+                    Err(err) => {
+                        let _ = err.to_string();
+                        Vec::new()
+                    }
+                };
+                let mut prev_log_key: Option<(Vec<u8>, u64)> = None;
+                for rec in &logs {
+                    assert!(!rec.ref_name.is_empty());
+                    assert!(!rec.ref_name.contains(&0));
+                    let rev = u64::MAX - rec.update_index;
+                    if let Some((prev_name, prev_rev)) = &prev_log_key {
+                        assert!((prev_name.as_slice(), *prev_rev) < (rec.ref_name.as_slice(), rev));
+                    }
+                    prev_log_key = Some((rec.ref_name.clone(), rev));
+                    if let ReftableLogValue::Update {
+                        old_oid, new_oid, ..
+                    } = &rec.value
+                    {
+                        assert_eq!(old_oid.format(), format);
+                        assert_eq!(new_oid.format(), format);
+                    }
+                }
+
+                let first_log_ref = logs.first().map(|r| r.ref_name.clone());
+                let stack = ReftableStack::from_tables(vec![table]);
+                if let Some(ref_name) = first_log_ref
+                    && let Ok(entries) = stack.read_reflog(&ref_name)
+                {
+                    for entry in &entries {
+                        assert_eq!(entry.identity.tz_offset.len(), 5);
+                        assert!(matches!(entry.identity.tz_offset[0], b'+' | b'-'));
+                        assert!(entry.identity.tz_offset[1..].iter().all(u8::is_ascii_digit));
+                    }
                 }
             }
             Err(err) => {

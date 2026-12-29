@@ -11,10 +11,6 @@ deletes its file and its line.
 - [Say when the refactor starts, and whether `ci.yml` is split](refactor-plan-decisions.md)
 - [Decide whether to make `CI result` a required check](require-ci-result-check.md)
 
-## Parked work
-
-- [Finish the parked reftable reader (read-path slice 11c)](reftable-reader-parked.md)
-
 ## Compatibility with git
 
 - [Config error messages are not byte-exact](config-error-bytes.md)

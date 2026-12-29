@@ -1,4 +1,4 @@
-//! Filesystem-backed git reference store (`files` backend).
+//! Git reference store (`files` and `reftable` backends).
 
 use std::collections::BTreeMap;
 use std::fs::{
@@ -26,8 +26,10 @@ use crate::reflog::{
     ReflogEntry,
     parse_reflog,
 };
+use crate::reftable::ReftableStack;
 use crate::{
     MAX_SYMREF_DEPTH,
+    RefBackend,
     RefError,
     RefTarget,
     Reference,
@@ -57,27 +59,61 @@ const MAX_TABLE_FILE_BYTES: usize = 64 * 1024 * 1024;
 /// than `common_dir`.
 const PER_WORKTREE_REF_SUBDIRS: [&str; 3] = ["bisect", "worktree", "rewritten"];
 
-/// A filesystem-backed git reference store (`files` backend).
+/// A git reference store supporting `files` and `reftable` backends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefStore {
     git_dir: PathBuf,
     common_dir: PathBuf,
     format: ObjectFormat,
+    backend: RefBackend,
 }
 
 impl RefStore {
-    /// Opens a reference store with per-worktree state in `git_dir`, shared
-    /// references in `common_dir`, and object IDs parsed under `format`.
+    /// Opens a reference store using the default `files` backend, with
+    /// per-worktree state in `git_dir`, shared references in `common_dir`, and
+    /// object IDs parsed under `format`.
     pub fn open(
         git_dir: impl Into<PathBuf>,
         common_dir: impl Into<PathBuf>,
         format: ObjectFormat,
     ) -> Self {
+        Self::open_with_backend(git_dir, common_dir, format, RefBackend::Files)
+    }
+
+    /// Opens a `reftable`-backed reference store with per-worktree tables in
+    /// `git_dir`, shared tables in `common_dir`, and object IDs parsed under
+    /// `format`.
+    pub fn open_reftable(
+        git_dir: impl Into<PathBuf>,
+        common_dir: impl Into<PathBuf>,
+        format: ObjectFormat,
+    ) -> Self {
+        Self::open_with_backend(git_dir, common_dir, format, RefBackend::Reftable)
+    }
+
+    /// Opens a reference store with an explicit [`RefBackend`].
+    pub fn open_with_backend(
+        git_dir: impl Into<PathBuf>,
+        common_dir: impl Into<PathBuf>,
+        format: ObjectFormat,
+        backend: RefBackend,
+    ) -> Self {
         Self {
             git_dir: git_dir.into(),
             common_dir: common_dir.into(),
             format,
+            backend,
         }
+    }
+
+    /// Configures whether this reference store uses the `reftable` backend.
+    pub fn with_reftable(mut self, reftable: bool) -> Self {
+        self.backend = if reftable {
+            RefBackend::Reftable
+        } else {
+            RefBackend::Files
+        };
+        self
     }
 
     /// Returns the per-worktree git directory.
@@ -95,18 +131,25 @@ impl RefStore {
         self.format
     }
 
+    /// Returns the reference storage backend used by this store.
+    pub const fn backend(&self) -> RefBackend {
+        self.backend
+    }
+
     /// Reads a reference by exact name without following symbolic targets.
     ///
-    /// Checks the loose reference file first (choosing `git_dir` for
-    /// per-worktree refs and non-`refs/` names, or `common_dir` for shared
-    /// `refs/*`), and falls back to `packed-refs` for `refs/*`.
+    /// For `files`, checks the loose reference file first (choosing `git_dir`
+    /// for per-worktree refs and non-`refs/` names, or `common_dir` for shared
+    /// `refs/*`), and falls back to `packed-refs` for `refs/*`. For
+    /// `reftable`, reads the appropriate reftable stack under `git_dir` or
+    /// `common_dir`.
     ///
     /// # Errors
     ///
     /// Returns [`RefError::InvalidRefname`] if `name` violates git's ref format
     /// rules (including path traversal such as `..`), [`RefError::InvalidPath`]
     /// if the path cannot be represented on the host OS, or a parsing / I/O
-    /// error if the loose ref or `packed-refs` file is unreadable or malformed.
+    /// error if the underlying reference storage is unreadable or malformed.
     pub fn read_raw(&self, name: &[u8]) -> Result<Option<Reference>, RefError> {
         if !is_valid_refname(name) {
             return Err(RefError::InvalidRefname {
@@ -119,6 +162,12 @@ impl RefStore {
         } else {
             &self.common_dir
         };
+
+        if self.backend == RefBackend::Reftable {
+            let stack = ReftableStack::open(&base.join("reftable"), self.format)?;
+            return stack.read_ref(name);
+        }
+
         let path = join_ref_path(base, name)?;
         if let Some(target) = self.read_loose_at(&path)? {
             return Ok(Some(Reference {
@@ -303,6 +352,25 @@ impl RefStore {
     /// loose reference file cannot be read or parsed.
     pub fn iter_refs(&self) -> Result<Vec<Reference>, RefError> {
         let mut refs: BTreeMap<Vec<u8>, Reference> = BTreeMap::new();
+        let distinct_worktree = self.git_dir != self.common_dir;
+
+        if self.backend == RefBackend::Reftable {
+            let common_stack = ReftableStack::open(&self.common_dir.join("reftable"), self.format)?;
+            common_stack.collect_refs(
+                |name| {
+                    name.starts_with(b"refs/") && (!distinct_worktree || !is_per_worktree_ref(name))
+                },
+                &mut refs,
+            )?;
+            if distinct_worktree {
+                let wt_stack = ReftableStack::open(&self.git_dir.join("reftable"), self.format)?;
+                wt_stack.collect_refs(
+                    |name| name.starts_with(b"refs/") && is_per_worktree_ref(name),
+                    &mut refs,
+                )?;
+            }
+            return Ok(refs.into_values().collect());
+        }
 
         if let Some(packed) = self.read_packed_refs()? {
             for (name, oid, peeled) in packed.iter() {
@@ -320,7 +388,6 @@ impl RefStore {
             }
         }
 
-        let distinct_worktree = self.git_dir != self.common_dir;
         let common_refs = self.common_dir.join("refs");
         self.walk_loose_dir(&common_refs, b"refs", distinct_worktree, &mut refs)?;
 
@@ -337,16 +404,16 @@ impl RefStore {
         Ok(refs.into_values().collect())
     }
 
-    /// Reads and parses the reflog for `name` from `<base>/logs/<name>`.
+    /// Reads and parses the reflog for `name` (in oldest-to-newest order).
     ///
-    /// Returns `Ok(Vec::new())` if the reflog file does not exist.
+    /// Returns `Ok(Vec::new())` if no reflog exists for `name`.
     ///
     /// # Errors
     ///
     /// Returns [`RefError::InvalidRefname`] if `name` is invalid,
     /// [`RefError::InvalidPath`] if the path cannot be represented on the host
-    /// OS, [`RefError::TooLarge`] if the reflog exceeds the read limit, or
-    /// parsing/I/O errors from [`parse_reflog`].
+    /// OS, [`RefError::TooLarge`] if a file exceeds the read limit, or
+    /// parsing/I/O errors from [`parse_reflog`] / [`ReftableStack::read_reflog`].
     pub fn read_reflog(&self, name: &[u8]) -> Result<Vec<ReflogEntry>, RefError> {
         if !is_valid_refname(name) {
             return Err(RefError::InvalidRefname {
@@ -358,6 +425,10 @@ impl RefStore {
         } else {
             &self.common_dir
         };
+        if self.backend == RefBackend::Reftable {
+            let stack = ReftableStack::open(&base.join("reftable"), self.format)?;
+            return stack.read_reflog(name);
+        }
         let path = join_ref_path(&base.join("logs"), name)?;
         match read_capped(&path, MAX_TABLE_FILE_BYTES)? {
             Some(data) => parse_reflog(self.format, &data),
@@ -468,7 +539,7 @@ impl RefStore {
     }
 }
 
-fn read_capped(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>, RefError> {
+pub(crate) fn read_capped(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>, RefError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(err)
@@ -511,7 +582,7 @@ fn join_ref_path(base: &Path, refname: &[u8]) -> Result<PathBuf, RefError> {
     Ok(path)
 }
 
-fn bytes_to_os(bytes: &[u8]) -> Option<&std::ffi::OsStr> {
+pub(crate) fn bytes_to_os(bytes: &[u8]) -> Option<&std::ffi::OsStr> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

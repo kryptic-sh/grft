@@ -1,14 +1,15 @@
-//! Git reference storage reading (`files` backend) for `grft`.
+//! Git reference storage reading (`files` and `reftable` backends) for `grft`.
 //!
-//! Supports reference name validation, loose refs, `packed-refs`, symbolic
-//! reference dereferencing, per-worktree pseudo-references (`HEAD`,
-//! `FETCH_HEAD`, `refs/bisect/*`, etc.), DWIM resolution, and reflog parsing
-//! across both SHA-1 and SHA-256 object formats.
+//! Supports reference name validation, loose refs, `packed-refs`, reftable
+//! stacks, symbolic reference dereferencing, per-worktree pseudo-references
+//! (`HEAD`, `FETCH_HEAD`, `refs/bisect/*`, etc.), DWIM resolution, and reflog
+//! parsing across both SHA-1 and SHA-256 object formats.
 
 pub mod format;
 pub mod loose;
 pub mod packed;
 pub mod reflog;
+pub mod reftable;
 pub mod store;
 
 use std::fmt;
@@ -31,10 +32,32 @@ pub use reflog::{
     ReflogIdentity,
     parse_reflog,
 };
+pub use reftable::{
+    Reftable,
+    ReftableFooter,
+    ReftableHeader,
+    ReftableLogRecord,
+    ReftableLogValue,
+    ReftableRefRecord,
+    ReftableRefValue,
+    ReftableStack,
+    format_tz_offset,
+    parse_tables_list,
+};
 pub use store::{
     DwimMatch,
     RefStore,
 };
+
+/// Reference storage backend format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RefBackend {
+    /// Loose reference files and `packed-refs` (`files` backend).
+    #[default]
+    Files,
+    /// Binary reftable stack (`reftable` backend).
+    Reftable,
+}
 
 /// Maximum number of reference reads (up to `MAX_SYMREF_DEPTH - 1` symbolic
 /// hops) allowed when resolving a ref, matching git's `SYMREF_MAXDEPTH`.
@@ -116,6 +139,13 @@ pub enum RefError {
         /// 1-based line number where parsing failed.
         line: usize,
         /// Human-readable description of the syntax error.
+        reason: &'static str,
+    },
+
+    /// A binary reftable file or `tables.list` was malformed.
+    #[error("malformed reftable: {reason}")]
+    InvalidReftable {
+        /// Human-readable description of the syntax or format error.
         reason: &'static str,
     },
 

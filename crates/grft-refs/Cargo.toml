@@ -8,10 +8,12 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme.workspace = true
+exclude = ["testdata/"]
 keywords = ["git", "vcs", "refs", "packed-refs", "reflog"]
 categories = ["development-tools", "parser-implementations"]
 
 [dependencies]
+flate2.workspace = true
 grft-hash.workspace = true
 grft-object.workspace = true
 thiserror.workspace = true

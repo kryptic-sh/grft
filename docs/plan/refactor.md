@@ -344,10 +344,9 @@ workflow YAML itself, and, at a tag, the publish jobs.
 
 - **Open branches:** only three Dependabot pull requests. All touch `ci.yml`,
   two also `fuzz.yml`. Land them before slices 9, 10 and 14.
-- **The [read path](read-path.md) goes on after the moves in its way.** Its
-  slice 6 (`cat-file`) adds to `grft-command`'s dispatch: plan slice 6 first.
-  Its slice 8 (refs) takes `head.rs`: plan slice 1 first. Its slice 9 grows
-  `rev_parse` and its slice 11 grows config: plan slices 2 and 17 first.
+- **The read path has already shipped** (slices 1–11). Check current module
+  layouts before executing slices that touch `grft-command`, `grft-refs`, or
+  `grft-config`.
 - **Behaviour fixes in the backlog** stay apart.
   [Byte-exact error messages](../backlog/config-error-bytes.md) change
   the error types: after slice 21.

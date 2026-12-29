@@ -152,6 +152,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "reftable"
+path = "fuzz_targets/reftable.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "revision_spec"
 path = "fuzz_targets/revision_spec.rs"
 test = false
