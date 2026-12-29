@@ -18,18 +18,6 @@ run = "frobnicate"
 checks = ["stdout", "stderr", "status"]
 expect_status = 1
 
-# Reading a repository.
-
-[[cases]]
-name = "log_oneline_lists_history"
-note = "log is not implemented"
-setup = [
-  "init -q",
-  "commit -q --allow-empty -m one",
-  "commit -q --allow-empty -m two",
-]
-run = "log --oneline"
-
 # Writing to a repository.
 
 [[cases]]

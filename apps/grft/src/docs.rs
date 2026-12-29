@@ -172,11 +172,13 @@ fn command() -> Command {
         .subcommand(count_objects())
         .subcommand(describe())
         .subcommand(for_each_ref())
+        .subcommand(log())
         .subcommand(ls_tree())
         .subcommand(merge_base())
         .subcommand(name_rev())
         .subcommand(rev_list())
         .subcommand(rev_parse())
+        .subcommand(show())
         .subcommand(show_ref())
         .subcommand(symbolic_ref())
         .subcommand(verify_pack())
@@ -192,6 +194,152 @@ fn for_each_ref() -> Command {
                 .long("sort")
                 .action(ArgAction::Append),
         )
+}
+
+fn log() -> Command {
+    Command::new("log")
+        .about("Show commit logs")
+        .arg(flag(
+            "all",
+            "Pretend as if all the refs in refs/ are listed",
+        ))
+        .arg(
+            value(
+                "branches",
+                "pattern",
+                "Pretend as if all branches are listed",
+            )
+            .long("branches")
+            .num_args(0..=1)
+            .require_equals(true),
+        )
+        .arg(
+            value("tags", "pattern", "Pretend as if all tags are listed")
+                .long("tags")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(
+            value("remotes", "pattern", "Pretend as if all remotes are listed")
+                .long("remotes")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag("not", "Reverses the meaning of the ^ prefix"))
+        .arg(
+            value("max-count", "n", "Limit the number of commits to output")
+                .short('n')
+                .long("max-count"),
+        )
+        .arg(
+            value(
+                "skip",
+                "n",
+                "Skip <n> commits before starting to show output",
+            )
+            .long("skip"),
+        )
+        .arg(flag("reverse", "Output the commits in reverse order"))
+        .arg(flag(
+            "first-parent",
+            "Follow only the first parent commit upon seeing a merge",
+        ))
+        .arg(flag("merges", "Print only merge commits"))
+        .arg(flag(
+            "no-merges",
+            "Do not print commits with more than one parent",
+        ))
+        .arg(flag("topo-order", "Show commits in topological order"))
+        .arg(flag("date-order", "Show commits in commit timestamp order"))
+        .arg(flag(
+            "author-date-order",
+            "Show commits in author timestamp order",
+        ))
+        .arg(flag("parents", "Print also the parents of the commit"))
+        .arg(flag("boundary", "Output excluded boundary commits"))
+        .arg(flag(
+            "ancestry-path",
+            "Limit to commits directly on the ancestry chain",
+        ))
+        .arg(flag(
+            "abbrev-commit",
+            "Show only a prefix of the full object name",
+        ))
+        .arg(flag("no-abbrev-commit", "Show the full object name"))
+        .arg(
+            value("abbrev", "n", "Use <n> digits to display object names")
+                .long("abbrev")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag("no-abbrev", "Do not abbreviate object names"))
+        .arg(flag(
+            "oneline",
+            "Shorthand for --pretty=oneline and --abbrev-commit",
+        ))
+        .arg(
+            value(
+                "pretty",
+                "format",
+                "Pretty-print the contents of the commit logs",
+            )
+            .long("pretty")
+            .num_args(0..=1)
+            .require_equals(true),
+        )
+        .arg(
+            value(
+                "format",
+                "format",
+                "Pretty-print the contents of the commit logs",
+            )
+            .long("format"),
+        )
+        .arg(value("date", "mode", "Show dates in a specific format").long("date"))
+        .arg(flag("no-decorate", "Do not decorate commits"))
+}
+
+fn show() -> Command {
+    Command::new("show")
+        .about("Show various types of objects")
+        .arg(short_flag("no-patch", 's', "Suppress diff output").long("no-patch"))
+        .arg(flag(
+            "oneline",
+            "Shorthand for --pretty=oneline and --abbrev-commit",
+        ))
+        .arg(
+            value(
+                "pretty",
+                "format",
+                "Pretty-print the contents of the commit logs",
+            )
+            .long("pretty")
+            .num_args(0..=1)
+            .require_equals(true),
+        )
+        .arg(
+            value(
+                "format",
+                "format",
+                "Pretty-print the contents of the commit logs",
+            )
+            .long("format"),
+        )
+        .arg(value("date", "mode", "Show dates in a specific format").long("date"))
+        .arg(flag(
+            "abbrev-commit",
+            "Show only a prefix of the full object name",
+        ))
+        .arg(flag("no-abbrev-commit", "Show the full object name"))
+        .arg(
+            value("abbrev", "n", "Use <n> digits to display object names")
+                .long("abbrev")
+                .num_args(0..=1)
+                .require_equals(true),
+        )
+        .arg(flag("no-abbrev", "Do not abbreviate object names"))
+        .arg(flag("parents", "Print also the parents of the commit"))
+        .arg(flag("no-decorate", "Do not decorate commits"))
 }
 
 fn ls_tree() -> Command {

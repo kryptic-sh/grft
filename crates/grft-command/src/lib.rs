@@ -6,10 +6,10 @@
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
 //! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
-//! `count-objects` (`-v`, `-H`), `describe`, `for-each-ref`, `ls-tree`,
+//! `count-objects` (`-v`, `-H`), `describe`, `for-each-ref`, `log`, `ls-tree`,
 //! `merge-base`, `name-rev`, `rev-list`, `rev-parse` (repository questions
-//! and full `gitrevisions` resolution), `show-ref`, `symbolic-ref` (reading),
-//! and `verify-pack` (`-v`, `-s`, `--object-format`).
+//! and full `gitrevisions` resolution), `show`, `show-ref`, `symbolic-ref`
+//! (reading), and `verify-pack` (`-v`, `-s`, `--object-format`).
 //! Anything else exits 1 with an error saying it is not implemented. Before
 //! any of it, as git does, the system and global config files are read
 //! ([`grft_core::repo::config`]).
@@ -18,15 +18,19 @@ mod cat_file;
 mod count_objects;
 mod describe;
 mod for_each_ref;
+mod log;
 mod ls_tree;
 mod merge_base;
 mod name_rev;
+mod pretty;
 mod rev_diag;
 mod rev_list;
 mod rev_parse;
+mod show;
 mod show_ref;
 mod symbolic_ref;
 mod verify_pack;
+mod walk_cli;
 
 use std::ffi::{
     OsStr,
@@ -115,11 +119,13 @@ enum Builtin {
     CountObjects,
     Describe,
     ForEachRef,
+    Log,
     LsTree,
     MergeBase,
     NameRev,
     RevList,
     RevParse,
+    Show,
     ShowRef,
     SymbolicRef,
     VerifyPack,
@@ -135,11 +141,13 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("count-objects", Builtin::CountObjects),
     ("describe", Builtin::Describe),
     ("for-each-ref", Builtin::ForEachRef),
+    ("log", Builtin::Log),
     ("ls-tree", Builtin::LsTree),
     ("merge-base", Builtin::MergeBase),
     ("name-rev", Builtin::NameRev),
     ("rev-list", Builtin::RevList),
     ("rev-parse", Builtin::RevParse),
+    ("show", Builtin::Show),
     ("show-ref", Builtin::ShowRef),
     ("symbolic-ref", Builtin::SymbolicRef),
     ("verify-pack", Builtin::VerifyPack),
@@ -177,11 +185,13 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
                 Builtin::CountObjects => count_objects::option_names().collect(),
                 Builtin::Describe => describe::option_names().collect(),
                 Builtin::ForEachRef => for_each_ref::option_names().collect(),
+                Builtin::Log => log::option_names().collect(),
                 Builtin::LsTree => ls_tree::option_names().collect(),
                 Builtin::MergeBase => merge_base::option_names().collect(),
                 Builtin::NameRev => name_rev::option_names().collect(),
                 Builtin::RevList => rev_list::option_names().collect(),
                 Builtin::RevParse => rev_parse::option_names().collect(),
+                Builtin::Show => show::option_names().collect(),
                 Builtin::ShowRef => show_ref::option_names().collect(),
                 Builtin::SymbolicRef => symbolic_ref::option_names().collect(),
                 Builtin::VerifyPack => verify_pack::option_names().collect(),
@@ -321,11 +331,13 @@ pub fn run(
         Some(Builtin::CountObjects) => count_objects::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::Describe) => describe::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::ForEachRef) => for_each_ref::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::Log) => log::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::LsTree) => ls_tree::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::MergeBase) => merge_base::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::NameRev) => name_rev::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::RevList) => rev_list::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::RevParse) => rev_parse::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::Show) => show::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::ShowRef) => show_ref::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::SymbolicRef) => symbolic_ref::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::VerifyPack) => verify_pack::run(&args[i + 1..], &cx, stdout, stderr),

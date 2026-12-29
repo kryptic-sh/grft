@@ -1,0 +1,207 @@
+# `git log` and `git show` compared against git in both SHA-1 and SHA-256
+# repositories.
+
+[[cases]]
+name = "log_and_show_outside_repository"
+run = [
+  "log",
+  "show",
+]
+
+[[cases]]
+name = "log_and_show_unborn_head"
+setup = [
+  "init -q -b main",
+]
+run = [
+  "log",
+  "show",
+  "log HEAD",
+  "show HEAD",
+  "log --all",
+]
+
+[[cases]]
+name = "log_pretty_formats_placeholders_and_dates"
+setup = [
+  "init -q -b main",
+  { write = "a.txt", content = "hello\n" },
+  "add a.txt",
+  "commit -q --date='2024-01-01 05:06:07 +0200' -m 'Subject line 1\nwrapped line 2\n\nBody paragraph 1.\n\nBody paragraph 2.'",
+  "commit -q --allow-empty --allow-empty-message --date='2024-01-02 15:16:17 -0500' -m ''",
+  "commit -q --allow-empty --date='2000-02-29 00:00:00 +0000' -m 'Leap day'",
+  "tag -a v1 -m 'Release v1'",
+]
+run = [
+  "log",
+  "log --oneline",
+  "log --pretty",
+  "log --pretty=medium",
+  "log --pretty=oneline",
+  "log --pretty=short",
+  "log --pretty=full",
+  "log --pretty=fuller",
+  "log --pretty=reference",
+  "log --pretty=raw",
+  "log --pretty=oneline --abbrev-commit",
+  "log --oneline --no-abbrev-commit",
+  "log --oneline --no-abbrev",
+  "log --abbrev-commit --abbrev=5",
+  "-c core.abbrev=no log --oneline",
+  "log --no-decorate",
+  "log --format='%H|%h|%T|%t|%P|%p|%an|%ae|%ad|%at|%ai|%aI|%cn|%ce|%cd|%ct|%ci|%cI|%s|%b|%B|%n%%|%x41|%xzz|%Q|%'",
+  "log --format='%d|%D'",
+  "log --pretty='format:%h %s'",
+  "log --pretty='tformat:%h %s'",
+  "log -n1 --pretty='format:%h %s'",
+  "log -n1 --pretty='tformat:%h %s'",
+  "log --format=",
+  "log --pretty=format:",
+  "log --pretty=tformat:",
+  "log --pretty='tformat:%h%n'",
+  "log --pretty='format:%h%n'",
+  "log --date=default --format='%ad | %cd'",
+  "log --date=iso --format='%ad | %cd'",
+  "log --date=iso8601 --format='%ad | %cd'",
+  "log --date=iso-strict --format='%ad | %cd'",
+  "log --date=iso8601-strict --format='%ad | %cd'",
+  "log --date=short --format='%ad | %cd'",
+  "log --date=unix --format='%ad | %cd'",
+  "log --date=raw --format='%ad | %cd'",
+  "log --date=rfc --format='%ad | %cd'",
+  "log --date=rfc2822 --format='%ad | %cd'",
+  "log --date iso -n1",
+  "log --pretty=reference --date=iso",
+]
+
+[[cases]]
+name = "log_walk_options_merges_and_ranges"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700000000 +0000' -m root",
+  "tag -a v0 -m 'tag v0'",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m m1",
+  "checkout -q -b feat",
+  "commit -q --allow-empty --date='@1700005000 +0000' -m f1",
+  "commit -q --allow-empty --date='@1700006000 +0000' -m f2",
+  "checkout -q main",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m m2",
+  "merge -q --no-ff feat -m 'merge feat'",
+  "commit -q --allow-empty --date='@1700007000 +0000' -m m3",
+]
+run = [
+  "log -n 2 --oneline",
+  "log -2 --oneline",
+  "log -0 --oneline",
+  "log --max-count=2 --skip=1 --oneline",
+  "log --reverse --oneline",
+  "log --first-parent --oneline",
+  "log --merges --oneline",
+  "log --merges",
+  "log --merges --abbrev-commit --abbrev=5",
+  "log --merges --no-abbrev",
+  "log --no-merges --oneline",
+  "log --topo-order --oneline",
+  "log --date-order --oneline",
+  "log --author-date-order --oneline",
+  "log --all --oneline",
+  "log --branches=ma* --oneline",
+  "log --tags=v* --oneline",
+  "log --not feat --not main --oneline",
+  "log feat..main --oneline",
+  "log main...feat --oneline",
+  "log ^feat main --oneline",
+  "log --parents --oneline",
+  "log --parents -n2",
+  "log --boundary --oneline feat..main",
+  "log --boundary feat..main",
+  "log --ancestry-path --oneline v0..main",
+  "log --oneline HEAD --",
+  "log HEAD^{tree}",
+]
+
+[[cases]]
+name = "log_errors"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+]
+run = [
+  "log --pretty=bogus",
+  "log --format=bogus",
+  "log --date=bogus",
+  "log --date",
+  "log --format",
+  "log --unknown-flag",
+  "log -n",
+  "log --max-count",
+  "log --skip",
+  "log -n nope",
+  "log nonexistent",
+]
+
+[[cases]]
+name = "show_commits_tags_trees_and_blobs"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='2024-01-01 05:06:07 +0200' -m 'empty root'",
+  { write = "a.txt", content = "alpha\n" },
+  { write = "sub/b.txt", content = "beta" },
+  "add a.txt sub/b.txt",
+  "commit -q --date='2024-01-02 15:16:17 -0500' -m 'add files\n\nbody line'",
+  "commit -q --allow-empty --date='2024-01-03 10:00:00 +0000' -m 'empty child'",
+  "tag -a v1 -m 'Release v1\n\nTag details' HEAD~1",
+  "tag -a v1-outer -m 'Outer tag' v1",
+  "tag -a treetag -m 'Tree tag' HEAD~1^{tree}",
+  "tag -a blobtag -m 'Blob tag' HEAD~1:sub/b.txt",
+  "checkout -q -b side HEAD~2",
+  "commit -q --allow-empty -m side1",
+  "checkout -q main",
+  "merge -q --no-ff side -m 'merge side'",
+]
+run = [
+  "show -s",
+  "show --no-patch",
+  "show HEAD~1",
+  "show HEAD~3",
+  "show -s HEAD~1",
+  "show -s --oneline HEAD~1",
+  "show -s --pretty=short HEAD~2",
+  "show -s --pretty=full HEAD~2",
+  "show -s --pretty=fuller HEAD~2",
+  "show -s --pretty=raw HEAD~2",
+  "show -s --pretty=reference HEAD~2",
+  "show -s --format='%h %s %an' HEAD~2",
+  "show -s --pretty='format:%h %s' HEAD~2 HEAD~1",
+  "show -s --date=iso HEAD~2",
+  "show -s --abbrev-commit --abbrev=5 HEAD",
+  "show -s --no-abbrev HEAD",
+  "show -s --parents HEAD",
+  "show --no-decorate -s HEAD",
+  "show HEAD~2:a.txt",
+  "show HEAD~2:sub/b.txt",
+  "show HEAD~2^{tree}",
+  "show HEAD~3^{tree}",
+  "show -s v1",
+  "show -s --pretty=fuller v1",
+  "show -s --oneline v1",
+  "show -s --format='%h %s' v1",
+  "show -s v1-outer",
+  "show treetag",
+  "show --oneline treetag",
+  "show blobtag",
+  "show -s HEAD~1 HEAD~2",
+  "show -s HEAD HEAD",
+  "show -s v1 HEAD~1",
+  "show -s v1 v1",
+  "show -s HEAD~2:sub/b.txt HEAD~2^{tree} HEAD~1",
+  "show -s HEAD~2^{tree} HEAD~2^{tree}",
+  "show -s --oneline HEAD~2^{tree} HEAD~1",
+  "show -s HEAD --",
+  "show nonexistent",
+  "show --unknown-flag",
+  "show --pretty=bogus",
+  "show --date=bogus",
+  "show --date",
+  "show --format",
+]

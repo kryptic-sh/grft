@@ -161,7 +161,7 @@ pub fn walk_commits(
     let mut out = apply_filters_and_limits(&ordered, opts, &cache);
 
     if opts.boundary {
-        append_boundary_commits(odb, &mut out, &mut cache)?;
+        append_boundary_commits(odb, opts.order, &mut out, &mut cache)?;
     }
 
     if opts.reverse {
@@ -705,6 +705,7 @@ fn apply_filters_and_limits(
 
 fn append_boundary_commits(
     odb: &Odb,
+    order: WalkOrder,
     out: &mut Vec<WalkCommit>,
     cache: &mut HashMap<ObjectId, CommitInfo>,
 ) -> Result<(), RevisionError> {
@@ -713,28 +714,41 @@ fn append_boundary_commits(
     let mut seen_boundary = HashSet::new();
 
     for c in out.iter() {
-        for &p in c.parents.iter().rev() {
+        for &p in &c.parents {
             if !emitted.contains(&p) && seen_boundary.insert(p) {
                 boundary_oids.push(p);
             }
         }
     }
+    if boundary_oids.is_empty() {
+        return Ok(());
+    }
+    boundary_oids.reverse();
 
-    let mut boundaries = Vec::with_capacity(boundary_oids.len());
-    for oid in boundary_oids {
-        let info = load_commit(odb, oid, cache)?;
-        boundaries.push((
-            info.committer_ts,
-            WalkCommit {
-                oid,
-                parents: info.parents.clone(),
-                boundary: true,
-            },
-        ));
+    for &oid in &boundary_oids {
+        load_commit(odb, oid, cache)?;
     }
 
-    boundaries.sort_by(|(ts_a, _), (ts_b, _)| ts_b.cmp(ts_a));
-    out.extend(boundaries.into_iter().map(|(_, c)| c));
+    let ordered = match order {
+        WalkOrder::Default | WalkOrder::Topo => {
+            order_topo(&boundary_oids, &seen_boundary, false, cache)?
+        }
+        WalkOrder::Date => order_topo_by_date(&boundary_oids, &seen_boundary, false, false, cache)?,
+        WalkOrder::AuthorDate => {
+            order_topo_by_date(&boundary_oids, &seen_boundary, false, true, cache)?
+        }
+    };
+
+    for oid in ordered {
+        let parents = cache
+            .get(&oid)
+            .map_or_else(Vec::new, |info| info.parents.clone());
+        out.push(WalkCommit {
+            oid,
+            parents,
+            boundary: true,
+        });
+    }
     Ok(())
 }
 

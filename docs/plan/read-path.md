@@ -18,19 +18,18 @@ to the repository.
 
 ## Slices
 
-Slices 1 to 9 have shipped (`--exec-path` and the `t/` runner, object IDs and
+Slices 1 to 10 have shipped (`--exec-path` and the `t/` runner, object IDs and
 hashing, config file syntax, discovery and `rev-parse`, `safe.directory`,
 objects, loose storage and `cat-file`, packs, delta resolution, `verify-pack`
 and `count-objects`, refs, `show-ref`, `for-each-ref`, `symbolic-ref`
 (reading), `rev-parse` for refs, full `gitrevisions` resolution in `rev-parse`
-and `cat-file`, and `ls-tree`); the rest keep their numbers. What `rev-parse`
-still refuses of slice 4 is in
+and `cat-file`, `ls-tree`, history walking, `rev-list`, `log`, `show`,
+`merge-base`, `name-rev`, and `describe`); the rest keep their numbers. What
+`rev-parse` still refuses of slice 4 is in
 [the unimplemented options](../backlog/unimplemented-options.md). In build
 order, each one coder brief and one review, each ending with its corpus cases
 matching git in both object formats:
 
-10. **History**: walking with its orderings, then `rev-list`, `log` and its
-    formats, `show`, `merge-base`, `name-rev`, `describe`.
 11. **The rest of reading**: the rest of the config (the typed value helpers
     `config` needs, colour and path among them) and `config --get` / `--list`;
     reftable; multi-pack-index; alternates; the commit-graph. `config --get`
