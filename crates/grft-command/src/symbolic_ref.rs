@@ -220,11 +220,10 @@ usage: git symbolic-ref [-m <reason>] <name> <ref>
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn non_utf8_unknown_option_and_switch_preserve_raw_bytes() {
         use std::os::unix::ffi::OsStringExt;
