@@ -20,9 +20,11 @@ use grft_config::{
     parse_key,
 };
 use grft_hash::{
+    MIN_SHORT_ID_LEN,
     ObjectFormat,
     ObjectId,
     ObjectIdError,
+    ShortId,
 };
 use grft_object::{
     Commit,
@@ -62,6 +64,10 @@ use grft_repo::{
     Format,
     report_line,
 };
+use grft_revision::{
+    parse_range_spec,
+    parse_rev_spec,
+};
 
 /// A target's body: the fuzzer's bytes in.
 pub type Target = fn(&[u8]);
@@ -85,6 +91,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("pack_file", pack_file),
     ("packed_refs", packed_refs),
     ("reflog", reflog),
+    ("revision_spec", revision_spec),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -826,6 +833,37 @@ pub fn reflog(data: &[u8]) {
                     assert!(matches!(entry.identity.tz_offset[0], b'+' | b'-'));
                     assert!(entry.identity.tz_offset[1..].iter().all(u8::is_ascii_digit));
                     assert!(!entry.message.contains(&b'\n'));
+                }
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
+        }
+    }
+}
+
+/// Git revision syntax (`parse_rev_spec` and `parse_range_spec`) and
+/// `ShortId::from_hex` in both SHA-1 and SHA-256: any byte slice parses or
+/// fails cleanly with zero panics, and valid short IDs satisfy length,
+/// formatting, and round-trip invariants.
+pub fn revision_spec(data: &[u8]) {
+    if let Err(err) = parse_rev_spec(data) {
+        let _ = err.to_string();
+    }
+    if let Err(err) = parse_range_spec(data) {
+        let _ = err.to_string();
+    }
+
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match ShortId::from_hex(format, data) {
+            Ok(short) => {
+                assert_eq!(short.format(), format);
+                assert!((MIN_SHORT_ID_LEN..=format.hex_len()).contains(&short.hex_len()));
+                let rendered = short.to_string();
+                assert_eq!(rendered.len(), short.hex_len());
+                assert_eq!(short.is_full(), short.to_full().is_some());
+                if let Some(full) = short.to_full() {
+                    assert!(short.matches(&full));
                 }
             }
             Err(err) => {

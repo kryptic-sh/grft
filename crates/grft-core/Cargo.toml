@@ -18,6 +18,7 @@ grft-object.workspace = true
 grft-odb.workspace = true
 grft-refs.workspace = true
 grft-repo.workspace = true
+grft-revision.workspace = true
 thiserror = "2.0.21"
 
 [lints]

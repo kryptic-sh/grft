@@ -31,7 +31,10 @@ pub use loose::{
     decode_loose_header,
     decode_loose_object,
 };
-pub use store::Odb;
+pub use store::{
+    Odb,
+    PrefixMatch,
+};
 
 /// Maximum number of decompressed bytes read while searching for the NUL
 /// terminator of a loose object header (`<type> <size>\0`).

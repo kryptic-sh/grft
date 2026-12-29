@@ -24,6 +24,7 @@ grft-object = { version = "0.2.0", path = "crates/grft-object" }
 grft-odb = { version = "0.2.0", path = "crates/grft-odb" }
 grft-refs = { version = "0.2.0", path = "crates/grft-refs" }
 grft-repo = { version = "0.2.0", path = "crates/grft-repo" }
+grft-revision = { version = "0.2.0", path = "crates/grft-revision" }
 thiserror = "2.0.21"
 
 [workspace.lints.clippy]

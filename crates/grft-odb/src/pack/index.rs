@@ -8,6 +8,7 @@ use grft_hash::{
     Hasher,
     ObjectFormat,
     ObjectId,
+    ShortId,
 };
 
 use crate::OdbError;
@@ -139,13 +140,7 @@ impl PackIndex {
             return None;
         }
         let target = oid.as_bytes();
-        let bucket = usize::from(target[0]);
-        let mut lo = if bucket == 0 {
-            0
-        } else {
-            self.fanout[bucket - 1] as usize
-        };
-        let mut hi = self.fanout[bucket] as usize;
+        let (mut lo, mut hi) = self.bucket_bounds(target[0]);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             match self.oid_bytes_at(mid).cmp(target) {
@@ -155,6 +150,61 @@ impl PackIndex {
             }
         }
         None
+    }
+
+    /// Returns all object IDs in this index matching `prefix` using the
+    /// fanout bucket for [`ShortId::prefix_byte`] and binary search.
+    pub fn prefix_matches(&self, prefix: &ShortId) -> Vec<ObjectId> {
+        if prefix.format() != self.format {
+            return Vec::new();
+        }
+        let (lo, hi) = self.bucket_bounds(prefix.prefix_byte());
+        if lo >= hi {
+            return Vec::new();
+        }
+        let target_min = prefix.as_padded_bytes();
+        let mut start = lo;
+        let mut end = hi;
+        while start < end {
+            let mid = start + (end - start) / 2;
+            if self.oid_bytes_at(mid) < target_min {
+                start = mid + 1;
+            } else {
+                end = mid;
+            }
+        }
+
+        let mut matches = Vec::new();
+        for idx in start..hi {
+            let raw = self.oid_bytes_at(idx);
+            if !prefix.matches_raw(raw) {
+                break;
+            }
+            let oid = ObjectId::from_bytes(self.format, raw)
+                .expect("pack index OID length validated during parse");
+            matches.push(oid);
+        }
+        matches
+    }
+
+    /// Iterates over all object IDs in the fanout bucket for `first_byte`.
+    pub(crate) fn bucket_oids(&self, first_byte: u8) -> impl Iterator<Item = ObjectId> + '_ {
+        let (lo, hi) = self.bucket_bounds(first_byte);
+        (lo..hi).map(|idx| {
+            ObjectId::from_bytes(self.format, self.oid_bytes_at(idx))
+                .expect("pack index OID length validated during parse")
+        })
+    }
+
+    fn bucket_bounds(&self, first_byte: u8) -> (usize, usize) {
+        let bucket = usize::from(first_byte);
+        let lo = if bucket == 0 {
+            0
+        } else {
+            self.fanout[bucket - 1] as usize
+        };
+        let hi = self.fanout[bucket] as usize;
+        (lo, hi)
     }
 
     /// Iterates over all entries in sorted OID order.
@@ -429,6 +479,7 @@ mod tests {
         Hasher,
         ObjectFormat,
         ObjectId,
+        ShortId,
     };
 
     use super::{
@@ -657,5 +708,65 @@ mod tests {
             PackIndex::parse(ObjectFormat::Sha1, &too_long),
             Err(OdbError::InvalidPackIndex("unexpected file length"))
         ));
+    }
+
+    #[test]
+    fn prefix_matches_handles_empty_buckets_odd_prefixes_boundaries_and_format_mismatch() {
+        for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+            let mut oid_before = [0u8; 32];
+            oid_before[0] = 0xab;
+            oid_before[1] = 0x10;
+            oid_before[2] = 0xff;
+
+            let mut oid_match1 = [0u8; 32];
+            oid_match1[0] = 0xab;
+            oid_match1[1] = 0x12;
+            oid_match1[2] = 0x30;
+
+            let mut oid_match2 = [0u8; 32];
+            oid_match2[0] = 0xab;
+            oid_match2[1] = 0x12;
+            oid_match2[2] = 0x3f;
+
+            let mut oid_after = [0u8; 32];
+            oid_after[0] = 0xab;
+            oid_after[1] = 0x12;
+            oid_after[2] = 0x40;
+
+            let raw = build_synthetic_v2(
+                format,
+                &[
+                    (oid_before, 1, 12),
+                    (oid_match1, 2, 24),
+                    (oid_match2, 3, 36),
+                    (oid_after, 4, 48),
+                ],
+                &[],
+            );
+            let idx = PackIndex::parse(format, &raw).unwrap();
+
+            // Empty fanout bucket returns no matches.
+            let empty_bucket = ShortId::from_hex(format, b"0011").unwrap();
+            assert!(idx.prefix_matches(&empty_bucket).is_empty());
+
+            // Odd-length prefix `ab123` matches both `oid_match1` and `oid_match2`,
+            // excluding `oid_before` (`ab10f`) and `oid_after` (`ab124`).
+            let odd_prefix = ShortId::from_hex(format, b"ab123").unwrap();
+            let id1 = ObjectId::from_bytes(format, &oid_match1[..format.raw_len()]).unwrap();
+            let id2 = ObjectId::from_bytes(format, &oid_match2[..format.raw_len()]).unwrap();
+            assert_eq!(idx.prefix_matches(&odd_prefix), vec![id1, id2]);
+
+            // Exact boundary non-match in non-empty bucket.
+            let no_match = ShortId::from_hex(format, b"ab125").unwrap();
+            assert!(idx.prefix_matches(&no_match).is_empty());
+
+            // Cross-format prefix returns no matches.
+            let other_format = match format {
+                ObjectFormat::Sha1 => ObjectFormat::Sha256,
+                ObjectFormat::Sha256 => ObjectFormat::Sha1,
+            };
+            let wrong_fmt = ShortId::from_hex(other_format, b"ab123").unwrap();
+            assert!(idx.prefix_matches(&wrong_fmt).is_empty());
+        }
     }
 }

@@ -109,7 +109,7 @@ impl ObjectId {
     }
 }
 
-fn hex_digit(c: u8) -> Option<u8> {
+pub const fn hex_digit(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),

@@ -7,6 +7,7 @@
 mod format;
 mod hasher;
 mod oid;
+mod short_id;
 
 pub use format::ObjectFormat;
 pub use hasher::{
@@ -17,4 +18,8 @@ pub use hasher::{
 pub use oid::{
     ObjectId,
     ObjectIdError,
+};
+pub use short_id::{
+    MIN_SHORT_ID_LEN,
+    ShortId,
 };

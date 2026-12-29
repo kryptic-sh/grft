@@ -200,6 +200,7 @@ dependencies = [
  "grft-odb",
  "grft-refs",
  "grft-repo",
+ "grft-revision",
  "tempfile",
  "thiserror",
 ]
@@ -252,6 +253,19 @@ dependencies = [
  "tempfile",
  "thiserror",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "grft-revision"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "grft-hash",
+ "grft-object",
+ "grft-odb",
+ "grft-refs",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

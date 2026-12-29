@@ -1,0 +1,26 @@
+[package]
+name = "grft-revision"
+description = "Git revision syntax (gitrevisions) and range resolution for grft."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords = ["git", "vcs", "revisions", "gitrevisions"]
+categories = ["development-tools", "parser-implementations"]
+
+[dependencies]
+grft-hash.workspace = true
+grft-object.workspace = true
+grft-odb.workspace = true
+grft-refs.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

@@ -19,6 +19,9 @@ pub use grft_odb as odb;
 pub use grft_refs as refs;
 /// Finding and opening a repository: the [`grft_repo`] crate.
 pub use grft_repo as repo;
+/// Git revision syntax (`gitrevisions`) and range resolution: the
+/// [`grft_revision`] crate.
+pub use grft_revision as revision;
 
 /// The git release grft is compatible with, and is tested against.
 pub const GIT_VERSION: &str = "2.56.1";

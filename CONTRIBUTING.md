@@ -56,6 +56,7 @@ crates/
 │                       #      symrefs, and reflogs)
 ├── grft-repo/          # lib: finding a repository, its config files and format,
 │                       #      and the ownership and safe.* checks
+├── grft-revision/      # lib: gitrevisions parsing, path/reflog/search/range resolution
 └── grft-compat-oracle/ # test harness: grft compared with git (unpublished)
 fuzz/                   # cargo-fuzz targets, a workspace of their own
 ├── fuzz_targets/       # one binary per target, calling src/lib.rs

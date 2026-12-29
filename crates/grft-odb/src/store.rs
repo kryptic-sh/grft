@@ -1,5 +1,6 @@
 //! Filesystem object database (loose objects and packfiles).
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
 use std::path::{
@@ -12,8 +13,10 @@ use std::sync::{
 };
 
 use grft_hash::{
+    MIN_SHORT_ID_LEN,
     ObjectFormat,
     ObjectId,
+    ShortId,
 };
 use grft_object::ObjectType;
 
@@ -68,6 +71,18 @@ impl PackSlot {
         let _ = self.pack.set(loaded);
         Ok(self.pack.get().expect("pack initialized"))
     }
+}
+
+/// Result of resolving an abbreviated or full [`ShortId`] in an [`Odb`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrefixMatch {
+    /// No object in the database matched the prefix.
+    None,
+    /// Exactly one object in the database matched the prefix.
+    Unique(ObjectId),
+    /// Multiple distinct objects in the database matched the prefix, sorted by
+    /// [`ObjectId`].
+    Ambiguous(Vec<ObjectId>),
 }
 
 /// A git object database rooted at an `objects` directory.
@@ -129,6 +144,96 @@ impl Odb {
         let hex = oid.to_string();
         let (fanout, rest) = hex.split_at(2);
         self.objects_dir.join(fanout).join(rest)
+    }
+
+    /// Resolves an abbreviated or full [`ShortId`] against loose and packed
+    /// objects in this store, deduplicating objects present in both.
+    ///
+    /// Full-length prefixes use [`Self::exists`] (including well-known empty
+    /// trees). Abbreviated prefixes inspect the matching loose fanout directory
+    /// and every pack index's fanout bucket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError::FormatMismatch`] if `prefix.format() != self.format()`,
+    /// [`OdbError::Io`] if scanning loose or pack directories fails, or a pack
+    /// index error if a `.idx` file is malformed.
+    pub fn resolve_prefix(&self, prefix: &ShortId) -> Result<PrefixMatch, OdbError> {
+        if prefix.format() != self.format {
+            return Err(OdbError::FormatMismatch {
+                expected: self.format,
+                actual: prefix.format(),
+            });
+        }
+
+        if let Some(oid) = prefix.to_full() {
+            return if self.exists(&oid)? {
+                Ok(PrefixMatch::Unique(oid))
+            } else {
+                Ok(PrefixMatch::None)
+            };
+        }
+
+        let mut matches = BTreeSet::new();
+        for oid in self.loose_bucket_oids(prefix.prefix_byte())? {
+            if prefix.matches(&oid) {
+                matches.insert(oid);
+            }
+        }
+        for slot in self.packs()? {
+            for oid in slot.index.prefix_matches(prefix) {
+                matches.insert(oid);
+            }
+        }
+
+        match matches.len() {
+            0 => Ok(PrefixMatch::None),
+            1 => Ok(PrefixMatch::Unique(
+                matches.into_iter().next().expect("non-empty set"),
+            )),
+            _ => Ok(PrefixMatch::Ambiguous(matches.into_iter().collect())),
+        }
+    }
+
+    /// Computes the shortest prefix length (in hex digits, at least
+    /// `max(min_len, MIN_SHORT_ID_LEN)`) needed to uniquely distinguish `oid`
+    /// from all other objects in this store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OdbError::FormatMismatch`] if `oid.format() != self.format()`,
+    /// [`OdbError::Io`] if scanning loose or pack directories fails, or a pack
+    /// index error if a `.idx` file is malformed.
+    pub fn shortest_unique_prefix_len(
+        &self,
+        oid: &ObjectId,
+        min_len: usize,
+    ) -> Result<usize, OdbError> {
+        self.check_format(oid)?;
+        let max_len = self.format.hex_len();
+        let mut needed = min_len.clamp(MIN_SHORT_ID_LEN, max_len);
+        if needed == max_len {
+            return Ok(max_len);
+        }
+
+        let bucket = oid.as_bytes()[0];
+        let mut check_other = |other: ObjectId| {
+            if other != *oid {
+                let common = common_hex_prefix_len(oid.as_bytes(), other.as_bytes());
+                needed = needed.max((common + 1).min(max_len));
+            }
+        };
+
+        for loose_oid in self.loose_bucket_oids(bucket)? {
+            check_other(loose_oid);
+        }
+        for slot in self.packs()? {
+            for packed_oid in slot.index.bucket_oids(bucket) {
+                check_other(packed_oid);
+            }
+        }
+
+        Ok(needed)
     }
 
     /// Returns whether an object exists in loose or packed storage for `oid`.
@@ -278,6 +383,52 @@ impl Odb {
         Err(OdbError::NotFound(*oid))
     }
 
+    fn loose_bucket_oids(&self, prefix_byte: u8) -> Result<Vec<ObjectId>, OdbError> {
+        let dir_name = format!("{prefix_byte:02x}");
+        let dir_path = self.objects_dir.join(&dir_name);
+        let entries = match std::fs::read_dir(&dir_path) {
+            Ok(entries) => entries,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(Vec::new());
+            }
+            Err(err) => return Err(OdbError::Io(err)),
+        };
+
+        let rest_hex_len = self.format.hex_len() - 2;
+        let mut oids = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            let name_bytes = file_name.as_encoded_bytes();
+            if name_bytes.len() != rest_hex_len
+                || !name_bytes
+                    .iter()
+                    .all(|&b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                continue;
+            }
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                continue;
+            }
+            if !file_type.is_file() && !std::fs::metadata(entry.path()).is_ok_and(|m| m.is_file()) {
+                continue;
+            }
+            let mut hex = Vec::with_capacity(self.format.hex_len());
+            hex.extend_from_slice(dir_name.as_bytes());
+            hex.extend_from_slice(name_bytes);
+            if let Ok(oid) = ObjectId::from_hex(self.format, &hex) {
+                oids.push(oid);
+            }
+        }
+        Ok(oids)
+    }
+
     fn packs(&self) -> Result<&[PackSlot], OdbError> {
         if let Some(packs) = self.packs.get() {
             return Ok(packs);
@@ -355,6 +506,21 @@ impl Odb {
     }
 }
 
+fn common_hex_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    let mut len = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        if x == y {
+            len += 2;
+        } else {
+            if (x >> 4) == (y >> 4) {
+                len += 1;
+            }
+            break;
+        }
+    }
+    len
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -364,8 +530,10 @@ mod tests {
     use flate2::write::ZlibEncoder;
     use grft_hash::{
         Hasher,
+        MIN_SHORT_ID_LEN,
         ObjectFormat,
         ObjectId,
+        ShortId,
     };
     use grft_object::{
         ObjectType,
@@ -376,6 +544,7 @@ mod tests {
         EMPTY_TREE_SHA1,
         EMPTY_TREE_SHA256,
         Odb,
+        PrefixMatch,
     };
     use crate::pack::PackIndex;
     use crate::{
@@ -809,5 +978,121 @@ mod tests {
             odb.read_object(&EMPTY_TREE_SHA256),
             Err(OdbError::FormatMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn resolves_prefixes_across_loose_and_packed_with_dedup_and_ambiguity() {
+        for (format, idx_bytes, pack_bytes, empty_tree) in [
+            (
+                ObjectFormat::Sha1,
+                SHA1_V2_IDX,
+                SHA1_V2_PACK,
+                EMPTY_TREE_SHA1,
+            ),
+            (
+                ObjectFormat::Sha256,
+                SHA256_OFS_IDX,
+                SHA256_OFS_PACK,
+                EMPTY_TREE_SHA256,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let odb = Odb::open(dir.path(), format);
+            write_pack_pair(dir.path(), "test", idx_bytes, pack_bytes);
+
+            let pack_idx = PackIndex::parse(format, idx_bytes).unwrap();
+            let packed_oids: Vec<ObjectId> = pack_idx.entries().map(|e| e.oid).collect();
+            let first = packed_oids[0];
+            let first_hex = first.to_string();
+
+            // Duplicate `first` as a loose object -> must still be Unique!
+            write_loose_bytes(&odb, &first, b"placeholder");
+            // Also place non-hex / .lock / subdir noise in the same fanout dir.
+            let fanout_dir = dir.path().join(&first_hex[..2]);
+            fs::write(fanout_dir.join("not-a-hash"), b"noise").unwrap();
+            fs::write(
+                fanout_dir.join(format!("{}.lock", &first_hex[2..])),
+                b"lock",
+            )
+            .unwrap();
+            fs::create_dir_all(fanout_dir.join("f".repeat(format.hex_len() - 2))).unwrap();
+
+            // Full prefix matches uniquely (including empty tree without disk entry).
+            let full_short = ShortId::from_hex(format, first_hex.as_bytes()).unwrap();
+            assert_eq!(
+                odb.resolve_prefix(&full_short).unwrap(),
+                PrefixMatch::Unique(first)
+            );
+            let empty_full = ShortId::from_hex(format, empty_tree.to_string().as_bytes()).unwrap();
+            assert_eq!(
+                odb.resolve_prefix(&empty_full).unwrap(),
+                PrefixMatch::Unique(empty_tree)
+            );
+            let empty_short =
+                ShortId::from_hex(format, &empty_tree.to_string().as_bytes()[..6]).unwrap();
+            assert_eq!(odb.resolve_prefix(&empty_short).unwrap(), PrefixMatch::None);
+
+            // Unique short prefix (length 7) resolves `first` despite loose+packed dup.
+            let short_7 = ShortId::from_hex(format, &first_hex.as_bytes()[..7]).unwrap();
+            assert_eq!(
+                odb.resolve_prefix(&short_7).unwrap(),
+                PrefixMatch::Unique(first)
+            );
+
+            // Create two loose objects sharing a 5-char prefix "ab123" to test ambiguity.
+            let rest = format.hex_len() - 6;
+            let stray_upper = format!("ab123C{}", "0".repeat(rest));
+            let stray_dir = dir.path().join("ab");
+            fs::create_dir_all(&stray_dir).unwrap();
+            fs::write(stray_dir.join(&stray_upper[2..]), b"upper").unwrap();
+            let oid_a =
+                ObjectId::from_hex(format, format!("ab123a{}", "0".repeat(rest)).as_bytes())
+                    .unwrap();
+            let oid_b =
+                ObjectId::from_hex(format, format!("ab123b{}", "0".repeat(rest)).as_bytes())
+                    .unwrap();
+            write_loose_bytes(&odb, &oid_a, b"a");
+            write_loose_bytes(&odb, &oid_b, b"b");
+
+            let ambig = ShortId::from_hex(format, b"ab123").unwrap();
+            assert_eq!(
+                odb.resolve_prefix(&ambig).unwrap(),
+                PrefixMatch::Ambiguous(vec![oid_a, oid_b])
+            );
+            let unique_a = ShortId::from_hex(format, b"ab123a").unwrap();
+            assert_eq!(
+                odb.resolve_prefix(&unique_a).unwrap(),
+                PrefixMatch::Unique(oid_a)
+            );
+
+            // Shortest unique prefix length distinguishes oid_a and oid_b at 6,
+            // while non-colliding `first` stays at min_len (e.g. 4 or 7).
+            assert_eq!(
+                odb.shortest_unique_prefix_len(&oid_a, MIN_SHORT_ID_LEN)
+                    .unwrap(),
+                6
+            );
+            assert_eq!(odb.shortest_unique_prefix_len(&oid_a, 8).unwrap(), 8);
+            assert!(
+                odb.shortest_unique_prefix_len(&first, MIN_SHORT_ID_LEN)
+                    .unwrap()
+                    >= MIN_SHORT_ID_LEN
+            );
+
+            // Format mismatch is rejected.
+            let other_fmt = match format {
+                ObjectFormat::Sha1 => ObjectFormat::Sha256,
+                ObjectFormat::Sha256 => ObjectFormat::Sha1,
+            };
+            let other_short = ShortId::from_hex(other_fmt, b"ab123").unwrap();
+            assert!(matches!(
+                odb.resolve_prefix(&other_short),
+                Err(OdbError::FormatMismatch { .. })
+            ));
+            assert!(matches!(
+                odb.shortest_unique_prefix_len(&other_fmt.null_id(), 4),
+                Err(OdbError::FormatMismatch { .. })
+            ));
+        }
     }
 }
