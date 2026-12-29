@@ -741,7 +741,7 @@ fn parse_args<'a>(
                         }
                     }
                     b"no-name-only" => {
-                        if matches!(mode, DisplayMode::NameOnly("--name-only")) {
+                        if matches!(mode, DisplayMode::NameOnly(_)) {
                             mode = DisplayMode::Default;
                         }
                     }

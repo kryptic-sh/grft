@@ -93,7 +93,7 @@ pub fn resolve_object_arg(
 }
 
 /// Emits git's error message for a failed single-object lookup (`cat-file`,
-/// `ls-tree`) and returns [`FATAL`].
+/// `ls-tree`) and returns [`crate::FATAL`].
 pub fn report_single_object_error(
     odb: &Odb,
     repo: &Repository,
