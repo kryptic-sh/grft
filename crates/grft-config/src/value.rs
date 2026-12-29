@@ -45,6 +45,51 @@ pub enum NumberReason {
 /// that fits an `i32`, true when it is not zero. `None` when it is none of
 /// these.
 pub fn parse_bool(value: Option<&[u8]>) -> Option<bool> {
+    if let Some(b) = parse_bool_keyword(value) {
+        return Some(b);
+    }
+    let value = value?;
+    let n = parse_int(value).ok()?;
+    i32::try_from(n).ok().map(|n| n != 0)
+}
+
+/// A config value parsed as either a boolean or a 32-bit integer
+/// (`--type=bool-or-int`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoolOrInt {
+    Bool(bool),
+    Int(i32),
+}
+
+impl std::fmt::Display for BoolOrInt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bool(b) => f.write_str(if *b { "true" } else { "false" }),
+            Self::Int(n) => write!(f, "{n}"),
+        }
+    }
+}
+
+/// Parse `value` as `--type=bool-or-int`: boolean keywords (or no `=`, or
+/// empty) yield [`BoolOrInt::Bool`]; any other value is parsed as a 32-bit
+/// integer (`i32`) yielding [`BoolOrInt::Int`].
+///
+/// # Errors
+///
+/// Returns [`NumberReason`] when the value is neither a boolean keyword nor
+/// an `i32` integer with an optional `k`/`m`/`g` unit.
+pub fn parse_bool_or_int(value: Option<&[u8]>) -> Result<BoolOrInt, NumberReason> {
+    if let Some(b) = parse_bool_keyword(value) {
+        return Ok(BoolOrInt::Bool(b));
+    }
+    let value = value.ok_or(NumberReason::InvalidUnit)?;
+    let n = parse_int(value)?;
+    i32::try_from(n)
+        .map(BoolOrInt::Int)
+        .map_err(|_| NumberReason::OutOfRange)
+}
+
+fn parse_bool_keyword(value: Option<&[u8]>) -> Option<bool> {
     let Some(value) = value else {
         return Some(true);
     };
@@ -57,8 +102,7 @@ pub fn parse_bool(value: Option<&[u8]>) -> Option<bool> {
     } else if is([b"false", b"no", b"off"]) {
         Some(false)
     } else {
-        let n = parse_int(value).ok()?;
-        i32::try_from(n).ok().map(|n| n != 0)
+        None
     }
 }
 
@@ -295,6 +339,26 @@ mod tests {
         assert_eq!(
             parse_uint(b"99999999999999999999x"),
             Err(NumberReason::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn bool_or_int_keeps_integers_as_numbers_and_keywords_as_booleans() {
+        assert_eq!(parse_bool_or_int(None), Ok(BoolOrInt::Bool(true)));
+        assert_eq!(parse_bool_or_int(Some(b"")), Ok(BoolOrInt::Bool(false)));
+        assert_eq!(parse_bool_or_int(Some(b"Yes")), Ok(BoolOrInt::Bool(true)));
+        assert_eq!(parse_bool_or_int(Some(b"OFF")), Ok(BoolOrInt::Bool(false)));
+        assert_eq!(parse_bool_or_int(Some(b"0")), Ok(BoolOrInt::Int(0)));
+        assert_eq!(parse_bool_or_int(Some(b"1")), Ok(BoolOrInt::Int(1)));
+        assert_eq!(parse_bool_or_int(Some(b"-42")), Ok(BoolOrInt::Int(-42)));
+        assert_eq!(parse_bool_or_int(Some(b"1k")), Ok(BoolOrInt::Int(1024)));
+        assert_eq!(
+            parse_bool_or_int(Some(b"9223372036854775807")),
+            Err(NumberReason::OutOfRange)
+        );
+        assert_eq!(
+            parse_bool_or_int(Some(b"bad")),
+            Err(NumberReason::InvalidUnit)
         );
     }
 }

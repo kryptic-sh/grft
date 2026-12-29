@@ -1,0 +1,397 @@
+# `git config` (read-only): --get, --get-all, --list, typed values, display
+# options (-z, --name-only, --show-origin, --show-scope), scopes/sources,
+# --includes/--no-includes, --default, subcommands, and error/usage paths in
+# both SHA-1 and SHA-256.
+
+[[cases]]
+name = "config_get_and_positional_lookup_across_scopes"
+setup = [
+  "init -q",
+  { write = "../sys.cfg", content = "[app]\n\tmode = sys\n\tonlysys = 1\n" },
+  { write = "../home/.config/git/config", content = "[app]\n\tmode = xdg\n\tmulti = from-xdg\n" },
+  { write = "../home/.gitconfig", content = "[app]\n\tmode = global\n\tmulti = from-global\n" },
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[app]\n\tmode = local\n\tmulti = from-local\n\tbareflag\n\temptyval =\n" },
+]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/../sys.cfg" }
+run = [
+  "config --get app.mode",
+  "config app.mode",
+  "config --get app.onlysys",
+  "config --get app.bareflag",
+  "config --get app.emptyval",
+  "config --get app.missing",
+  "-c app.mode=cli config --get app.mode",
+  "-c app.mode=cli config --get-all app.multi",
+  "config --get-all app.missing",
+  "config --list",
+  "config -l",
+]
+
+[[cases]]
+name = "config_list_and_display_options_origin_scope_null_name_only"
+setup = [
+  "init -q",
+  { write = "../sys.cfg", content = "[a]\n\tk = sys\n" },
+  { write = "../home/.gitconfig", content = "[a]\n\tk = glob\n" },
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tworktreeConfig = true\n[a]\n\tk = local\n\tbare\n\tempty =\n[a \"Sub\"]\n\tx = v1\n\tx = v2\n" },
+  { write = ".git/config.worktree", content = "[a]\n\tk = wt\n" },
+]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/../sys.cfg" }
+run = [
+  "-c a.k=cmd config --show-scope --show-origin --get-all a.k",
+  "-c a.k=cmd config --show-scope --show-origin -z --get-all a.k",
+  "config --list -z",
+  "config --list --name-only",
+  "config --list --name-only -z",
+  "config --list --show-origin --show-scope",
+  "config --list --show-origin --show-scope -z",
+  "config -z --get a.bare",
+  "config -z --get a.empty",
+]
+
+[[cases]]
+name = "config_command_line_env_origins_and_scopes"
+setup = ["init -q"]
+run_env = { GIT_CONFIG_COUNT = "2", GIT_CONFIG_KEY_0 = "a.x", GIT_CONFIG_VALUE_0 = "one", GIT_CONFIG_KEY_1 = "a.y", GIT_CONFIG_VALUE_1 = "two" }
+run = [
+  "config --show-scope --show-origin --get a.x",
+  "config --show-scope --show-origin --list",
+]
+
+[[cases]]
+name = "config_explicit_scopes_local_global_system_worktree"
+setup = [
+  "init -q",
+  { write = "../sys.cfg", content = "[s]\n\tk = sys\n" },
+  { write = "../home/.config/git/config", content = "[g]\n\tk = xdg\n" },
+  { write = "../home/.gitconfig", content = "[g]\n\tk = dot\n" },
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tworktreeConfig = true\n[l]\n\tk = local\n" },
+  { write = ".git/config.worktree", content = "[w]\n\tk = wt\n" },
+]
+env = { GIT_CONFIG_NOSYSTEM = "0", GIT_CONFIG_SYSTEM = "{work}/../sys.cfg" }
+run = [
+  "config --system --show-scope --show-origin --list",
+  "config --global --show-scope --show-origin --list",
+  "config --local --show-scope --show-origin --list",
+  "config --worktree --show-scope --show-origin --list",
+  "config --local --get l.k",
+  "config --local --get g.k",
+]
+
+[[cases]]
+name = "config_global_falls_back_to_xdg_and_handles_missing"
+setup = [
+  "init -q",
+  { write = "../home/.config/git/config", content = "[g]\n\tk = xdg\n" },
+]
+run = [
+  "config --global --show-scope --show-origin --list",
+  "config --global --get g.k",
+]
+
+[[cases]]
+name = "config_explicit_missing_files_on_list_versus_get"
+setup = ["init -q"]
+run_env = { GIT_CONFIG_GLOBAL = "{work}/missing-global", GIT_CONFIG_SYSTEM = "{work}/missing-system", GIT_CONFIG_NOSYSTEM = "0" }
+run = [
+  "config --global --list",
+  "config --global --get a.b",
+  "config --system --list",
+  "config --system --get a.b",
+  "config -f missing-file --list",
+  "config -f missing-file --get a.b",
+]
+
+[[cases]]
+name = "config_file_from_subdirectory_and_stdin"
+setup = [
+  "init -q",
+  { write = "sub/rel.cfg", content = "[s]\n\tk = from-sub\n" },
+]
+cwd = "sub"
+run = [
+  "config -f rel.cfg --show-scope --show-origin --list",
+  "config --file=rel.cfg --get s.k",
+  "config --local --show-scope --show-origin --get core.bare",
+]
+
+[[cases]]
+name = "config_stdin_via_file_dash"
+setup = ["init -q"]
+stdin = "[x]\n\tbare\n\ty = hello\n"
+run = "config -f - --show-scope --show-origin --list"
+
+[[cases]]
+name = "config_stdin_via_file_dash_nul"
+setup = ["init -q"]
+stdin = "[x]\n\tbare\n\ty = hello\n"
+run = "config -f - --show-scope --show-origin -z --list"
+
+[[cases]]
+name = "config_blob_source_valid_and_errors"
+setup = [
+  "init -q",
+  { write = "cfg", content = "[b]\n\tx = from-blob\n" },
+  { write = "bad.cfg", content = "[broken\n" },
+  "add cfg bad.cfg",
+  "commit -q -m init",
+]
+run = [
+  "config --blob HEAD:cfg --show-scope --show-origin --list",
+  "config --blob=HEAD:cfg --get b.x",
+  "config --blob HEAD --list",
+  "config --blob HEAD^{tree} --list",
+  "config --blob HEAD:missing --list",
+  "config --blob badrev --list",
+  "config --blob HEAD:bad.cfg --list",
+]
+
+[[cases]]
+name = "config_includes_and_no_includes"
+setup = [
+  "init -q",
+  { write = "inc.cfg", content = "[x]\n\tfrominc = yes\n" },
+  { write = "custom.cfg", content = "[x]\n\tbase = 1\n[include]\n\tpath = inc.cfg\n" },
+  { write = ".git/config", content = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[include]\n\tpath = ../inc.cfg\n" },
+]
+run = [
+  "config --get x.frominc",
+  "config --no-includes --get x.frominc",
+  "config --local --get x.frominc",
+  "config --local --includes --get x.frominc",
+  "config -f custom.cfg --get x.frominc",
+  "config -f custom.cfg --includes --get x.frominc",
+  "config -f custom.cfg --includes --show-scope --show-origin --list",
+]
+
+[[cases]]
+name = "config_typed_values_bool_int_bool_or_int"
+setup = [
+  "init -q",
+  { write = "t.cfg", content = "[t]\n\tbare\n\tempty =\n\tyesval = Yes\n\toffval = OFF\n\tzero = 0\n\tone = 1\n\tneg = -42\n\tkilo = 2k\n\thex = 0x10\n\toct = 010\n\ti64max = 9223372036854775807\n\ti64min = -9223372036854775808\n\toverflow = 9223372036854775808\n\tbad = notabool\n" },
+]
+run = [
+  "config -f t.cfg --type=bool --get t.bare",
+  "config -f t.cfg --bool --get t.empty",
+  "config -f t.cfg --type=bool --get t.yesval",
+  "config -f t.cfg --type=bool --get t.offval",
+  "config -f t.cfg --type=bool --get t.zero",
+  "config -f t.cfg --type=bool --get t.neg",
+  "config -f t.cfg --type=bool --get t.bad",
+  "config -f t.cfg --type=int --get t.kilo",
+  "config -f t.cfg --int --get t.hex",
+  "config -f t.cfg --type=int --get t.oct",
+  "config -f t.cfg --type=int --get t.i64max",
+  "config -f t.cfg --type=int --get t.i64min",
+  "config -f t.cfg --type=int --get t.overflow",
+  "config -f t.cfg --type=int --get t.bare",
+  "config -f t.cfg --type=bool-or-int --get t.bare",
+  "config -f t.cfg --bool-or-int --get t.empty",
+  "config -f t.cfg --type=bool-or-int --get t.yesval",
+  "config -f t.cfg --type=bool-or-int --get t.zero",
+  "config -f t.cfg --type=bool-or-int --get t.one",
+  "config -f t.cfg --type=bool-or-int --get t.kilo",
+  "config -f t.cfg --type=bool-or-int --get t.i64max",
+  "config -f t.cfg --type=bool-or-int --get t.bad",
+  "config -f t.cfg --type=bool --no-type --get t.yesval",
+  "config -f t.cfg --list --type=bool",
+  "config -f t.cfg --list --type=int",
+  "config -f t.cfg --list --type=bool-or-int",
+]
+
+[[cases]]
+name = "config_typed_values_path"
+setup = [
+  "init -q",
+  { write = "existing.txt", content = "ok\n" },
+  { write = "p.cfg", content = "[p]\n\thome = ~/sub\n\trel = dir/file\n\tempty =\n\toptok = :(optional)existing.txt\n\toptmiss = :(optional)no_such_file\n\toptfb = old\n\toptfb = :(optional)no_such_file\n\tbare\n\tbaduser = ~no_such_user_grft_xyz/a\n" },
+]
+run = [
+  "config -f p.cfg --type=path --get p.home",
+  "config -f p.cfg --path --get p.rel",
+  "config -f p.cfg --type=path --get p.empty",
+  "config -f p.cfg --type=path --get p.optok",
+  "config -f p.cfg --type=path --get p.optmiss",
+  "config -f p.cfg --type=path --get p.optfb",
+  "config -f p.cfg --type=path --get p.bare",
+  "config -f p.cfg --type=path --get p.baduser",
+  "-c p.x=%(prefix)/bin config --type=path --get p.x",
+]
+
+[[cases]]
+name = "config_typed_values_color"
+setup = [
+  "init -q",
+  { write = "c.cfg", content = "[c]\n\tempty =\n\tnorm = normal\n\treset = reset\n\tresetfg = reset bold red\n\tpair = red blue\n\tbright = brightcyan brightblack\n\tdef = default red\n\tpal = 16 255\n\thex = \"#12abEF #fff\"\n\tattrs = strike italic reverse blink ul dim bold\n\tnoattrs = nobold no-ul nostrike\n\tnegone = -1\n\tbad = notacolor\n\tthree = red blue green\n\tbare\n" },
+]
+run = [
+  "config -f c.cfg --type=color --get c.empty",
+  "config -f c.cfg --type=color --get c.norm",
+  "config -f c.cfg --type=color --get c.reset",
+  "config -f c.cfg --type=color --get c.resetfg",
+  "config -f c.cfg --type=color --get c.pair",
+  "config -f c.cfg --type=color --get c.bright",
+  "config -f c.cfg --type=color --get c.def",
+  "config -f c.cfg --type=color --get c.pal",
+  "config -f c.cfg --type=color --get c.hex",
+  "config -f c.cfg --type=color --get c.attrs",
+  "config -f c.cfg --type=color --get c.noattrs",
+  "config -f c.cfg --type=color --get c.negone",
+  "config -f c.cfg --type=color --get c.bad",
+  "config -f c.cfg --type=color --get c.three",
+  "config -f c.cfg --type=color --get c.bare",
+  "config -f c.cfg --type=color -z --get c.norm",
+  "-c c.x=bad config --type=color --get c.x",
+]
+
+[[cases]]
+name = "config_list_with_type_color_skips_invalid"
+setup = [
+  "init -q",
+  { write = "c.cfg", content = "[c]\n\ta = bold red\n\tb = notacolor\n\tc = normal\n" },
+]
+run = [
+  "config -f c.cfg --list --type=color",
+  "config -f c.cfg --list --type=color -z",
+]
+
+[[cases]]
+name = "config_default_fallback_and_types"
+setup = [
+  "init -q",
+  { write = "d.cfg", content = "[d]\n\tpresent = existing\n" },
+]
+run = [
+  "config -f d.cfg --default fallback --get d.missing",
+  "config -f d.cfg --default=fallback --get d.present",
+  "config -f d.cfg --default=yes --type=bool --get d.missing",
+  "config -f d.cfg --default=2k --type=int --get d.missing",
+  "config -f d.cfg --default=yes --type=bool-or-int --get d.missing",
+  "config -f d.cfg --default=1k --type=bool-or-int --get d.missing",
+  "config -f d.cfg --default='~/sub' --type=path --get d.missing",
+  "config -f d.cfg --default='bold red' --type=color --get d.missing",
+  "config -f d.cfg --default=x --show-scope --show-origin --get d.missing",
+  "config -f d.cfg --default=x -z --get d.missing",
+  "config -f d.cfg --default=bad --type=bool --get d.missing",
+]
+
+[[cases]]
+name = "config_get_validates_preceding_entries_for_typed_reads"
+setup = [
+  "init -q",
+  { write = "g.cfg", content = "[x]\n\ta = bad\n\ta = yes\n" },
+]
+run = [
+  "config -f g.cfg --get --type=bool x.a",
+  "config -f g.cfg --get-all --type=bool x.a",
+  "config -f g.cfg --get x.a",
+]
+
+[[cases]]
+name = "config_subcommands_list_and_get"
+setup = [
+  "init -q",
+  { write = "s.cfg", content = "[a]\n\tk = v1\n\tk = v2\n" },
+]
+run = [
+  "config list -f s.cfg",
+  "config get -f s.cfg a.k",
+  "config get -f s.cfg --all a.k",
+  "config get -f s.cfg --default=fb a.missing",
+]
+
+[[cases]]
+name = "config_outside_repo_and_dubious_ownership"
+setup = [
+  "init -q r",
+  { write = "r/.git/config", content = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[a]\n\tk = local\n" },
+]
+run_env = { GIT_TEST_ASSUME_DIFFERENT_OWNER = "1" }
+cwd = "r"
+run = [
+  "config --list",
+  "config --local --list",
+  "config --worktree --list",
+  "config --blob HEAD:foo --list",
+]
+
+[[cases]]
+name = "config_invalid_keys_and_usage_errors"
+setup = ["init -q"]
+run = [
+  "config -h",
+  "config",
+  "config --get badkey",
+  "config --get .a",
+  "config --get a.",
+  "config --get a.1b",
+  "config --get-all badkey",
+  "config --local --global --list",
+  "config --get --list a.b",
+  "config --get --get-all a.b",
+  "config --bool --int --get a.b",
+  "config --type=bool --type=int --get a.b",
+  "config --type=bogus --get a.b",
+  "config --name-only --get core.bare",
+  "config --name-only --get-all core.bare",
+  "config --default x --list",
+  "config --default x --get-all core.bare",
+  "config --list extra",
+  "config --get",
+  "config --bogus",
+  "config -f",
+  "config --file",
+  "config --blob",
+  "config -t",
+  "config --type",
+  "config --default",
+]
+
+[[cases]]
+name = "config_color_case_sensitivity"
+setup = [
+  "init -q",
+  { write = "c.cfg", content = "[c]\n\tupper = RESET\n\tnorm = NORMAL\n\tdef = DEFAULT\n\tmixed = bold Red BrightCyan\n\tbadattr = Bold red\n" },
+]
+run = [
+  "config -f c.cfg --type=color --get c.upper",
+  "config -f c.cfg --type=color --get c.norm",
+  "config -f c.cfg --type=color --get c.def",
+  "config -f c.cfg --type=color --get c.mixed",
+  "config -f c.cfg --type=color --get c.badattr",
+]
+
+[[cases]]
+name = "config_repeated_same_source_flag_uses_last"
+setup = [
+  "init -q",
+  { write = "../home/.gitconfig", content = "[g]\n\tk = glob\n" },
+  { write = "a.cfg", content = "[x]\n\tk = from-a\n" },
+  { write = "b.cfg", content = "[x]\n\tk = from-b\n" },
+]
+run = [
+  "config -f a.cfg -f b.cfg --get x.k",
+  "config --global --global --get g.k",
+]
+
+[[cases]]
+name = "config_system_ignores_git_config_nosystem"
+setup = ["init -q"]
+env = { GIT_CONFIG_NOSYSTEM = "1" }
+run = [
+  "config --system --list",
+  "config --system --get a.k",
+]
+
+[[cases]]
+name = "config_explicit_empty_and_directory_files"
+setup = [
+  "init -q",
+  { write = "dir_cfg/keep", content = "" },
+]
+run = [
+  "config -f '' --list",
+  "config -f '' --get a.k",
+  "config -f dir_cfg --list",
+  "config -f dir_cfg --get a.k",
+]

@@ -26,6 +26,7 @@ use std::path::Path;
 use grft_config::{
     CommandLineError,
     Entry,
+    Origin,
     ParseError,
     Parser,
     ValueError,
@@ -454,6 +455,20 @@ pub enum DiscoverError {
         path: Vec<u8>,
         line: usize,
     },
+    /// An include line from stdin or a blob that git refuses.
+    #[error("bad config line {line}{}", .origin.phrase())]
+    IncludeOriginLine {
+        problem: Option<IncludeProblem>,
+        origin: Origin,
+        line: usize,
+    },
+    /// A config file named explicitly (`--file`, `--global`, etc.) could
+    /// not be read.
+    #[error("unable to read config file '{}': {}", path::display(.path), path::os_error_message(.source))]
+    ConfigFileUnreadable { path: Vec<u8>, source: io::Error },
+    /// `$HOME` is unset when `--global` needs it.
+    #[error("$HOME not set")]
+    HomeNotSet,
     /// An include from the command line git refuses.
     #[error("unable to parse command-line config")]
     CommandLineInclude(Option<IncludeProblem>),
@@ -493,7 +508,9 @@ impl DiscoverError {
             Self::Format(FormatError::Entry { problem, .. }) => vec![problem.to_string()],
             Self::Setting(e) => e.errors(),
             Self::CommandLine(e) => vec![e.to_string()],
-            Self::IncludeLine { problem, .. } | Self::CommandLineInclude(problem) => {
+            Self::IncludeLine { problem, .. }
+            | Self::IncludeOriginLine { problem, .. }
+            | Self::CommandLineInclude(problem) => {
                 problem.iter().map(ToString::to_string).collect()
             }
             _ => Vec::new(),
@@ -698,6 +715,21 @@ impl Repository {
                 let shown = piece.split(|&b| b == 0).next().unwrap_or_default();
                 return Err(ShallowError(shown.to_vec()));
             }
+        }
+    }
+
+    /// The repository context used when evaluating `includeIf` conditions.
+    pub fn include_context(&self) -> RepoContext {
+        RepoContext {
+            git_dir: path::join(&self.cwd, &self.git_dir),
+            git_dir_real: path::realpath(&self.cwd, &self.git_dir, Missing::Last).ok(),
+            work_tree: self.work_tree.clone(),
+            branch: head_branch(
+                &self.cwd,
+                &self.git_dir,
+                &self.common_dir,
+                self.format.ref_storage,
+            ),
         }
     }
 }

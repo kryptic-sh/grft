@@ -28,6 +28,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::io;
 
 use grft_config::{
     CommandLineError,
@@ -37,6 +38,7 @@ use grft_config::{
 
 use crate::discover::{
     DiscoverError,
+    Repository,
     Warning,
 };
 use crate::environment::Environment;
@@ -60,6 +62,19 @@ pub enum Scope {
     Worktree,
     /// `-c`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`.
     Command,
+}
+
+impl Scope {
+    /// git's `--show-scope` label for this scope.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Global => "global",
+            Self::Local => "local",
+            Self::Worktree => "worktree",
+            Self::Command => "command",
+        }
+    }
 }
 
 /// The variables that place the files.
@@ -108,7 +123,7 @@ impl Locations {
             None
         } else {
             match path_var(vars::GIT_CONFIG_SYSTEM) {
-                Some(file) => (!file.is_empty()).then_some(file),
+                Some(file) => (!file.is_empty()).then(|| path::collapse_dots(&file)),
                 None => default_system.map(<[u8]>::to_vec),
             }
         };
@@ -216,12 +231,293 @@ pub(crate) fn file_sources(
     Ok(sources)
 }
 
-/// One entry as loaded, with the name its file has in messages (`None`
-/// for the command line).
+/// One entry as loaded, with its scope and the name its file has in
+/// messages (`None` for the command line, stdin, or a blob).
 #[derive(Debug, Clone)]
-pub(crate) struct Loaded {
-    pub(crate) entry: Entry,
+pub struct Loaded {
+    pub entry: Entry,
+    pub scope: Scope,
     pub(crate) file: Option<Vec<u8>>,
+}
+
+/// Which config source(s) [`read_config`] reads.
+#[derive(Debug, Clone, Copy)]
+pub enum ConfigSource<'a> {
+    /// All applicable scopes in order: system, global, optional repo (`local`
+    /// and `worktree`), and command line.
+    Default,
+    /// Only the system config file.
+    System,
+    /// Only the global config file.
+    Global,
+    /// Only the repository's `config`.
+    Local,
+    /// Only the repository's `config.worktree` (or `config` if
+    /// `extensions.worktreeConfig` is not set).
+    Worktree,
+    /// A specific file path (relative to `cwd`).
+    File(&'a [u8]),
+    /// Standard input (`--file -`).
+    Stdin(&'a [u8]),
+    /// A git blob object (`--blob <rev>`).
+    Blob { name: &'a [u8], data: &'a [u8] },
+}
+
+/// Inputs for [`read_config`].
+#[derive(Debug, Clone, Copy)]
+pub struct ReadConfig<'a> {
+    pub env: &'a Environment,
+    pub repo: Option<&'a Repository>,
+    pub start_cwd: &'a [u8],
+    pub system_config: Option<&'a [u8]>,
+    pub source: ConfigSource<'a>,
+    pub includes: bool,
+    pub require_file: bool,
+    pub interpolation: &'a Interpolation,
+}
+
+/// Read config entries for `git config` from `opts.source`, following includes
+/// when `opts.includes` is true.
+///
+/// When `opts.require_file` is true (`--list`), a missing explicit file is
+/// reported as `unable to read config file '<path>': No such file or directory`;
+/// when false (`--get` / `--get-all`), a missing explicit file yields an empty
+/// list.
+///
+/// # Errors
+///
+/// Returns [`DiscoverError`] if a required file cannot be read, `$HOME` is
+/// unset for `--global`, a config line or include fails, or `%(prefix)/` needs
+/// a runtime prefix not yet supplied in `opts.interpolation`.
+pub fn read_config(
+    opts: &ReadConfig<'_>,
+    warnings: &mut Vec<Warning>,
+) -> Result<Vec<Loaded>, DiscoverError> {
+    let env = opts.env;
+    let repo = opts.repo;
+    let start_cwd = opts.start_cwd;
+    let system_config = opts.system_config;
+    let source = opts.source;
+    let includes = opts.includes;
+    let require_file = opts.require_file;
+    let interpolation = opts.interpolation;
+    let cwd = repo.map_or(start_cwd, Repository::cwd);
+    let mut sources = Vec::new();
+    match source {
+        ConfigSource::Default => {
+            let locations = Locations::from_env(env, system_config)?;
+            sources.extend(file_sources(Some(cwd), &locations)?);
+            if let Some(repo) = repo {
+                let local_name = repo_file_name(repo.common_dir(), b"config");
+                sources.push(Source::File {
+                    scope: Scope::Local,
+                    file: read(cwd, &local_name)?,
+                    name: local_name,
+                });
+                if repo.format().worktree_config {
+                    let wt_name = repo_file_name(repo.git_dir(), b"config.worktree");
+                    sources.push(Source::File {
+                        scope: Scope::Worktree,
+                        file: read(cwd, &wt_name)?,
+                        name: wt_name,
+                    });
+                }
+            }
+            sources.push(Source::CommandLine(command_line_from_env(env)));
+        }
+        ConfigSource::System => {
+            let path = env
+                .var(vars::GIT_CONFIG_SYSTEM)
+                .map(|v| path::collapse_dots(&path::from_path_env(v)))
+                .or_else(|| system_config.map(<[u8]>::to_vec))
+                .unwrap_or_default();
+            push_explicit_file(
+                &mut sources,
+                cwd,
+                &path,
+                Scope::System,
+                require_file,
+                warnings,
+            )?;
+        }
+        ConfigSource::Global => {
+            let path = resolve_explicit_global(env, cwd)?;
+            push_explicit_file(
+                &mut sources,
+                cwd,
+                &path,
+                Scope::Global,
+                require_file,
+                warnings,
+            )?;
+        }
+        ConfigSource::Local => {
+            let repo = repo.ok_or(DiscoverError::NotARepository)?;
+            let name = repo_file_name(repo.common_dir(), b"config");
+            push_explicit_file(
+                &mut sources,
+                cwd,
+                &name,
+                Scope::Local,
+                require_file,
+                warnings,
+            )?;
+        }
+        ConfigSource::Worktree => {
+            let repo = repo.ok_or(DiscoverError::NotARepository)?;
+            let name = if repo.format().worktree_config {
+                repo_file_name(repo.git_dir(), b"config.worktree")
+            } else {
+                repo_file_name(repo.common_dir(), b"config")
+            };
+            // `git config --worktree --show-scope` reports `local`, even
+            // though default multi-scope reports `worktree`.
+            push_explicit_file(
+                &mut sources,
+                cwd,
+                &name,
+                Scope::Local,
+                require_file,
+                warnings,
+            )?;
+        }
+        ConfigSource::File(raw_path) => {
+            let name = if let Some(repo) = repo
+                && !path::is_absolute(raw_path)
+                && let Some(prefix) = repo.prefix()
+            {
+                [prefix, raw_path].concat()
+            } else {
+                raw_path.to_vec()
+            };
+            push_explicit_file(
+                &mut sources,
+                cwd,
+                &name,
+                Scope::Command,
+                require_file,
+                warnings,
+            )?;
+        }
+        ConfigSource::Stdin(data) => {
+            sources.push(Source::Stdin {
+                scope: Scope::Command,
+                data: data.to_vec(),
+            });
+        }
+        ConfigSource::Blob { name, data } => {
+            sources.push(Source::Blob {
+                scope: Scope::Command,
+                name: name.to_vec(),
+                data: data.to_vec(),
+            });
+        }
+    }
+
+    let cx = IncludeContext {
+        follow: includes,
+        cwd: cwd.to_vec(),
+        interpolation: interpolation.clone(),
+        repo: repo.map(Repository::include_context),
+    };
+    let (loaded, unreadable) = include::read(&sources, &cx, warnings)?;
+    if unreadable {
+        return Err(crate::SettingError::Unknown.into());
+    }
+    Ok(loaded)
+}
+
+fn repo_file_name(dir: &[u8], file: &[u8]) -> Vec<u8> {
+    if dir == b"." {
+        file.to_vec()
+    } else if dir.last().is_some_and(|&b| path::is_dir_sep(b)) {
+        [dir, file].concat()
+    } else {
+        [dir, b"/", file].concat()
+    }
+}
+
+fn resolve_explicit_global(env: &Environment, cwd: &[u8]) -> Result<Vec<u8>, DiscoverError> {
+    if let Some(file) = env.var(vars::GIT_CONFIG_GLOBAL) {
+        return Ok(path::from_arg(file));
+    }
+    let home = env
+        .var(vars::HOME)
+        .map(path::from_path_env)
+        .ok_or(DiscoverError::HomeNotSet)?;
+    let dot = [&home[..], b"/.gitconfig"].concat();
+    if !matches!(read(cwd, &dot)?, ConfigFile::Missing) {
+        return Ok(dot);
+    }
+    let xdg = match env.var(vars::XDG_CONFIG_HOME).map(path::from_arg) {
+        Some(xdg) if !xdg.is_empty() => [xdg.as_slice(), b"/git/config"].concat(),
+        _ => [&home[..], b"/.config/git/config"].concat(),
+    };
+    if !matches!(read(cwd, &xdg)?, ConfigFile::Missing) {
+        return Ok(xdg);
+    }
+    Ok(dot)
+}
+
+fn push_explicit_file(
+    sources: &mut Vec<Source>,
+    cwd: &[u8],
+    path_bytes: &[u8],
+    scope: Scope,
+    require_file: bool,
+    warnings: &mut Vec<Warning>,
+) -> Result<(), DiscoverError> {
+    let file = if path_bytes.is_empty() {
+        ConfigFile::Missing
+    } else {
+        read(cwd, path_bytes)?
+    };
+    match file {
+        ConfigFile::Missing => {
+            if require_file {
+                return Err(DiscoverError::ConfigFileUnreadable {
+                    path: path_bytes.to_vec(),
+                    source: io::Error::from(io::ErrorKind::NotFound),
+                });
+            }
+            return Ok(());
+        }
+        ConfigFile::Unreadable(source) => {
+            let reason = path::os_error_message(&source);
+            warnings.push(Warning::Unreadable {
+                path: path_bytes.to_vec(),
+                reason,
+            });
+            if require_file {
+                return Err(DiscoverError::ConfigFileUnreadable {
+                    path: path_bytes.to_vec(),
+                    source,
+                });
+            }
+            return Ok(());
+        }
+        ConfigFile::Directory => {
+            warnings.extend(ConfigFile::Directory.warning(path_bytes));
+            if require_file {
+                return Err(DiscoverError::ConfigFileUnreadable {
+                    path: path_bytes.to_vec(),
+                    source: io::Error::from(if cfg!(windows) {
+                        io::ErrorKind::PermissionDenied
+                    } else {
+                        io::ErrorKind::IsADirectory
+                    }),
+                });
+            }
+            return Ok(());
+        }
+        ConfigFile::Data(_) => {}
+    }
+    sources.push(Source::File {
+        scope,
+        name: path_bytes.to_vec(),
+        file,
+    });
+    Ok(())
 }
 
 /// Tracks config keys already seen in a cached lookup pass so a name cut
@@ -229,14 +525,14 @@ pub(crate) struct Loaded {
 /// is already present attaches to that existing key, as git's configset
 /// lookups do.
 #[derive(Default)]
-pub(crate) struct KeyResolver {
+pub struct KeyResolver {
     seen: HashSet<Vec<u8>>,
 }
 
 impl KeyResolver {
     /// The key name git's configset resolves `entry` to: its normalized key
     /// if that key already appeared earlier, otherwise its raw name.
-    pub(crate) fn resolve(&mut self, entry: &Entry) -> Vec<u8> {
+    pub fn resolve(&mut self, entry: &Entry) -> Vec<u8> {
         let raw = entry.name();
         if let Ok(normalized) = grft_config::parse_key(&raw)
             && normalized != raw
@@ -419,5 +715,73 @@ mod tests {
                 dir.path().display()
             )]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
+    )]
+    fn explicit_empty_directory_and_unreadable_files_match_git() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, "[t]\n\ta = 1\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let env = env(&[]);
+        let interp = Interpolation::default();
+        let cwd = path::from_os(dir.path());
+        let call = |src: ConfigSource<'_>, require_file: bool| {
+            let mut warnings = Vec::new();
+            let res = read_config(
+                &ReadConfig {
+                    env: &env,
+                    repo: None,
+                    start_cwd: &cwd,
+                    system_config: None,
+                    source: src,
+                    includes: false,
+                    require_file,
+                    interpolation: &interp,
+                },
+                &mut warnings,
+            );
+            (warnings, res)
+        };
+
+        // Empty explicit path behaves like missing (`--get` succeeds empty, `--list` fails).
+        let (w, res) = call(ConfigSource::File(b""), false);
+        assert!(w.is_empty());
+        assert!(res.unwrap().is_empty());
+        let (w, res) = call(ConfigSource::File(b""), true);
+        assert!(w.is_empty());
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            "unable to read config file '': No such file or directory"
+        );
+
+        // Directory warns in both modes; fails only when `require_file` is true.
+        let (w, res) = call(ConfigSource::File(&cwd), false);
+        assert_eq!(w.len(), 1);
+        assert!(res.unwrap().is_empty());
+        let (w, res) = call(ConfigSource::File(&cwd), true);
+        assert_eq!(w.len(), 1);
+        assert!(
+            res.unwrap_err()
+                .to_string()
+                .starts_with("unable to read config file")
+        );
+
+        // Unreadable file warns in both modes; fails only when `require_file` is true.
+        let file_bytes = path::from_os(&file);
+        if std::fs::File::open(&file).is_err() {
+            let (w, res) = call(ConfigSource::File(&file_bytes), false);
+            assert_eq!(w.len(), 1);
+            assert!(res.unwrap().is_empty());
+            let (w, res) = call(ConfigSource::File(&file_bytes), true);
+            assert_eq!(w.len(), 1);
+            assert!(res.unwrap_err().to_string().contains("Permission denied"));
+        }
     }
 }

@@ -566,6 +566,7 @@ fn safe_settings_with_a_name_cut_at_a_nul() {
             .cloned()
             .map(|entry| Loaded {
                 entry,
+                scope: config::Scope::Command,
                 file: Some(b".gitconfig".to_vec()),
             })
             .collect()

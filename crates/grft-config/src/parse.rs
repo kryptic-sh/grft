@@ -66,6 +66,17 @@ impl<'a> Parser<'a> {
         Self::new(data, Origin::File(path.to_path_buf()), READ_LIMIT)
     }
 
+    /// The entries of a git blob named `name` (`<rev>`), whose contents are
+    /// `data`.
+    pub fn blob(data: &'a [u8], name: &[u8]) -> Self {
+        Self::new(data, Origin::Blob(name.to_vec()), READ_LIMIT)
+    }
+
+    /// The entries of standard input, whose contents are `data`.
+    pub fn stdin(data: &'a [u8]) -> Self {
+        Self::new(data, Origin::Stdin, READ_LIMIT)
+    }
+
     pub(super) fn new(data: &'a [u8], origin: Origin, limit: usize) -> Self {
         Self {
             cursor: Cursor {

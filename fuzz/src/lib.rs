@@ -80,6 +80,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("repository_format", repository_format),
     ("repository_settings", repository_settings),
     ("command_line", command_line),
+    ("color", color),
     ("safe_directory", safe_directory),
     ("wildmatch", wildmatch),
     ("object_tree", object_tree),
@@ -97,6 +98,14 @@ pub const TARGETS: &[(&str, Target)] = &[
 /// How many entries of one input have their lookups checked: each lookup
 /// scans every entry, so checking them all would be quadratic in the input.
 const LOOKUPS_CHECKED: usize = 64;
+
+/// A color configuration string: never panics and produces either an SGR
+/// sequence starting with `\x1b[` and ending with `m`, or empty string.
+pub fn color(data: &[u8]) {
+    if let Ok(sgr) = grft_config::parse_color(data) {
+        assert!(sgr.is_empty() || (sgr.starts_with("\x1b[") && sgr.ends_with('m')));
+    }
+}
 
 /// A config file: any bytes parse or are refused with a line number, the
 /// parser yielding entries and then at most one error, and the whole-file

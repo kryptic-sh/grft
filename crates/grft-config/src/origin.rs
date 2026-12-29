@@ -28,11 +28,12 @@ pub enum Origin {
 impl Origin {
     /// What follows a message to say where the config came from: ` in
     /// file .git/config`, or nothing for an origin with no name.
-    pub(super) const fn phrase(&self) -> Phrase<'_> {
+    pub const fn phrase(&self) -> Phrase<'_> {
         Phrase(self)
     }
 }
 
+/// Display helper for [`Origin::phrase`].
 pub struct Phrase<'a>(&'a Origin);
 
 impl fmt::Display for Phrase<'_> {

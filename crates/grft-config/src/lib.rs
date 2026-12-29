@@ -27,6 +27,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod color;
 pub mod command_line;
 mod file;
 mod key;
@@ -35,6 +36,10 @@ mod parse;
 mod value;
 pub mod wildmatch;
 
+pub use color::{
+    ColorError,
+    parse_color,
+};
 pub use command_line::{
     CommandLineError,
     command_line,
@@ -53,8 +58,12 @@ pub use parse::{
     Parser,
 };
 pub use value::{
+    BoolOrInt,
     NumberReason,
     ValueError,
+    parse_bool,
+    parse_bool_or_int,
+    parse_int,
     parse_uint,
 };
 

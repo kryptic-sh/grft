@@ -243,6 +243,7 @@ fn completions_print_a_script_for_every_shell() {
         assert!(out.stderr.is_empty(), "{shell}");
         let script = String::from_utf8(out.stdout).unwrap();
         assert!(script.contains("cat-file"), "{shell}: {script}");
+        assert!(script.contains("config"), "{shell}: {script}");
         assert!(script.contains("count-objects"), "{shell}: {script}");
         assert!(script.contains("describe"), "{shell}: {script}");
         assert!(script.contains("for-each-ref"), "{shell}: {script}");
@@ -277,6 +278,7 @@ fn man_dir_writes_the_pages_and_says_nothing() {
     assert!(out.stdout.is_empty());
     assert!(out.stderr.is_empty());
     assert!(dir.path().join("grft-cat-file.1").is_file());
+    assert!(dir.path().join("grft-config.1").is_file());
     assert!(dir.path().join("grft-count-objects.1").is_file());
     assert!(dir.path().join("grft-describe.1").is_file());
     assert!(dir.path().join("grft-for-each-ref.1").is_file());

@@ -6,15 +6,17 @@
 //! Implemented: `--version` (and `version`), `--exec-path`, the global
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
 //! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
-//! `count-objects` (`-v`, `-H`), `describe`, `for-each-ref`, `log`, `ls-tree`,
-//! `merge-base`, `name-rev`, `rev-list`, `rev-parse` (repository questions
-//! and full `gitrevisions` resolution), `show`, `show-ref`, `symbolic-ref`
-//! (reading), and `verify-pack` (`-v`, `-s`, `--object-format`).
+//! `config` (`--get`, `--get-all`, `--list`), `count-objects` (`-v`, `-H`),
+//! `describe`, `for-each-ref`, `log`, `ls-tree`, `merge-base`, `name-rev`,
+//! `rev-list`, `rev-parse` (repository questions and full `gitrevisions`
+//! resolution), `show`, `show-ref`, `symbolic-ref` (reading), and
+//! `verify-pack` (`-v`, `-s`, `--object-format`).
 //! Anything else exits 1 with an error saying it is not implemented. Before
 //! any of it, as git does, the system and global config files are read
 //! ([`grft_core::repo::config`]).
 
 mod cat_file;
+mod config;
 mod count_objects;
 mod describe;
 mod for_each_ref;
@@ -58,10 +60,7 @@ use grft_core::odb::{
     OdbError,
 };
 use grft_core::refs::RefStore;
-use grft_core::repo::config::{
-    self,
-    Locations,
-};
+use grft_core::repo::config::Locations;
 use grft_core::repo::{
     self,
     DiscoverError,
@@ -116,6 +115,7 @@ const GLOBAL_OPTIONS: &[(&str, GlobalOption)] = &[
 enum Builtin {
     Version,
     CatFile,
+    Config,
     CountObjects,
     Describe,
     ForEachRef,
@@ -138,6 +138,7 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("--version", Builtin::Version),
     ("-v", Builtin::Version),
     ("cat-file", Builtin::CatFile),
+    ("config", Builtin::Config),
     ("count-objects", Builtin::CountObjects),
     ("describe", Builtin::Describe),
     ("for-each-ref", Builtin::ForEachRef),
@@ -182,6 +183,7 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
             let options = match command {
                 Builtin::Version => Vec::new(),
                 Builtin::CatFile => cat_file::option_names().collect(),
+                Builtin::Config => config::option_names().collect(),
                 Builtin::CountObjects => count_objects::option_names().collect(),
                 Builtin::Describe => describe::option_names().collect(),
                 Builtin::ForEachRef => for_each_ref::option_names().collect(),
@@ -328,6 +330,7 @@ pub fn run(
             0
         }
         Some(Builtin::CatFile) => cat_file::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::Config) => config::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::CountObjects) => count_objects::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::Describe) => describe::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::ForEachRef) => for_each_ref::run(&args[i + 1..], &cx, stdout, stderr),
@@ -408,19 +411,19 @@ fn read_early_config(env: &Environment, stderr: &mut dyn Write) -> Result<Option
                     fatal(stderr, e.to_string())
                 }
             })?
-            .or_else(|| config::PLATFORM_SYSTEM_CONFIG.map(<[u8]>::to_vec))
+            .or_else(|| repo::config::PLATFORM_SYSTEM_CONFIG.map(<[u8]>::to_vec))
     } else {
         None
     };
     let locations =
         Locations::from_env(env, system.as_deref()).map_err(|e| fatal(stderr, e.to_string()))?;
-    let (mut warnings, mut result) = config::read_early(env, &locations, None);
+    let (mut warnings, mut result) = repo::config::read_early(env, &locations, None);
     // An include path starting `%(prefix)/` needs the installed git's
     // prefix: ask for it and read again.
     if matches!(result, Err(DiscoverError::NoRuntimePrefix(_))) {
         let prefix = grft_core::install::runtime_prefix(env, stderr)
             .map_err(|e| fatal(stderr, e.to_string()))?;
-        (warnings, result) = config::read_early(env, &locations, Some(&prefix));
+        (warnings, result) = repo::config::read_early(env, &locations, Some(&prefix));
     }
     let _ = stderr.write_all(&repo::report(&warnings, result.as_ref().err()));
     result.map(|()| system).map_err(|_| FATAL)

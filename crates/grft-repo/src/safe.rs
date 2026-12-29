@@ -185,6 +185,14 @@ pub struct Interpolation {
 }
 
 impl Interpolation {
+    /// Build an [`Interpolation`] from `env` and an optional `runtime_prefix`.
+    pub fn from_env(env: &crate::Environment, runtime_prefix: Option<&[u8]>) -> Self {
+        Self {
+            home: env.var(vars::HOME).map(path::from_path_env),
+            runtime_prefix: runtime_prefix.map(<[u8]>::to_vec),
+        }
+    }
+
     /// `value` with `~/`, `~user/` (or `~`, `~user` alone) and
     /// `%(prefix)/` at its start expanded as git expands a path.
     pub fn expand(&self, value: &[u8]) -> Result<Vec<u8>, DiscoverError> {
@@ -275,6 +283,11 @@ pub fn safe_directory_values<'a>(
         }
     }
     Ok(safe)
+}
+
+/// Whether `value` (relative to `cwd`) names something that exists.
+pub fn path_exists(cwd: &[u8], value: &[u8]) -> bool {
+    exists(cwd, value)
 }
 
 /// Whether `value` (relative to `cwd`) names something that exists.

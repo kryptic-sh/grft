@@ -26,6 +26,7 @@ use grft_config::wildmatch::{
 use grft_config::{
     CommandLineError,
     Entry,
+    Origin,
     Parser,
 };
 
@@ -75,6 +76,14 @@ pub(crate) enum Source {
         name: Vec<u8>,
         file: ConfigFile,
     },
+    /// Standard input (`--file -`).
+    Stdin { scope: Scope, data: Vec<u8> },
+    /// A git blob (`--blob <rev>`).
+    Blob {
+        scope: Scope,
+        name: Vec<u8>,
+        data: Vec<u8>,
+    },
     /// The command line's config, or why it cannot be read.
     CommandLine(Result<Vec<Entry>, CommandLineError>),
 }
@@ -111,6 +120,8 @@ pub(crate) struct IncludeContext {
 #[derive(Clone, Copy)]
 enum From<'a> {
     File { name: &'a [u8], line: usize },
+    Stdin { line: usize },
+    Blob { name: &'a [u8], line: usize },
     CommandLine,
 }
 
@@ -123,15 +134,25 @@ impl From<'_> {
                 path: name.to_vec(),
                 line,
             },
+            Self::Stdin { line } => DiscoverError::IncludeOriginLine {
+                problem,
+                origin: Origin::Stdin,
+                line,
+            },
+            Self::Blob { name, line } => DiscoverError::IncludeOriginLine {
+                problem,
+                origin: Origin::Blob(name.to_vec()),
+                line,
+            },
             Self::CommandLine => DiscoverError::CommandLineInclude(problem),
         }
     }
 
-    /// The name of the including file, for the depth message.
+    /// The name of the including source, for the depth message.
     fn name(self) -> Vec<u8> {
         match self {
-            Self::File { name, .. } => name.to_vec(),
-            Self::CommandLine => Vec::new(),
+            Self::File { name, .. } | Self::Blob { name, .. } => name.to_vec(),
+            Self::Stdin { .. } | Self::CommandLine => Vec::new(),
         }
     }
 }
@@ -165,7 +186,13 @@ trait Visit {
     /// instead of asking whether it holds.
     const READS_EVERY_HASCONFIG: bool;
 
-    fn entry(&mut self, entry: &Entry, from: From<'_>, reach: Reach) -> Result<(), DiscoverError>;
+    fn entry(
+        &mut self,
+        entry: &Entry,
+        scope: Scope,
+        from: From<'_>,
+        reach: Reach,
+    ) -> Result<(), DiscoverError>;
 }
 
 /// The walk that keeps the entries.
@@ -176,12 +203,19 @@ struct Load<'o> {
 impl Visit for Load<'_> {
     const READS_EVERY_HASCONFIG: bool = false;
 
-    fn entry(&mut self, entry: &Entry, from: From<'_>, _: Reach) -> Result<(), DiscoverError> {
+    fn entry(
+        &mut self,
+        entry: &Entry,
+        scope: Scope,
+        from: From<'_>,
+        _: Reach,
+    ) -> Result<(), DiscoverError> {
         self.out.push(Loaded {
             entry: entry.clone(),
+            scope,
             file: match from {
                 From::File { name, .. } => Some(name.to_vec()),
-                From::CommandLine => None,
+                From::Stdin { .. } | From::Blob { .. } | From::CommandLine => None,
             },
         });
         Ok(())
@@ -198,7 +232,13 @@ struct FindUrls {
 impl Visit for FindUrls {
     const READS_EVERY_HASCONFIG: bool = true;
 
-    fn entry(&mut self, entry: &Entry, _: From<'_>, reach: Reach) -> Result<(), DiscoverError> {
+    fn entry(
+        &mut self,
+        entry: &Entry,
+        _: Scope,
+        _: From<'_>,
+        reach: Reach,
+    ) -> Result<(), DiscoverError> {
         if !is_remote_url(entry) {
             return Ok(());
         }
@@ -255,14 +295,38 @@ impl<'a, V: Visit> Walk<'a, V> {
                         }
                         ConfigFile::Data(data) => data,
                     };
-                    self.file(name, data, 0, Reach::Direct, warnings)?;
+                    self.file(name, data, *scope, 0, Reach::Direct, warnings)?;
+                }
+                Source::Stdin { scope, data } => {
+                    for entry in Parser::stdin(data) {
+                        let entry = entry?;
+                        let from = From::Stdin { line: entry.line() };
+                        self.entry(&entry, *scope, from, 0, Reach::Direct, warnings)?;
+                    }
+                }
+                Source::Blob { scope, name, data } => {
+                    for entry in Parser::blob(data, name) {
+                        let entry = entry?;
+                        let from = From::Blob {
+                            name,
+                            line: entry.line(),
+                        };
+                        self.entry(&entry, *scope, from, 0, Reach::Direct, warnings)?;
+                    }
                 }
                 Source::CommandLine(entries) => {
                     let entries = entries
                         .as_ref()
                         .map_err(|e| DiscoverError::CommandLine(e.clone()))?;
                     for entry in entries {
-                        self.entry(entry, From::CommandLine, 0, Reach::Direct, warnings)?;
+                        self.entry(
+                            entry,
+                            Scope::Command,
+                            From::CommandLine,
+                            0,
+                            Reach::Direct,
+                            warnings,
+                        )?;
                     }
                 }
             }
@@ -275,6 +339,7 @@ impl<'a, V: Visit> Walk<'a, V> {
         &mut self,
         name: &[u8],
         data: &[u8],
+        scope: Scope,
         depth: usize,
         reach: Reach,
         warnings: &mut Vec<Warning>,
@@ -289,7 +354,7 @@ impl<'a, V: Visit> Walk<'a, V> {
                 name,
                 line: entry.line(),
             };
-            self.entry(&entry, from, depth, reach, warnings)?;
+            self.entry(&entry, scope, from, depth, reach, warnings)?;
         }
         Ok(())
     }
@@ -297,17 +362,18 @@ impl<'a, V: Visit> Walk<'a, V> {
     fn entry(
         &mut self,
         entry: &Entry,
+        scope: Scope,
         from: From<'_>,
         depth: usize,
         reach: Reach,
         warnings: &mut Vec<Warning>,
     ) -> Result<(), DiscoverError> {
-        self.visit.entry(entry, from, reach)?;
+        self.visit.entry(entry, scope, from, reach)?;
         if !self.cx.follow {
             return Ok(());
         }
         if let Some((target, reach)) = self.include_of(entry, from, reach, warnings)? {
-            self.include(&target, from, depth + 1, reach, warnings)?;
+            self.include(&target, scope, from, depth + 1, reach, warnings)?;
         }
         Ok(())
     }
@@ -354,7 +420,9 @@ impl<'a, V: Visit> Walk<'a, V> {
         } else {
             match from {
                 From::File { name, .. } => [dir_of(name), &expanded].concat(),
-                From::CommandLine => return Err(from.refusal(Some(IncludeProblem::Relative))),
+                From::Stdin { .. } | From::Blob { .. } | From::CommandLine => {
+                    return Err(from.refusal(Some(IncludeProblem::Relative)));
+                }
             }
         };
         let reach = if V::READS_EVERY_HASCONFIG && conditional.is_some() {
@@ -368,6 +436,7 @@ impl<'a, V: Visit> Walk<'a, V> {
     fn include(
         &mut self,
         target: &[u8],
+        scope: Scope,
         from: From<'_>,
         depth: usize,
         reach: Reach,
@@ -401,7 +470,7 @@ impl<'a, V: Visit> Walk<'a, V> {
                 warnings.extend(ConfigFile::Directory.warning(target));
                 Err(from.refusal(None))
             }
-            ConfigFile::Data(data) => self.file(target, &data, depth, reach, warnings),
+            ConfigFile::Data(data) => self.file(target, &data, scope, depth, reach, warnings),
         }
     }
 

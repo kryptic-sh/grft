@@ -169,6 +169,7 @@ fn command() -> Command {
         )
         .subcommand(Command::new("version").about("Print the version"))
         .subcommand(cat_file())
+        .subcommand(config())
         .subcommand(count_objects())
         .subcommand(describe())
         .subcommand(for_each_ref())
@@ -599,6 +600,51 @@ fn cat_file() -> Command {
         .arg(short_flag("p", 'p', "Pretty-print <object> content"))
         .arg(short_flag("t", 't', "Show object type"))
         .arg(short_flag("s", 's', "Show object size"))
+}
+
+fn config() -> Command {
+    Command::new("config")
+        .about("Get and set repository or global options")
+        .arg(flag("global", "Use global config file"))
+        .arg(flag("system", "Use system config file"))
+        .arg(flag("local", "Use repository config file"))
+        .arg(flag("worktree", "Use per-worktree config file"))
+        .arg(
+            value("file", "file", "Use given config file")
+                .short('f')
+                .long("file"),
+        )
+        .arg(value("blob", "blob-id", "Read config from given blob object").long("blob"))
+        .arg(flag("get", "Get value: name [<value-pattern>]"))
+        .arg(flag("get-all", "Get all values: key [<value-pattern>]"))
+        .arg(short_flag("list", 'l', "List all").long("list"))
+        .arg(short_flag("null", 'z', "Terminate values with NUL byte").long("null"))
+        .arg(flag("name-only", "Show variable names only"))
+        .arg(flag("show-origin", "Show origin of config"))
+        .arg(flag("show-scope", "Show scope of config"))
+        .arg(
+            value("type", "type", "Value is given this type")
+                .short('t')
+                .long("type"),
+        )
+        .arg(flag("no-type", "Clear the configured value type"))
+        .arg(flag("bool", "Value is \"true\" or \"false\""))
+        .arg(flag("int", "Value is decimal number"))
+        .arg(flag("bool-or-int", "Value is --bool or --int"))
+        .arg(flag("path", "Value is a path (file or directory name)"))
+        .arg(
+            value(
+                "default",
+                "value",
+                "With --get, use default value when missing",
+            )
+            .long("default"),
+        )
+        .arg(flag("includes", "Respect include directives on lookup"))
+        .arg(flag(
+            "no-includes",
+            "Do not respect include directives on lookup",
+        ))
 }
 
 fn short_flag(id: &'static str, short: char, help: &'static str) -> Arg {

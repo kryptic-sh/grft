@@ -6,9 +6,11 @@ use std::sync::Arc;
 
 use crate::key::parse_key;
 use crate::value::{
+    BoolOrInt,
     NumberReason,
     ValueError,
     parse_bool,
+    parse_bool_or_int,
     parse_int,
 };
 use crate::{
@@ -83,6 +85,12 @@ impl ConfigFile {
     /// [`get_bool`](Self::get_bool).
     pub fn get_int64(&self, key: &[u8]) -> Result<Option<i64>, ValueError> {
         self.get(key).map(Entry::int64).transpose()
+    }
+
+    /// `key`'s last value as a [`BoolOrInt`] ([`Entry::bool_or_int`]), read
+    /// as in [`get_bool`](Self::get_bool).
+    pub fn get_bool_or_int(&self, key: &[u8]) -> Result<Option<BoolOrInt>, ValueError> {
+        self.get(key).map(Entry::bool_or_int).transpose()
     }
 }
 
@@ -211,6 +219,12 @@ impl Entry {
             .ok_or(NumberReason::InvalidUnit)
             .and_then(parse_int)
             .map_err(|reason| self.number_error(reason))
+    }
+
+    /// The value as git reads `--type=bool-or-int`: boolean keywords (or
+    /// no `=`, or empty) give [`BoolOrInt::Bool`], else a 32-bit integer.
+    pub fn bool_or_int(&self) -> Result<BoolOrInt, ValueError> {
+        parse_bool_or_int(self.value()).map_err(|reason| self.number_error(reason))
     }
 
     fn number_error(&self, reason: NumberReason) -> ValueError {

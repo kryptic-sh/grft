@@ -68,6 +68,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "color"
+path = "fuzz_targets/color.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "safe_directory"
 path = "fuzz_targets/safe_directory.rs"
 test = false
