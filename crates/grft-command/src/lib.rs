@@ -622,8 +622,8 @@ pub(crate) fn ref_store(repo: &Repository) -> Result<RefStore, String> {
 }
 
 /// Opens the repository's object database (respecting `GIT_OBJECT_DIRECTORY`,
-/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `core.multiPackIndex`, and
-/// `core.commitGraph`).
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SHALLOW_FILE`,
+/// `core.multiPackIndex`, and `core.commitGraph`).
 pub(crate) fn open_odb(repo: &Repository, env: &Environment) -> Result<Odb, String> {
     let dir = objects_dir(repo, env)?;
     let mut alt_dirs = Vec::new();
@@ -649,7 +649,8 @@ pub(crate) fn open_odb(repo: &Repository, env: &Environment) -> Result<Odb, Stri
     Ok(Odb::open(dir.fs_path, repo.object_format())
         .with_alternate_dirs(alt_dirs)
         .with_multi_pack_index(repo.multi_pack_index())
-        .with_commit_graph(repo.commit_graph()))
+        .with_commit_graph(repo.commit_graph())
+        .with_shallow_file(repo.shallow_file()))
 }
 
 /// Peels an annotated tag chain starting at `oid`, returning `Some(target)` if

@@ -246,6 +246,11 @@ fn resolve_all_items<'a>(
         }
     }
 
+    // git reads the shallow file once the arguments resolve, whatever they
+    // name.
+    odb.check_history()
+        .map_err(|err| fatal_bytes(stderr, err.to_string().as_bytes()))?;
+
     let mut items = Vec::with_capacity(target_oids.len());
     for (arg, oid) in target_oids {
         items.push(resolve_object_tree(
@@ -293,7 +298,8 @@ fn resolve_object_tree<'a>(
             })
         }
         ObjectType::Commit => {
-            let commit = Commit::parse(odb.format(), &obj.data)
+            let commit = odb
+                .parse_commit(&oid, &obj.data)
                 .map_err(|err| fatal_bytes(stderr, err.to_string().as_bytes()))?;
             if !no_patch
                 && commit_needs_diff(odb, &commit).map_err(|m| fatal_bytes(stderr, m.as_bytes()))?
@@ -333,7 +339,9 @@ fn commit_needs_diff(odb: &Odb, commit: &Commit<'_>) -> Result<bool, String> {
                 pobj.kind
             ));
         }
-        let parent = Commit::parse(odb.format(), &pobj.data).map_err(|e| e.to_string())?;
+        let parent = odb
+            .parse_commit(&parent_oid, &pobj.data)
+            .map_err(|e| e.to_string())?;
         Ok(commit.tree != parent.tree)
     } else {
         let tobj = odb.read_object(&commit.tree).map_err(|e| e.to_string())?;
@@ -419,7 +427,7 @@ fn render_item(
             if *prev_was_non_blob && format.pretty.uses_blank_separator() {
                 let _ = stdout.write_all(b"\n");
             }
-            let commit = Commit::parse(odb.format(), raw).map_err(|e| unreadable(&e))?;
+            let (commit, written) = odb.parse_commit_with_written(oid, raw)?;
             buf.clear();
             let empty_decs: &[Decoration] = &[];
             let decs = decorations.get(oid).map_or(empty_decs, Vec::as_slice);
@@ -433,6 +441,7 @@ fn render_item(
                     decorations: decs,
                     source: Some(source),
                     left: false,
+                    written_parents: written.as_deref(),
                 },
                 format,
                 buf,

@@ -6,10 +6,7 @@ use std::ffi::OsString;
 use std::io::Write;
 
 use grft_core::hash::ObjectId;
-use grft_core::object::{
-    Commit,
-    ObjectType,
-};
+use grft_core::object::ObjectType;
 use grft_core::revision::walk_commits_marked;
 
 use crate::pretty::{
@@ -243,6 +240,14 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         }
     };
 
+    // git reads the shallow file once the arguments resolve, if they name
+    // anything.
+    if tips.reads_shallow_file(opts.walk.walk.order)
+        && let Err(err) = odb.check_history()
+    {
+        return fatal_bytes(stderr, err.to_string().as_bytes());
+    }
+
     let walked = walk_commits_marked(&odb, &tips.walk_tips(), &opts.walk.walk);
     let (commits, marks) = match walked {
         Ok(walked) => walked,
@@ -254,15 +259,15 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     opts.format.abbrev_len = opts.walk.abbrev_len;
     opts.format.parents = opts.walk.parents;
 
-    let decorations: HashMap<ObjectId, Vec<Decoration>> = if opts.format.pretty.needs_decorations()
-    {
-        match load_decorations(&store, &odb) {
-            Ok(map) => map,
-            Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
-        }
-    } else {
-        HashMap::new()
-    };
+    let decorations: HashMap<ObjectId, Vec<Decoration>> =
+        if opts.format.pretty.needs_decorations() && !commits.is_empty() {
+            match load_decorations(&store, &odb) {
+                Ok(map) => map,
+                Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
+            }
+        } else {
+            HashMap::new()
+        };
 
     let repo_abbrev = repo.abbrev();
     let empty_decs: &[Decoration] = &[];
@@ -279,8 +284,8 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
                 format!("object {} is a {}, not a commit", walk_commit.oid, obj.kind).as_bytes(),
             );
         }
-        let commit = match Commit::parse(odb.format(), &obj.data) {
-            Ok(commit) => commit,
+        let (commit, written) = match odb.parse_commit_with_written(&walk_commit.oid, &obj.data) {
+            Ok(parsed) => parsed,
             Err(err) => return fatal_bytes(stderr, err.to_string().as_bytes()),
         };
 
@@ -306,6 +311,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
                 decorations: decs,
                 source,
                 left: mark.is_some_and(|mark| mark.left),
+                written_parents: written.as_deref(),
             },
             &opts.format,
             &mut buf,

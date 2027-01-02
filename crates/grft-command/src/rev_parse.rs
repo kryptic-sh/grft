@@ -10,7 +10,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 
-use grft_core::odb::Odb;
+use grft_core::odb::{
+    Odb,
+    OdbError,
+};
 use grft_core::refs::RefStore;
 use grft_core::repo::path;
 use grft_core::repo::{
@@ -598,6 +601,10 @@ fn report_rev_error(
     stderr: &mut dyn Write,
 ) -> u8 {
     match err {
+        // git dies on the file wherever it meets it, `--quiet` or not.
+        RevisionError::Odb(OdbError::Shallow(err)) => {
+            fatal_bytes(stderr, err.to_string().as_bytes())
+        }
         RevisionError::PathOutsideWorktree(raw_path) => {
             if verify && quiet {
                 return 1;

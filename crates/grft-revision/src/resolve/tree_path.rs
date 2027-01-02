@@ -16,7 +16,7 @@ pub(super) fn resolve_tree_path(
     cwd_prefix: Option<&[u8]>,
     path: &[u8],
 ) -> Result<(ObjectId, ObjectType), RevisionError> {
-    let mut tree_oid = peel_to_tree_oid(odb, start)?;
+    let (mut tree_oid, _) = peel_to_tree_oid(odb, start)?;
     if path.is_empty() {
         return Ok((tree_oid, ObjectType::Tree));
     }

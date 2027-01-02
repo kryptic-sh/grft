@@ -5,7 +5,6 @@ use std::io::Write;
 
 use grft_core::hash::ObjectId;
 use grft_core::object::{
-    Commit,
     ObjectType,
     Tag,
 };
@@ -102,6 +101,9 @@ pub fn report_single_object_error(
     stderr: &mut dyn Write,
 ) -> u8 {
     match err {
+        RevisionError::Odb(OdbError::Shallow(err)) => {
+            fatal_bytes(stderr, err.to_string().as_bytes())
+        }
         RevisionError::AmbiguousObjectId { prefix, candidates } => {
             report_ambiguous_oid(odb, repo, prefix, candidates, stderr);
             fatal_bytes(stderr, &[b"Not a valid object name ", arg].concat())
@@ -179,7 +181,7 @@ fn describe_candidate(odb: &Odb, oid: ObjectId, abbrev: Option<usize>) -> (u8, O
         }
         ObjectType::Commit => {
             let mut line = format!("{short_hex} commit").into_bytes();
-            if let Ok(commit) = Commit::parse(odb.format(), &obj.data) {
+            if let Ok(commit) = odb.parse_commit(&oid, &obj.data) {
                 let ymd = format_ymd(commit.author.timestamp, commit.author.tz_offset);
                 let subject = first_line(commit.message);
                 line.extend_from_slice(format!(" {ymd} - ").as_bytes());

@@ -187,11 +187,11 @@ comparing with the old function, plus the unit tests and the oracle.
 
 1. `discover.rs`: `options.rs` (about 240 lines: `Options`, `BadBoolean`,
    `vars`, `env_bool`), `error.rs` (230: `Warning`, `DiscoverError`, `report`,
-   `report_line`), `repository.rs` (190: `Repository`, `ShallowError`),
-   `work_tree.rs` (100: `Tree`, `Choice`, `choose_work_tree`, `enter_setting`,
-   `where_git_runs`), `head.rs` (60: `head_branch`; the refs crate takes it
-   later). Must keep every `grft_repo::` path. About 353 lines stay. Then cut
-   `set_up` into three steps; warnings must keep their order.
+   `report_line`), `repository.rs` (170: `Repository`), `work_tree.rs` (100:
+   `Tree`, `Choice`, `choose_work_tree`, `enter_setting`, `where_git_runs`),
+   `head.rs` (60: `head_branch`; the refs crate takes it later). Must keep every
+   `grft_repo::` path. About 353 lines stay. Then cut `set_up` into three steps;
+   warnings must keep their order.
 2. `settings.rs`: `ConfigFile` and `CONFIG_READ_MAX` to `config.rs` (70), then
    `settings/error.rs` (140) and `settings/check.rs` (450: `Kind`, the key
    tables, `check`, `fsync_warnings`, `size`). Must keep
@@ -348,8 +348,8 @@ workflow YAML itself, and, at a tag, the publish jobs.
   layouts before executing slices that touch `grft-command`, `grft-refs`, or
   `grft-config`.
 - **Behaviour fixes in the backlog** stay apart.
-  [Byte-exact error messages](../backlog/config-error-bytes.md) change
-  the error types: after slice 21.
+  [Byte-exact error messages](../backlog/config-error-bytes.md) change the error
+  types: after slice 21.
 - The [write path](write-path.md) and the [later phases](later-phases.md) start
   later.
 

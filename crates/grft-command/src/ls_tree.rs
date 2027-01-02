@@ -6,7 +6,6 @@ use std::io::Write;
 
 use grft_core::hash::ObjectId;
 use grft_core::object::{
-    Commit,
     EntryMode,
     ObjectType,
     Tag,
@@ -237,7 +236,8 @@ fn peel_to_tree(
         match obj.kind {
             ObjectType::Tree => return Ok(current),
             ObjectType::Commit => {
-                let commit = Commit::parse(repo.object_format(), &obj.data)
+                let commit = odb
+                    .parse_commit(&current, &obj.data)
                     .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
                 return Ok(commit.tree);
             }

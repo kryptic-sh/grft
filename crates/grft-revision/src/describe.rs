@@ -13,7 +13,6 @@ use grft_config::wildmatch::{
 };
 use grft_hash::ObjectId;
 use grft_object::{
-    Commit,
     ObjectType,
     Tag,
 };
@@ -24,6 +23,7 @@ use grft_refs::{
 };
 
 use crate::RevisionError;
+use crate::commit::commit_links;
 use crate::resolve::peel_tags_to_non_tag;
 
 /// Default number of candidate tags considered by [`describe_commit`].
@@ -315,7 +315,10 @@ fn collect_candidates(
                     continue;
                 }
                 let priority = u8::from(is_tag);
-                let date = Commit::parse(odb.format(), &obj.data)?.committer.timestamp;
+                let date = odb
+                    .parse_commit(&target_oid, &obj.data)?
+                    .committer
+                    .timestamp;
                 (target_oid, priority, date)
             } else {
                 continue;
@@ -383,18 +386,7 @@ fn classify_ref(
 }
 
 fn commit_committer_ts(odb: &Odb, oid: ObjectId) -> Result<i64, RevisionError> {
-    if let Some(cg) = odb.commit_graph_entry(&oid) {
-        return Ok(cg.commit_time);
-    }
-    let obj = odb.read_object(&oid)?;
-    if obj.kind != ObjectType::Commit {
-        return Err(RevisionError::InvalidObjectType {
-            oid,
-            expected: "commit",
-            actual: obj.kind,
-        });
-    }
-    Ok(Commit::parse(odb.format(), &obj.data)?.committer.timestamp)
+    Ok(commit_links(odb, oid)?.commit_time)
 }
 
 #[derive(Clone, Default)]
@@ -478,15 +470,7 @@ fn find_best_ancestor_match<'a>(
             continue;
         }
 
-        let parents = if let Some(cg) = odb.commit_graph_entry(&item.oid) {
-            cg.parents
-        } else {
-            let obj = odb.read_object(&item.oid)?;
-            if obj.kind != ObjectType::Commit {
-                continue;
-            }
-            Commit::parse(odb.format(), &obj.data)?.parents
-        };
+        let parents = commit_links(odb, item.oid)?.parents;
         let limit = if first_parent {
             parents.len().min(1)
         } else {

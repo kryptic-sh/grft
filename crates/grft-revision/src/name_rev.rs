@@ -13,7 +13,6 @@ use grft_config::wildmatch::{
 };
 use grft_hash::ObjectId;
 use grft_object::{
-    Commit,
     ObjectType,
     Tag,
 };
@@ -24,6 +23,7 @@ use grft_refs::{
 };
 
 use crate::RevisionError;
+use crate::commit::commit_links;
 use crate::resolve::peel_tags_to_non_tag;
 
 /// Penalty added to traversal distance when following a merge parent (`^2+`),
@@ -200,7 +200,7 @@ fn build_name_map_parts(
                 };
                 (peeled, true, date)
             } else if obj.kind == ObjectType::Commit {
-                let commit = Commit::parse(odb.format(), &obj.data)?;
+                let commit = odb.parse_commit(&target_oid, &obj.data)?;
                 (target_oid, false, commit.committer.timestamp)
             } else {
                 continue;
@@ -461,19 +461,8 @@ fn read_commit_parents_and_ts(
     odb: &Odb,
     oid: ObjectId,
 ) -> Result<(Vec<ObjectId>, i64), RevisionError> {
-    if let Some(cg) = odb.commit_graph_entry(&oid) {
-        return Ok((cg.parents, cg.commit_time));
-    }
-    let obj = odb.read_object(&oid)?;
-    if obj.kind != ObjectType::Commit {
-        return Err(RevisionError::InvalidObjectType {
-            oid,
-            expected: "commit",
-            actual: obj.kind,
-        });
-    }
-    let commit = Commit::parse(odb.format(), &obj.data)?;
-    Ok((commit.parents, commit.committer.timestamp))
+    let commit = commit_links(odb, oid)?;
+    Ok((commit.parents, commit.commit_time))
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 mod format;
 mod hasher;
 mod oid;
+mod shallow;
 mod short_id;
 
 pub use format::ObjectFormat;
@@ -18,6 +19,13 @@ pub use hasher::{
 pub use oid::{
     ObjectId,
     ObjectIdError,
+};
+pub use shallow::{
+    SHALLOW_FILE_MAX_BYTES,
+    SHALLOW_PIECE_MAX,
+    ShallowError,
+    parse_shallow,
+    read_shallow_file,
 };
 pub use short_id::{
     MIN_SHORT_ID_LEN,
