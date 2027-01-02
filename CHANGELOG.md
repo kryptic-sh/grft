@@ -65,6 +65,11 @@ read.
   `--worktree`, `-f`, `--blob`), includes, `--type` (`bool`, `int`,
   `bool-or-int`, `path`, `color`), `--default`, `-z`, `--name-only`,
   `--show-origin` and `--show-scope`. Writing and value patterns are refused.
+- The history commands stop at the edge of a shallow clone: a commit the shallow
+  file (`GIT_SHALLOW_FILE`, else `<common dir>/shallow`) lists has no parents,
+  whether or not they are there, and no commit-graph is read. A malformed file
+  is refused with git's message. `%d`, `%D` and `%(decorate)` mark a listed
+  commit `grafted`.
 - `grft rev-parse` resolves revisions and ranges, such as `HEAD~2`, `v1^{tree}`,
   `HEAD:path`, `@{-1}`, `:/text`, abbreviated object IDs and `a...b`, and takes
   `--verify`, `-q`, `--short`, `--symbolic`, `--symbolic-full-name` and
@@ -92,14 +97,20 @@ read.
   for `core.quotePath`, `core.abbrev`, `core.commitGraph` and
   `core.multiPackIndex`; `safe::Interpolation::from_env` and
   `safe::path_exists`.
-- `grft-hash`: `ShortId`, an abbreviated object ID, and `std::io::Write` for
-  `Hasher`.
+- `grft-hash`: `ShortId`, an abbreviated object ID, `std::io::Write` for
+  `Hasher`, and `parse_shallow` and `read_shallow_file` for the shallow file.
+- `grft-odb`: `Odb::with_shallow_file`, and `Odb::parse_commit`,
+  `parse_commit_with_written`, `history_parents`, `shallow_commits` and
+  `check_history`, which give a commit the parents history sees.
+  `Repository::shallow_file` in `grft-repo` names the file.
 
 ### Changed
 
 - **Breaking:** `grft_config::wildmatch::Flags` has a new `pathname` field, so a
   `Flags { casefold }` literal no longer compiles. Add `..Flags::default()`,
   which matches paths as before.
+- **Breaking:** `grft_repo::ShallowError` is an enum, with `BadLine` for the
+  line it held and `TooLarge` for a file over `SHALLOW_FILE_MAX_BYTES`.
 - The "not implemented" message names the command or option that was refused,
   instead of saying that no git commands are implemented.
 - The shell completions and man pages cover the new commands, and `--man-dir`

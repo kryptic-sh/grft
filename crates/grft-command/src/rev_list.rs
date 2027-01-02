@@ -5,10 +5,7 @@ use std::ffi::OsString;
 use std::io::Write;
 
 use grft_core::hash::ObjectId;
-use grft_core::object::{
-    Commit,
-    ObjectType,
-};
+use grft_core::object::ObjectType;
 use grft_core::odb::Odb;
 use grft_core::revision::walk_commits_marked;
 
@@ -180,6 +177,14 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         Err(code) => return code,
     };
 
+    // git reads the shallow file once the arguments resolve, if they name
+    // anything.
+    if tips.reads_shallow_file(opts.walk.walk.order)
+        && let Err(err) = odb.check_history()
+    {
+        return fatal_bytes(stderr, err.to_string().as_bytes());
+    }
+
     let walked = walk_commits_marked(&odb, &tips.walk_tips(), &opts.walk.walk);
     let commits = match walked {
         Ok((commits, _)) => commits,
@@ -231,7 +236,9 @@ fn read_commit_subject(odb: &Odb, oid: ObjectId) -> Result<Vec<u8>, String> {
     if obj.kind != ObjectType::Commit {
         return Err(format!("object {oid} is a {}, not a commit", obj.kind));
     }
-    let commit = Commit::parse(odb.format(), &obj.data).map_err(|e| e.to_string())?;
+    let commit = odb
+        .parse_commit(&oid, &obj.data)
+        .map_err(|e| e.to_string())?;
     Ok(commit_subject(commit.message))
 }
 

@@ -9,7 +9,10 @@ use grft_core::config::wildmatch::{
     wildmatch,
 };
 use grft_core::hash::ObjectId;
-use grft_core::odb::Odb;
+use grft_core::odb::{
+    Odb,
+    OdbError,
+};
 use grft_core::refs::{
     RefStore,
     RefTarget,
@@ -299,6 +302,13 @@ impl Tips {
             .collect()
     }
 
+    /// Whether git reads the shallow file before it walks these: where they
+    /// name anything, a commit or not, and to sort topologically even where
+    /// they do not.
+    pub fn reads_shallow_file(&self, order: WalkOrder) -> bool {
+        !self.named.is_empty() || order != WalkOrder::Default
+    }
+
     fn push(&mut self, oid: ObjectId, excluded: bool, name: &[u8], left: bool) {
         self.named.push(NamedTip {
             oid,
@@ -444,6 +454,9 @@ pub fn report_rev_error(
     stderr: &mut dyn Write,
 ) -> u8 {
     match err {
+        RevisionError::Odb(OdbError::Shallow(err)) => {
+            fatal_bytes(stderr, err.to_string().as_bytes())
+        }
         RevisionError::PathOutsideWorktree(raw_path) => {
             let msg = format_path_outside_worktree(repo, raw_path);
             fatal_bytes(stderr, &msg)

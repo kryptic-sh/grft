@@ -20,6 +20,9 @@ Probed against git 2.56.1; each needs a corpus case with its fix.
   (`Timestamp before Unix epoch`), and grft prints it; git shows 1970 from
   timestamp 67768036191676800 on, where grft prints the year up to 2^63 and
   refuses the commit from there.
+- **A tag before a user format:** `show -s --format=%h <tag>` ends the tag's
+  message and starts the commit on one line in git; grft puts a line break
+  between them.
 - **`--ancestry-path` with nothing excluded** is fatal in git
   (`--ancestry-path given but there are no bottom commits`); grft lists commits.
   With `a...b` and other tips together it can list more than git, and without

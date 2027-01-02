@@ -18,10 +18,12 @@ use std::ffi::{
 use std::fs;
 use std::io::{
     self,
-    BufRead,
     Read,
 };
-use std::path::Path;
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use grft_config::{
     CommandLineError,
@@ -31,7 +33,11 @@ use grft_config::{
     Parser,
     ValueError,
 };
-use grft_hash::ObjectFormat;
+use grft_hash::{
+    ObjectFormat,
+    ShallowError,
+    read_shallow_file,
+};
 
 use crate::config::{
     self,
@@ -689,47 +695,27 @@ impl Repository {
         Ok(path::dir_inside_of(&self.cwd, &real).is_some())
     }
 
-    /// Whether the repository is shallow: its shallow file
-    /// (`GIT_SHALLOW_FILE`, else `<common dir>/shallow`) can be opened.
-    /// Each line must start with an object ID, or git refuses the file.
-    /// git reads it in pieces of at most [`SHALLOW_PIECE_MAX`] bytes, each
-    /// ending at a newline if one comes first, so a longer line is several
-    /// pieces and each must start with an ID.
-    pub fn is_shallow(&self) -> Result<bool, ShallowError> {
+    /// The shallow file, `GIT_SHALLOW_FILE` or else
+    /// `<common dir>/shallow`, whether or not it exists. `None` where the
+    /// variable is empty or names no path of the OS.
+    pub fn shallow_file(&self) -> Option<PathBuf> {
         let file = match &self.shallow_file {
-            Some(file) if file.is_empty() => return Ok(false),
+            Some(file) if file.is_empty() => return None,
             Some(file) => file.clone(),
             None => [&self.common_dir[..], b"/shallow"].concat(),
         };
-        let Ok(os) = path::os_path(&self.cwd, &file) else {
+        path::os_path(&self.cwd, &file).ok()
+    }
+
+    /// Whether the repository is shallow: its
+    /// [shallow file](Self::shallow_file) can be opened. Each line must start
+    /// with an object ID, or git refuses the file
+    /// ([`grft_hash::parse_shallow`]).
+    pub fn is_shallow(&self) -> Result<bool, ShallowError> {
+        let Some(file) = self.shallow_file() else {
             return Ok(false);
         };
-        // A directory is no shallow file to git, which cannot open one.
-        let Ok(file) = fs::File::open(os) else {
-            return Ok(false);
-        };
-        if file.metadata().is_ok_and(|meta| meta.is_dir()) {
-            return Ok(false);
-        }
-        let hex_len = self.object_format().hex_len();
-        let mut reader = io::BufReader::new(file);
-        let mut piece = Vec::new();
-        loop {
-            piece.clear();
-            let read = (&mut reader)
-                .take(SHALLOW_PIECE_MAX)
-                .read_until(b'\n', &mut piece);
-            match read {
-                Ok(0) | Err(_) => return Ok(true),
-                Ok(_) => {}
-            }
-            let id = piece.get(..hex_len);
-            if !id.is_some_and(|id| id.iter().all(u8::is_ascii_hexdigit)) {
-                // git prints the piece as a C string.
-                let shown = piece.split(|&b| b == 0).next().unwrap_or_default();
-                return Err(ShallowError(shown.to_vec()));
-            }
-        }
+        read_shallow_file(self.object_format(), &file).map(|ids| ids.is_some())
     }
 
     /// The repository context used when evaluating `includeIf` conditions.
@@ -748,19 +734,6 @@ impl Repository {
         }
     }
 }
-
-/// The longest piece of the shallow file git reads at once: its line
-/// buffer's size, less the NUL. `git rev-parse --is-shallow-repository`
-/// refuses a shallow file whose line is an ID and 1000 more letters `z`,
-/// and takes one with 900.
-pub const SHALLOW_PIECE_MAX: u64 = 1023;
-
-/// A shallow file line that does not start with an object ID. `Display`
-/// is git's message, the line with its newline.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("bad shallow line: {}", path::display(.0))]
-#[non_exhaustive]
-pub struct ShallowError(pub Vec<u8>);
 
 /// What setting up a repository gave: what git warned about on the way,
 /// in order, and the repository or why there is none. git prints the
@@ -1863,18 +1836,21 @@ mod tests {
         // git 2.56.1: an ID and 982 letters is one piece, newline and
         // all; with 983 the newline is a piece of its own, and refused.
         assert!(check(&line(982)).unwrap());
-        assert_eq!(check(&line(983)).unwrap_err(), ShallowError(b"\n".to_vec()));
+        assert_eq!(
+            check(&line(983)).unwrap_err(),
+            ShallowError::BadLine(b"\n".to_vec())
+        );
         assert_eq!(
             check(&line(984)).unwrap_err(),
-            ShallowError(b"z\n".to_vec())
+            ShallowError::BadLine(b"z\n".to_vec())
         );
         assert_eq!(
             check(&line(1000)).unwrap_err(),
-            ShallowError(format!("{}\n", "z".repeat(17)).into_bytes())
+            ShallowError::BadLine(format!("{}\n", "z".repeat(17)).into_bytes())
         );
         assert_eq!(
             check(format!("{id}\nxyz\0abc\n").as_bytes()).unwrap_err(),
-            ShallowError(b"xyz".to_vec())
+            ShallowError::BadLine(b"xyz".to_vec())
         );
         fs::remove_file(&shallow).unwrap();
         fs::create_dir(&shallow).unwrap();

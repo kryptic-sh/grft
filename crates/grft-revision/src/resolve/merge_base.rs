@@ -8,14 +8,11 @@ use std::collections::{
 };
 
 use grft_hash::ObjectId;
-use grft_object::{
-    Commit,
-    ObjectType,
-};
 use grft_odb::Odb;
 
 use super::peel_to_commit_oid;
 use crate::RevisionError;
+use crate::commit::commit_links;
 
 type CommitCache = HashMap<ObjectId, (i64, Vec<ObjectId>)>;
 
@@ -289,20 +286,8 @@ fn commit_meta<'a>(
     cache: &'a mut CommitCache,
 ) -> Result<&'a (i64, Vec<ObjectId>), RevisionError> {
     if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(oid) {
-        if let Some(cg) = odb.commit_graph_entry(&oid) {
-            entry.insert((cg.commit_time, cg.parents));
-        } else {
-            let obj = odb.read_object(&oid)?;
-            if obj.kind != ObjectType::Commit {
-                return Err(RevisionError::InvalidObjectType {
-                    oid,
-                    expected: "commit",
-                    actual: obj.kind,
-                });
-            }
-            let commit = Commit::parse(odb.format(), &obj.data)?;
-            entry.insert((commit.committer.timestamp, commit.parents));
-        }
+        let commit = commit_links(odb, oid)?;
+        entry.insert((commit.commit_time, commit.parents));
     }
     Ok(cache.get(&oid).expect("inserted above"))
 }

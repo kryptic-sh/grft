@@ -1,1 +1,8 @@
 avoid-breaking-exported-api = false
+
+# A commit's parents are history's, not always those its content names (the
+# shallow file cuts them), so readers parse through the object database.
+[[disallowed-methods]]
+path = "grft_object::Commit::parse"
+reason = "read commits through Odb::parse_commit, which gives them history's parents"
+allow-invalid = true

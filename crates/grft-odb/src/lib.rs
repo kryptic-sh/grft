@@ -35,8 +35,10 @@ use grft_hash::{
     HashError,
     ObjectFormat,
     ObjectId,
+    ShallowError,
 };
 use grft_object::{
+    CommitError,
     ObjectType,
     ObjectTypeError,
 };
@@ -280,6 +282,14 @@ pub enum OdbError {
         /// The checksum computed over the MIDX body.
         actual: ObjectId,
     },
+
+    /// The shallow file is malformed or too large.
+    #[error(transparent)]
+    Shallow(#[from] ShallowError),
+
+    /// Parsing a commit object failed.
+    #[error(transparent)]
+    Commit(#[from] CommitError),
 
     /// A `commit-graph` file or chain is malformed or truncated.
     #[error("malformed commit-graph: {0}")]

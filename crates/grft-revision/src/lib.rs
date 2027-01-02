@@ -6,6 +6,7 @@
 //! ([`name_rev`]), and tag description ([`describe`]) across both SHA-1 and
 //! SHA-256 repositories.
 
+mod commit;
 pub mod describe;
 mod error;
 pub mod name_rev;

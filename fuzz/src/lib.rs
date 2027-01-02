@@ -24,7 +24,9 @@ use grft_hash::{
     ObjectFormat,
     ObjectId,
     ObjectIdError,
+    ShallowError,
     ShortId,
+    parse_shallow,
 };
 use grft_object::{
     Commit,
@@ -108,6 +110,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("midx", midx),
     ("commit_graph", commit_graph),
     ("alternates", alternates),
+    ("shallow", shallow),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -596,6 +599,10 @@ fn check_identity(ident: &Identity<'_>) {
 /// Git commit objects in both SHA-1 and SHA-256: any bytes parse or yield an
 /// error with a message, and parsed commits preserve format-matching OIDs and
 /// well-formed author/committer identities.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "fuzzes the object's parser itself"
+)]
 pub fn object_commit(data: &[u8]) {
     for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
         match Commit::parse(format, data) {
@@ -1128,6 +1135,26 @@ pub fn alternates(data: &[u8]) {
         }
         Err(err) => {
             let _ = err.to_string();
+        }
+    }
+}
+
+/// The shallow file in both formats: any bytes give IDs of the format, no more
+/// than the lines and pieces there are, or a refused piece no longer than one.
+pub fn shallow(data: &[u8]) {
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        match parse_shallow(format, data) {
+            Ok(ids) => {
+                assert!(ids.iter().all(|id| id.format() == format));
+                assert!(ids.len() <= data.len() / format.hex_len());
+            }
+            Err(ShallowError::BadLine(piece)) => {
+                assert!(piece.len() as u64 <= grft_hash::SHALLOW_PIECE_MAX);
+                assert!(!piece.contains(&0));
+            }
+            Err(err) => {
+                let _ = err.to_string();
+            }
         }
     }
 }

@@ -1,0 +1,362 @@
+# History in a shallow repository: the commits the shallow file names have no
+# parents. `fetch --depth` from the repository itself writes the file and leaves
+# every object there, so nothing past the cut may be walked; a clone leaves the
+# objects out.
+
+[[cases]]
+name = "shallow_history_stops_at_the_cut_with_the_objects_past_it"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "checkout -q -b side",
+  "commit -q --allow-empty -m s1",
+  "commit -q --allow-empty -m s2",
+  "checkout -q main",
+  "commit -q --allow-empty -m c3",
+  "tag light",
+  "merge -q --no-ff -m merged side",
+  "tag -a -m annotated v1",
+  "commit -q --allow-empty -m c5",
+  "commit -q --allow-empty -m c6",
+  "fetch -q --depth 3 . main",
+]
+run = [
+  "rev-parse --is-shallow-repository",
+  "log --format=%s|%p|%P|%h",
+  "log -3",
+  "log --pretty=raw -1 HEAD~2",
+  "log --oneline --parents",
+  "log --pretty=full --topo-order",
+  "log --pretty=fuller --date-order",
+  "log --pretty=short --author-date-order",
+  "log --format=%s --first-parent --all",
+  "show -s HEAD~2",
+  "show -s --pretty=raw v1",
+  "cat-file -p HEAD~2",
+  "rev-list --count HEAD",
+  "rev-list --count --all",
+  "rev-list --parents --all",
+  "rev-list --boundary HEAD~2..HEAD",
+  "rev-list --merges HEAD",
+  "rev-list --ancestry-path HEAD~1..HEAD",
+  "rev-list side...HEAD",
+  "merge-base HEAD side",
+  "merge-base --all HEAD side",
+  "merge-base --octopus HEAD side light",
+  "merge-base --independent HEAD side light",
+  "merge-base --is-ancestor side HEAD",
+  "describe HEAD~2",
+  "describe --tags HEAD",
+  "name-rev HEAD~2 side",
+  "name-rev HEAD HEAD~1 HEAD~2 side~1 light",
+  "for-each-ref '--format=%(refname) %(parent) %(numparent) %(*parent) %(*numparent)'",
+  "rev-parse :/c2 :/s1 HEAD~2^0",
+  "rev-parse HEAD~2^@",
+  "rev-parse HEAD~2^!",
+  "rev-parse HEAD~2^",
+  "rev-parse HEAD~3",
+  "rev-parse HEAD~2^-",
+]
+expect_status = 128
+
+[[cases]]
+name = "shallow_clone_lacks_the_objects_past_the_cut"
+setup = [
+  "init -q -b main src",
+  "-C src commit -q --allow-empty -m c1",
+  "-C src commit -q --allow-empty -m c2",
+  "-C src commit -q --allow-empty -m c3",
+  "-C src tag -a -m t v1",
+  "-C src commit -q --allow-empty -m c4",
+  "clone -q --no-local --depth 2 src shallow",
+]
+cwd = "shallow"
+run = [
+  "log",
+  "log --all --format=%s|%p",
+  "rev-list --count --all",
+  "describe HEAD",
+  "name-rev HEAD HEAD~1 origin/main",
+  "for-each-ref '--format=%(refname) %(numparent)'",
+  "merge-base HEAD origin/main",
+  "rev-list --parents HEAD",
+]
+expect_status = 0
+
+# git reads no commit-graph in a shallow repository: the graph holds the
+# parents the commits name.
+[[cases]]
+name = "shallow_repository_ignores_its_commit_graph"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "commit -q --allow-empty -m c3",
+  "commit -q --allow-empty -m c4",
+  "commit-graph write --reachable",
+  "fetch -q --depth 2 . main",
+]
+run = [
+  "log --format=%s|%P",
+  "merge-base --is-ancestor HEAD~1 HEAD",
+  "rev-parse HEAD~2",
+  "rev-list --count HEAD",
+]
+expect_status = 0
+expect_stdout = "2\n"
+
+# An empty file, and a file whose IDs name no commit, cut nothing. A line of
+# 64 zeros is an ID in both formats.
+[[cases]]
+name = "shallow_file_naming_no_commit_cuts_nothing"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  { write = ".git/shallow", content = "0000000000000000000000000000000000000000000000000000000000000000\n" },
+  { write = "empty", content = "" },
+]
+run = [
+  "rev-parse --is-shallow-repository",
+  "log --format=%s",
+  "rev-list --count HEAD",
+]
+expect_status = 0
+expect_stdout = "2\n"
+
+[[cases]]
+name = "shallow_file_variable_names_the_file"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "fetch -q --depth 1 . main",
+]
+run_env = { GIT_SHALLOW_FILE = "no-such-file" }
+run = ["rev-parse --is-shallow-repository", "rev-list --count HEAD"]
+expect_status = 0
+expect_stdout = "2\n"
+
+[[cases]]
+name = "shallow_file_is_shared_by_worktrees"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "fetch -q --depth 1 . main",
+  "worktree add -q wt HEAD",
+]
+cwd = "wt"
+run = "rev-list --count HEAD"
+expect_status = 0
+expect_stdout = "1\n"
+
+# git refuses a malformed shallow file where it takes an object for a commit,
+# and `log`, `show` and `rev-list` once their arguments resolve, if they name
+# anything. Elsewhere the file is not read.
+[[cases]]
+name = "shallow_file_malformed_is_refused_where_a_commit_is_read"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "tag -a -m t v1",
+  { write = "d/f", content = "x\n" },
+  "add d/f",
+  "commit -q -m c3",
+  "tag -a -m t tree-tag HEAD:d",
+  "tag -a -m t blob-tag HEAD:d/f",
+  { write = ".git/shallow", content = "garbage\n" },
+]
+run = [
+  "cat-file -t HEAD",
+  "cat-file -p HEAD",
+  "cat-file -p v1",
+  "cat-file tree HEAD",
+  "rev-parse HEAD",
+  "rev-parse HEAD:",
+  "rev-parse v1",
+  "rev-parse --short HEAD",
+  "rev-parse HEAD..HEAD",
+  "show-ref -d",
+  "for-each-ref",
+  "for-each-ref '--format=%(*objectname) %(objecttype)'",
+  "rev-parse HEAD~1",
+  "rev-parse --verify -q HEAD^0",
+  "rev-parse 'HEAD^{tree}'",
+  "rev-parse 'HEAD^{object}'",
+  "rev-parse 'v1^{}'",
+  "rev-parse HEAD~0",
+  "rev-parse :/c1",
+  "rev-parse --is-shallow-repository",
+  "log",
+  "show v1",
+  "rev-list --count HEAD",
+  "merge-base HEAD HEAD",
+  "describe",
+  "name-rev HEAD",
+  "ls-tree HEAD",
+  "for-each-ref '--format=%(subject)'",
+  "for-each-ref '--format=%(numparent)'",
+  "show HEAD:d/f",
+  "show HEAD:d",
+  "show -s tree-tag",
+  "show blob-tag",
+  "rev-list HEAD:d",
+  "log HEAD:d",
+  "rev-parse 'HEAD^{blob}'",
+  "rev-parse 'HEAD^{tag}'",
+  "rev-parse -q --verify 'HEAD^{blob}'",
+  "rev-parse -q --verify 'HEAD^{tag}'",
+  "rev-parse 'v1^{blob}'",
+]
+expect_status = 128
+expect_stderr = "fatal: bad shallow line: garbage\n\n"
+
+# `:/<text>` reads no file until a ref names a commit to search.
+[[cases]]
+name = "shallow_file_is_not_read_by_a_search_without_commits"
+setup = [
+  "init -q -b main",
+  { write = "f", content = "x\n" },
+  "add f",
+  "tag blob-tag :0:f",
+  { write = ".git/shallow", content = "garbage\n" },
+]
+run = ["rev-parse :/x", "cat-file -p :/x"]
+expect_status = 128
+
+# `log`, `show` and `rev-list` read the file with no commit to walk, if the
+# arguments name anything.
+[[cases]]
+name = "shallow_file_is_read_with_no_commit_to_walk"
+setup = [
+  "init -q -b main",
+  { write = "f", content = "x\n" },
+  "add f",
+  "tag blob-tag :0:f",
+  { write = ".git/shallow", content = "garbage\n" },
+]
+run = [
+  "rev-list --all",
+  "log --all",
+  "rev-list blob-tag",
+  "log blob-tag",
+  "show blob-tag",
+]
+expect_status = 128
+expect_stderr = "fatal: bad shallow line: garbage\n\n"
+
+# The commits the file lists are decorated `grafted`, before any ref name.
+[[cases]]
+name = "shallow_commit_is_decorated_grafted"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "commit -q --allow-empty -m c3",
+  "commit -q --allow-empty -m c4",
+  "fetch -q --depth 3 . main",
+]
+run = [
+  "log '--format=%s%d|%D'",
+  "log '--format=%s%(decorate:prefix=<,suffix=>,separator=;,tag=T,pointer=P)'",
+  "show -s '--format=%s%d' HEAD~2",
+]
+expect_status = 0
+expect_stdout = "c2 (grafted)\n"
+
+[[cases]]
+name = "shallow_head_and_tag_are_decorated_after_grafted"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "tag light",
+  "tag -a -m t v1",
+  "fetch -q --depth 1 . main",
+]
+run = [
+  "log '--format=%s%d|%D'",
+  "log '--format=%(decorate:prefix=<,suffix=>,separator=;,tag=T,pointer=P)'",
+]
+expect_status = 0
+
+[[cases]]
+name = "shallow_detached_head_is_decorated_after_grafted"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "fetch -q --depth 1 . main",
+  "checkout -q --detach",
+]
+run = "show -s '--format=%s%d'"
+expect_status = 0
+expect_stdout = "c2 (grafted, HEAD, main)\n"
+
+[[cases]]
+name = "shallow_file_variable_names_what_is_grafted_sha1"
+formats = ["sha1"]
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "commit -q --allow-empty -m c3",
+  { write = "cut", content = "73d2626a5376d8a1b2dae732d25ea9baa0c31b47\n" },
+]
+run_env = { GIT_SHALLOW_FILE = "cut" }
+run = "log '--format=%s%d'"
+expect_status = 0
+expect_stdout = "c3 (HEAD -> main)\nc2 (grafted)\n"
+
+[[cases]]
+name = "shallow_file_variable_names_what_is_grafted_sha256"
+formats = ["sha256"]
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  "commit -q --allow-empty -m c2",
+  "commit -q --allow-empty -m c3",
+  { write = "cut", content = "4f0dc137372229e7802e18b40074123a24e752a1dfb7449a9ed3ce2bd50bf652\n" },
+]
+run_env = { GIT_SHALLOW_FILE = "cut" }
+run = "log '--format=%s%d'"
+expect_status = 0
+expect_stdout = "c3 (HEAD -> main)\nc2 (grafted)\n"
+
+# With nothing named, `log` and `rev-list` do not read the file.
+[[cases]]
+name = "shallow_file_is_not_read_where_nothing_is_named"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  { write = ".git/shallow", content = "garbage\n" },
+]
+run = [
+  "log --remotes",
+  "log --not --remotes",
+  "log --remotes '--format=%h%d'",
+  "rev-list --remotes --count",
+  "rev-list --remotes --reverse",
+]
+expect_status = 0
+
+# A topological order reads it with nothing named, and so does an excluded
+# revision, which names something.
+[[cases]]
+name = "shallow_file_is_read_to_sort_or_to_exclude"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m c1",
+  { write = ".git/shallow", content = "garbage\n" },
+]
+run = [
+  "rev-list --remotes --topo-order",
+  "rev-list --remotes --date-order",
+  "log --remotes --author-date-order",
+  "rev-list --remotes ^HEAD",
+]
+expect_status = 128
+expect_stderr = "fatal: bad shallow line: garbage\n\n"

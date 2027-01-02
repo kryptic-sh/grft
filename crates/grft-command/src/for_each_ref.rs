@@ -594,7 +594,6 @@ mod tests {
         (code, out, String::from_utf8(err).unwrap())
     }
 
-    // git 2.56.1 crashes here (a double free), so no corpus case can hold it.
     #[test]
     fn a_starred_field_of_a_ref_to_a_missing_object_is_fatal() {
         let got = run_beside_a_ghost("ghost", "--format=%(*refname)");

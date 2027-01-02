@@ -7,16 +7,13 @@ use std::collections::{
 };
 
 use grft_hash::ObjectId;
-use grft_object::{
-    Commit,
-    ObjectType,
-};
+use grft_object::ObjectType;
 use grft_odb::Odb;
 use grft_refs::RefStore;
 
 use super::{
     ResolvedRevision,
-    peel_to_commit_oid,
+    peel_tags_to_non_tag,
 };
 use crate::RevisionError;
 use crate::spec::SearchPattern;
@@ -26,15 +23,17 @@ pub(super) fn search_all_refs(
     refs: &RefStore,
     pattern: &SearchPattern,
 ) -> Result<ResolvedRevision, RevisionError> {
+    // The shallow file is read with the first commit: with none to search,
+    // not at all.
     let mut tips = Vec::new();
     if let Some(head) = refs.resolve(b"HEAD")?
-        && let Ok(commit_oid) = peel_to_commit_oid(odb, head.oid)
+        && let Ok((commit_oid, ObjectType::Commit)) = peel_tags_to_non_tag(odb, head.oid)
     {
         tips.push(commit_oid);
     }
     for r in refs.iter_refs()? {
         if let Some(resolved) = refs.resolve(&r.name)?
-            && let Ok(commit_oid) = peel_to_commit_oid(odb, resolved.oid)
+            && let Ok((commit_oid, ObjectType::Commit)) = peel_tags_to_non_tag(odb, resolved.oid)
         {
             tips.push(commit_oid);
         }
@@ -96,7 +95,7 @@ fn read_commit_entry(
             actual: obj.kind,
         });
     }
-    let commit = Commit::parse(odb.format(), &obj.data)?;
+    let commit = odb.parse_commit(&oid, &obj.data)?;
     Ok((
         commit.committer.timestamp,
         commit.message.to_vec(),

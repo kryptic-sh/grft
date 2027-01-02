@@ -165,7 +165,7 @@ impl Reader<'_> {
             err => FieldError::fatal(err.to_string().into_bytes()),
         })?;
         if parse {
-            own = object::check(input.oid.format(), own)
+            own = object::check(odb, own)
                 .map_err(|bogus| object::parse_failure(&input.oid, input.name, bogus))?;
         }
         Ok(Some(own))
