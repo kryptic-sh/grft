@@ -90,11 +90,6 @@ impl PrettyFormat {
     pub fn needs_decorations(&self) -> bool {
         self.template().is_some_and(Template::needs_decorations)
     }
-
-    /// Whether a user format asks how the walk reached a commit.
-    pub fn needs_marks(&self) -> bool {
-        self.template().is_some_and(Template::needs_marks)
-    }
 }
 
 /// Result of parsing `--pretty=<value>` or `--format=<value>`.

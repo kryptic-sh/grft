@@ -10,7 +10,7 @@ use grft_core::object::{
     ObjectType,
 };
 use grft_core::odb::Odb;
-use grft_core::revision::walk_commits;
+use grft_core::revision::walk_commits_marked;
 
 use crate::pretty::commit_subject;
 use crate::rev_diag::format_odb_oid;
@@ -180,8 +180,9 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         Err(code) => return code,
     };
 
-    let commits = match walk_commits(&odb, &tips.positive, &tips.negative, &opts.walk.walk) {
-        Ok(commits) => commits,
+    let walked = walk_commits_marked(&odb, &tips.walk_tips(), &opts.walk.walk);
+    let commits = match walked {
+        Ok((commits, _)) => commits,
         Err(err) => return fatal_bytes(stderr, err.to_string().as_bytes()),
     };
 

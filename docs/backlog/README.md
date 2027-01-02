@@ -13,7 +13,6 @@ deletes its file and its line.
 
 ## Next
 
-- [A history walk can list an excluded commit](walk-stops-too-early.md)
 - [`log`, `show` and `rev-list` lack formats and options](log-and-rev-list-gaps.md)
 - [Some revision selectors do not resolve](revision-selectors.md)
 - [`for-each-ref` lacks most fields and filters](ref-listing-fields-and-filters.md)

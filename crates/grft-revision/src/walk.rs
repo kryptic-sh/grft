@@ -14,13 +14,16 @@ use grft_object::{
     Commit,
     ObjectType,
 };
-use grft_odb::Odb;
+use grft_odb::{
+    Odb,
+    OdbError,
+};
 
 use crate::RevisionError;
 use crate::resolve::peel_tags_to_non_tag;
 
-/// Number of `UNINTERESTING`-only commits walked past the oldest positive commit
-/// before stopping, matching git's `SLOP` heuristic for minor clock skew.
+/// How many excluded commits in a row the walk takes, with nothing left to list
+/// and only older commits queued, before it stops.
 const UNINTERESTING_SLOP: usize = 5;
 
 /// Ordering applied when walking commit history.
@@ -109,13 +112,24 @@ impl PartialOrd for HeapItem {
     }
 }
 
-/// A tip as it was named, for [`walk_commits_marked`].
+/// One tip of [`walk_commits_marked`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WalkTip {
     /// A commit, or a tag of one.
     pub oid: ObjectId,
+    /// Whether the tip and what it reaches are left out of the walk.
+    pub excluded: bool,
     /// Whether this is the left side of `a...b`.
     pub left: bool,
+}
+
+/// A tip as the walk takes it in.
+#[derive(Clone, Copy)]
+struct Seed {
+    /// The object named: the commit, or an annotated tag of it.
+    named: ObjectId,
+    commit: ObjectId,
+    excluded: bool,
 }
 
 /// How [`walk_commits_marked`] came to a commit.
@@ -128,10 +142,14 @@ pub struct WalkMark {
 }
 
 /// Walks the commit DAG starting from `positive` tips and excluding commits
-/// reachable from `negative` tips, according to `opts`.
+/// reachable from `negative` tips, according to `opts`. The positive tips count
+/// as named before the negative.
 ///
 /// Annotated tags in `positive` and `negative` are peeled to commits; non-commit
 /// objects (trees, blobs) are ignored.
+///
+/// A parent of an excluded commit that is not in the object database, as at the
+/// edge of a shallow clone, is passed over.
 ///
 /// # Errors
 ///
@@ -143,45 +161,77 @@ pub fn walk_commits(
     negative: &[ObjectId],
     opts: &WalkOptions,
 ) -> Result<Vec<WalkCommit>, RevisionError> {
-    walk_commits_marked(odb, positive, negative, opts, &[]).map(|(commits, _)| commits)
+    let tip = |excluded| {
+        move |&oid: &ObjectId| WalkTip {
+            oid,
+            excluded,
+            left: false,
+        }
+    };
+    let tips: Vec<WalkTip> = positive
+        .iter()
+        .map(tip(false))
+        .chain(negative.iter().map(tip(true)))
+        .collect();
+    walk_commits_marked(odb, &tips, opts).map(|(commits, _)| commits)
 }
 
 /// [`walk_commits`], also saying how each commit was reached.
 ///
-/// `tips` are the tips of both kinds in the order that names them: a commit
-/// takes the mark of the first tip that is it, and each parent not yet marked
-/// that of the child the walk takes first, newest first. An excluded commit
-/// passes nothing on. With no `tips` there are no marks.
+/// `tips` are the tips of both kinds in the order that names them, which is the
+/// order the walk takes commits of one time in, and where it stops early can
+/// depend on that. A commit takes the mark of the first tip that is it, and
+/// each parent not yet marked that of the child the walk takes first, newest
+/// first. An excluded commit passes nothing on.
+///
+/// Before the walk, the parents of an excluded tip are excluded, and theirs for
+/// as long as the commit reached has been read. Excluding an object holds for
+/// every tip that names it, wherever in `tips` either is; an annotated tag is
+/// an object of its own, not its commit. A commit that a tip names directly has
+/// been read from the start, and one behind a tag from the tag's place in
+/// `tips`. A walk that stops early can show the difference.
 ///
 /// # Errors
 ///
 /// As [`walk_commits`].
 pub fn walk_commits_marked(
     odb: &Odb,
-    positive: &[ObjectId],
-    negative: &[ObjectId],
-    opts: &WalkOptions,
     tips: &[WalkTip],
+    opts: &WalkOptions,
 ) -> Result<(Vec<WalkCommit>, HashMap<ObjectId, WalkMark>), RevisionError> {
     let mut marks: HashMap<ObjectId, WalkMark> = HashMap::new();
+    let mut seeds = Vec::with_capacity(tips.len());
+    let mut pos_tips = Vec::new();
+    let mut neg_tips = Vec::new();
+    let mut seen = HashSet::new();
     for (tip, named) in tips.iter().enumerate() {
         let (target, kind) = peel_tags_to_non_tag(odb, named.oid)?;
-        if kind == ObjectType::Commit {
-            marks
-                .entry(target)
-                .or_insert(WalkMark { tip, left: false })
-                .left |= named.left;
+        if kind != ObjectType::Commit {
+            continue;
+        }
+        marks
+            .entry(target)
+            .or_insert(WalkMark { tip, left: false })
+            .left |= named.left;
+        seeds.push(Seed {
+            named: named.oid,
+            commit: target,
+            excluded: named.excluded,
+        });
+        if seen.insert((target, named.excluded)) {
+            if named.excluded {
+                neg_tips.push(target);
+            } else {
+                pos_tips.push(target);
+            }
         }
     }
-
-    let pos_tips = peel_commit_tips(odb, positive)?;
     if pos_tips.is_empty() {
         return Ok((Vec::new(), marks));
     }
-    let neg_tips = peel_commit_tips(odb, negative)?;
 
     let mut cache: HashMap<ObjectId, CommitInfo> = HashMap::new();
-    let mut nodes = collect_subgraph(odb, &pos_tips, &neg_tips, opts, &mut cache, &mut marks)?;
+    let mut nodes = collect_subgraph(odb, &seeds, &neg_tips, opts, &mut cache, &mut marks)?;
 
     if opts.ancestry_path && !neg_tips.is_empty() {
         filter_ancestry_path(&pos_tips, &neg_tips, opts.first_parent, &cache, &mut nodes);
@@ -225,18 +275,6 @@ pub fn walk_commits_marked(
     Ok((out, marks))
 }
 
-fn peel_commit_tips(odb: &Odb, oids: &[ObjectId]) -> Result<Vec<ObjectId>, RevisionError> {
-    let mut out = Vec::with_capacity(oids.len());
-    let mut seen = HashSet::new();
-    for &oid in oids {
-        let (target, kind) = peel_tags_to_non_tag(odb, oid)?;
-        if kind == ObjectType::Commit && seen.insert(target) {
-            out.push(target);
-        }
-    }
-    Ok(out)
-}
-
 fn load_commit<'a>(
     odb: &Odb,
     oid: ObjectId,
@@ -274,7 +312,7 @@ fn load_commit<'a>(
 
 fn collect_subgraph(
     odb: &Odb,
-    pos_tips: &[ObjectId],
+    seeds: &[Seed],
     neg_tips: &[ObjectId],
     opts: &WalkOptions,
     cache: &mut HashMap<ObjectId, CommitInfo>,
@@ -284,44 +322,59 @@ fn collect_subgraph(
     let mut nodes: HashMap<ObjectId, NodeMark> = HashMap::new();
     let mut queue: BinaryHeap<HeapItem> = BinaryHeap::new();
     let mut queued_positive: HashSet<ObjectId> = HashSet::new();
+    // Commits known to be excluded, visited or not.
+    let mut excluded: HashSet<ObjectId> = HashSet::new();
     let mut seq = 0usize;
 
-    for &oid in pos_tips {
+    // git excludes the parents of a commit named as excluded before it walks,
+    // and goes on through those it has already read. A walk stopped early by
+    // newer excluded commits has then left them out. From two steps below a
+    // named commit git does list them, and so does this.
+    //
+    // git marks the object an argument names, so excluding it holds at every
+    // tip that names the same one, earlier tips included. A tag carries its own
+    // mark, apart from its commit's.
+    let excluded_names: HashSet<ObjectId> = seeds
+        .iter()
+        .filter(|seed| seed.excluded)
+        .map(|seed| seed.named)
+        .collect();
+    // A commit named directly has been read, and marked, before any tip is
+    // taken in. One behind an annotated tag is read when the tag's turn comes.
+    for seed in seeds.iter().filter(|seed| seed.named == seed.commit) {
+        load_commit(odb, seed.commit, use_commit_graph, cache)?;
+        if excluded_names.contains(&seed.named) {
+            excluded.insert(seed.commit);
+        }
+    }
+    // Commits of one time leave the queue in the order they were named,
+    // excluded or not.
+    let negative: HashSet<ObjectId> = neg_tips.iter().copied().collect();
+    for seed in seeds {
+        let oid = seed.commit;
         let ts = load_commit(odb, oid, use_commit_graph, cache)?.committer_ts;
+        if excluded_names.contains(&seed.named) {
+            excluded.insert(oid);
+            exclude_parents(oid, cache, &mut nodes, &mut excluded, &mut queued_positive);
+        }
+        if nodes.contains_key(&oid) {
+            continue;
+        }
+        let uninteresting = negative.contains(&oid) || excluded.contains(&oid);
         nodes.insert(
             oid,
             NodeMark {
-                from_positive: true,
-                uninteresting: false,
+                from_positive: !uninteresting,
+                uninteresting,
             },
         );
-        queued_positive.insert(oid);
+        if !uninteresting {
+            queued_positive.insert(oid);
+        }
         queue.push(HeapItem { ts, seq, oid });
         seq += 1;
     }
-
-    for &oid in neg_tips {
-        let ts = load_commit(odb, oid, use_commit_graph, cache)?.committer_ts;
-        match nodes.get_mut(&oid) {
-            Some(mark) => {
-                mark.uninteresting = true;
-                queued_positive.remove(&oid);
-            }
-            None => {
-                nodes.insert(
-                    oid,
-                    NodeMark {
-                        from_positive: false,
-                        uninteresting: true,
-                    },
-                );
-                queue.push(HeapItem { ts, seq, oid });
-                seq += 1;
-            }
-        }
-    }
-
-    let mut min_positive_ts: Option<i64> = None;
+    let mut last_listed_ts: Option<i64> = None;
     let mut slop = UNINTERESTING_SLOP;
 
     while let Some(item) = queue.pop() {
@@ -331,7 +384,7 @@ fn collect_subgraph(
         queued_positive.remove(&item.oid);
 
         if !mark.uninteresting {
-            min_positive_ts = Some(min_positive_ts.map_or(item.ts, |prev| prev.min(item.ts)));
+            last_listed_ts = Some(item.ts);
             let parents = load_commit(odb, item.oid, use_commit_graph, cache)?
                 .parents
                 .clone();
@@ -348,14 +401,17 @@ fn collect_subgraph(
                     }
                     None => {
                         let pts = load_commit(odb, parent, use_commit_graph, cache)?.committer_ts;
+                        let uninteresting = excluded.contains(&parent);
                         nodes.insert(
                             parent,
                             NodeMark {
                                 from_positive: true,
-                                uninteresting: false,
+                                uninteresting,
                             },
                         );
-                        queued_positive.insert(parent);
+                        if !uninteresting {
+                            queued_positive.insert(parent);
+                        }
                         queue.push(HeapItem {
                             ts: pts,
                             seq,
@@ -368,49 +424,62 @@ fn collect_subgraph(
             continue;
         }
 
-        if queued_positive.is_empty()
-            && !opts.ancestry_path
-            && item.ts < min_positive_ts.unwrap_or(i64::MAX)
-        {
-            slop = slop.saturating_sub(1);
-            if slop == 0 {
-                break;
-            }
-        }
-
         let parents = load_commit(odb, item.oid, use_commit_graph, cache)?
             .parents
             .clone();
         for parent in parents {
-            match nodes.get(&parent).copied() {
-                Some(pmark) if pmark.uninteresting => {}
-                Some(_) => {
-                    mark_visited_uninteresting(parent, cache, &mut nodes, &mut queued_positive);
-                    slop = UNINTERESTING_SLOP;
-                    let pts = load_commit(odb, parent, use_commit_graph, cache)?.committer_ts;
-                    queue.push(HeapItem {
-                        ts: pts,
-                        seq,
-                        oid: parent,
-                    });
-                    seq += 1;
+            // git passes over a missing parent of an excluded commit.
+            let pts = match load_commit(odb, parent, use_commit_graph, cache) {
+                Ok(info) => info.committer_ts,
+                Err(RevisionError::Odb(OdbError::NotFound(missing))) if missing == parent => {
+                    continue;
                 }
-                None => {
-                    let pts = load_commit(odb, parent, use_commit_graph, cache)?.committer_ts;
-                    nodes.insert(
-                        parent,
-                        NodeMark {
-                            from_positive: false,
-                            uninteresting: true,
-                        },
-                    );
-                    queue.push(HeapItem {
-                        ts: pts,
-                        seq,
-                        oid: parent,
-                    });
-                    seq += 1;
-                }
+                Err(err) => return Err(err),
+            };
+            excluded.insert(parent);
+            if let Some(pmark) = nodes.get_mut(&parent) {
+                pmark.uninteresting = true;
+                queued_positive.remove(&parent);
+            } else {
+                nodes.insert(
+                    parent,
+                    NodeMark {
+                        from_positive: false,
+                        uninteresting: true,
+                    },
+                );
+                queue.push(HeapItem {
+                    ts: pts,
+                    seq,
+                    oid: parent,
+                });
+                seq += 1;
+            }
+            // Reading the parent has made its own parents known, which git
+            // excludes at once.
+            exclude_parents(
+                parent,
+                cache,
+                &mut nodes,
+                &mut excluded,
+                &mut queued_positive,
+            );
+        }
+
+        // The walk goes on while something queued may still be listed, or is no
+        // older than the commit listed last.
+        let Some(next) = queue.peek() else {
+            break;
+        };
+        if opts.ancestry_path
+            || !queued_positive.is_empty()
+            || last_listed_ts.is_some_and(|ts| next.ts >= ts)
+        {
+            slop = UNINTERESTING_SLOP;
+        } else {
+            slop -= 1;
+            if slop == 0 {
+                break;
             }
         }
     }
@@ -429,31 +498,30 @@ fn pass_mark(marks: &mut HashMap<ObjectId, WalkMark>, child: ObjectId, parents: 
     }
 }
 
-fn mark_visited_uninteresting(
-    start: ObjectId,
+/// Excludes the parents of `child`, and theirs for as long as the commit
+/// reached has been read. An unread commit is only remembered, so that the walk
+/// takes it as excluded when it comes to it.
+fn exclude_parents(
+    child: ObjectId,
     cache: &HashMap<ObjectId, CommitInfo>,
     nodes: &mut HashMap<ObjectId, NodeMark>,
+    excluded: &mut HashSet<ObjectId>,
     queued_positive: &mut HashSet<ObjectId>,
 ) {
-    let mut stack = vec![start];
-    let mut visited = HashSet::new();
+    let mut stack = vec![child];
     while let Some(oid) = stack.pop() {
-        if !visited.insert(oid) {
+        let Some(info) = cache.get(&oid) else {
             continue;
-        }
-        if let Some(mark) = nodes.get_mut(&oid) {
-            if mark.uninteresting {
+        };
+        for &parent in &info.parents {
+            if !excluded.insert(parent) {
                 continue;
             }
-            mark.uninteresting = true;
-            queued_positive.remove(&oid);
-            if let Some(info) = cache.get(&oid) {
-                for &p in &info.parents {
-                    if nodes.contains_key(&p) {
-                        stack.push(p);
-                    }
-                }
+            if let Some(mark) = nodes.get_mut(&parent) {
+                mark.uninteresting = true;
+                queued_positive.remove(&parent);
             }
+            stack.push(parent);
         }
     }
 }

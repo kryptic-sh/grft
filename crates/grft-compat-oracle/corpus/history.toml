@@ -270,3 +270,126 @@ run = [
   "rev-list --branches=feat*",
   "name-rev --refs=rel* rel/v1.0",
 ]
+
+# The walk stops early where excluded commits are newer than what it lists.
+# git excludes the parents of a commit named as excluded before it walks, so
+# those are left out, while a commit two steps below is listed. The rebase gives
+# each commit its author date as the committer date.
+[[cases]]
+name = "walk_stops_early_below_named_exclusions"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700005010 +0000' -m c1",
+  "commit -q --allow-empty --date='@1700005020 +0000' -m c2",
+  "commit -q --allow-empty --date='@1700005030 +0000' -m c3",
+  "commit -q --allow-empty --date='@1700005040 +0000' -m c4",
+  "commit -q --allow-empty --date='@1700005050 +0000' -m c5",
+  "commit -q --allow-empty --date='@1700005060 +0000' -m c6",
+  "commit -q --allow-empty --date='@1700005070 +0000' -m c7",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m h1",
+  "commit -q --allow-empty --date='@1700000900 +0000' -m h2",
+  "commit -q --allow-empty --date='@1700000800 +0000' -m h3",
+  "rebase -q --root --committer-date-is-author-date",
+  "branch h1 HEAD~2",
+  "branch h2 HEAD~1",
+  "branch tip HEAD~3",
+  "branch below HEAD~4",
+  "tag -a h1tag -m h1 h1",
+]
+run = [
+  # The tag's commit is read when its turn comes, after `^h2` or before it.
+  "log --format=%s ^h2 h1tag tip ^below",
+  "log --format=%s h1tag ^h2 tip ^below",
+  # An exclusion holds for the object named, wherever it is named.
+  "log --format=%s ^HEAD h1tag ^h2 tip ^below",
+  "log --format=%s h2 h1tag ^h2 tip ^below",
+  "log --format=%s ^h1 tip^!",
+  "log --format=%s ^h1tag tip^!",
+  "log --format=%s ^h2 tip^!",
+  "log --format=%s ^HEAD tip^!",
+  "log --format=%s ^h2 ^h1 tip^!",
+  "log --format=%s h1 ^h2 tip^!",
+  "log --format=%s ^h2 tip^-",
+  "log --format=%s ^h2 tip ^below --topo-order",
+  "rev-list ^h1 tip^!",
+  "rev-list --count ^h1 tip^!",
+  "rev-list --count ^h2 tip^!",
+  "rev-list --boundary ^h1 tip ^below",
+  "rev-list --boundary ^h2 tip ^below",
+  "rev-list --reverse -n 1 ^h2 tip ^below",
+]
+
+[[cases]]
+name = "walk_excludes_both_parents_of_a_named_merge"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700005010 +0000' -m c1",
+  "commit -q --allow-empty --date='@1700005020 +0000' -m c2",
+  "commit -q --allow-empty --date='@1700005030 +0000' -m c3",
+  "commit -q --allow-empty --date='@1700005040 +0000' -m c4",
+  "commit -q --allow-empty --date='@1700005050 +0000' -m c5",
+  "commit -q --allow-empty --date='@1700005060 +0000' -m c6",
+  "commit -q --allow-empty --date='@1700005070 +0000' -m c7",
+  "rebase -q --root --committer-date-is-author-date",
+  # The side commit and the merge keep the oracle's date, older than the chain.
+  "checkout -q -b side HEAD~6",
+  "commit -q --allow-empty -m side",
+  "merge -q --no-ff main -m merge",
+]
+run = [
+  "log --format=%s main ^side ^main~1",
+  "log --format=%s --first-parent main ^side ^main~1",
+  "rev-list --count main ^side ^main~1",
+]
+
+# Commits of one time are taken in the order they are named.
+[[cases]]
+name = "walk_takes_commits_of_one_time_in_the_order_named"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700005000 +0000' -m root",
+  "branch listed",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m a1",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m a2",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m a3",
+  "commit -q --allow-empty --date='@1700000900 +0000' -m a4",
+  "commit -q --allow-empty --date='@1700003000 +0000' -m a5",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m a6",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m excluded",
+  "checkout -q listed",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m listed",
+  "rebase -q --root --committer-date-is-author-date listed",
+  "checkout -q main",
+  "rebase -q --root --committer-date-is-author-date",
+]
+run = [
+  "log --format=%s listed ^main",
+  "log --format=%s ^main listed",
+  "rev-list --count listed ^main",
+  "rev-list --count ^main listed",
+]
+
+# git passes over a missing parent of an excluded commit, as at the edge of a
+# shallow clone.
+[[cases]]
+name = "walk_passes_over_a_missing_parent_of_an_excluded_commit"
+platforms = ["unix"]
+setup = [
+  "init -q -b main src",
+  "-C src commit -q --allow-empty -m c1",
+  "-C src commit -q --allow-empty -m c2",
+  "-C src commit -q --allow-empty -m c3",
+  "-C src commit -q --allow-empty -m c4",
+  "-C src commit -q --allow-empty -m c5",
+  "clone -q --depth 3 file://{work}/src shallow",
+]
+cwd = "shallow"
+run = [
+  "rev-list --count HEAD~1..HEAD",
+  "rev-list HEAD~2..HEAD",
+  "rev-list --count --boundary HEAD~1..HEAD",
+  "rev-list --count --topo-order HEAD~1..HEAD",
+  "rev-list --count --author-date-order HEAD~1..HEAD",
+  "rev-list --count --ancestry-path HEAD~1..HEAD",
+  "log --format=%s HEAD~1..HEAD",
+]

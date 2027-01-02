@@ -12,7 +12,10 @@ use grft_object::{
     ObjectType,
     hash_object,
 };
-use grft_odb::Odb;
+use grft_odb::{
+    Odb,
+    OdbError,
+};
 
 use super::*;
 
@@ -375,4 +378,174 @@ fn commit_graph_accelerates_walk_and_merge_base_without_commit_objects() {
         );
         assert_eq!(merge_bases(&odb, c1, c2).unwrap(), vec![c0]);
     }
+}
+
+/// A first-parent chain from a new root, one commit for each time.
+fn chain(f: &WalkFixture, mut parent: Option<ObjectId>, times: &[i64]) -> Vec<ObjectId> {
+    times
+        .iter()
+        .map(|&ts| {
+            let parents: Vec<ObjectId> = parent.into_iter().collect();
+            let oid = f.commit(&parents, ts, ts, "c");
+            parent = Some(oid);
+            oid
+        })
+        .collect()
+}
+
+fn walked(f: &WalkFixture, positive: &[ObjectId], negative: &[ObjectId]) -> Vec<ObjectId> {
+    walk_commits(&f.odb, positive, negative, &WalkOptions::default())
+        .unwrap()
+        .into_iter()
+        .map(|c| c.oid)
+        .collect()
+}
+
+#[test]
+fn an_early_stop_keeps_only_commits_two_steps_below_a_named_exclusion() {
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        let f = WalkFixture::new(format);
+        let c = chain(&f, None, &[5010, 5020, 5030, 5040, 5050, 5060, 5070]);
+        let (below, tip) = (c[5], c[6]);
+        let h = chain(&f, Some(tip), &[1000, 900, 800]);
+
+        assert_eq!(walked(&f, &[tip], &[below, h[0]]), []);
+        assert_eq!(walked(&f, &[tip], &[below, h[1]]), [tip]);
+        assert_eq!(walked(&f, &[tip], &[below, h[2]]), [tip]);
+        // The commit between is named too, so its parent is excluded.
+        assert_eq!(walked(&f, &[tip], &[below, h[1], h[0]]), []);
+        assert_eq!(walked(&f, &[tip, h[0]], &[below, h[1]]), []);
+    }
+}
+
+#[test]
+fn both_parents_of_a_named_merge_are_excluded_before_the_walk() {
+    let f = WalkFixture::new(ObjectFormat::Sha1);
+    let c = chain(&f, None, &[5010, 5020, 5030, 5040, 5050, 5060, 5070]);
+    let side = f.commit(&[c[0]], 950, 950, "side");
+    let merge = f.commit(&[side, c[6]], 900, 900, "merge");
+
+    let opts = WalkOptions {
+        first_parent: true,
+        ..WalkOptions::default()
+    };
+    let out = walk_commits(&f.odb, &[c[6]], &[c[5], merge], &opts).unwrap();
+    assert_eq!(out, []);
+}
+
+#[test]
+fn tips_of_one_time_are_walked_in_the_order_named() {
+    let f = WalkFixture::new(ObjectFormat::Sha1);
+    let root = f.commit(&[], 5000, 5000, "root");
+    let listed = f.commit(&[root], 2000, 2000, "listed");
+    let c = chain(&f, Some(root), &[2000, 1000, 1000, 900, 3000, 1000, 2000]);
+    let named = c[6];
+
+    let walk = |order: [ObjectId; 2]| {
+        let tips = order.map(|oid| WalkTip {
+            oid,
+            excluded: oid == named,
+            left: false,
+        });
+        walk_commits_marked(&f.odb, &tips, &WalkOptions::default())
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|c| c.oid)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(walk([named, listed]), [listed]);
+    assert_eq!(walk([listed, named]), [listed, root]);
+}
+
+#[test]
+fn a_missing_parent_of_an_excluded_commit_is_passed_over() {
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        let f = WalkFixture::new(format);
+        let missing = hash_object(format, ObjectType::Commit, b"not written").unwrap();
+        let c = chain(&f, Some(missing), &[5010, 5020, 5030]);
+
+        for order in [
+            WalkOrder::Default,
+            WalkOrder::Topo,
+            WalkOrder::Date,
+            WalkOrder::AuthorDate,
+        ] {
+            let opts = WalkOptions {
+                order,
+                boundary: true,
+                ..WalkOptions::default()
+            };
+            let out: Vec<ObjectId> = walk_commits(&f.odb, &[c[2]], &[c[1]], &opts)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.oid)
+                .collect();
+            assert_eq!(out, [c[2], c[1]]);
+        }
+        // A listed commit still needs its parent.
+        let listed = walk_commits(&f.odb, &[c[2]], &[], &WalkOptions::default());
+        assert!(matches!(
+            listed,
+            Err(RevisionError::Odb(OdbError::NotFound(oid))) if oid == missing
+        ));
+    }
+}
+
+#[test]
+fn a_corrupt_parent_of_an_excluded_commit_is_an_error() {
+    let f = WalkFixture::new(ObjectFormat::Sha1);
+    let c = chain(&f, None, &[5010, 5020, 5030]);
+    fs::write(f.odb.loose_path(&c[0]), b"garbage").unwrap();
+
+    assert!(walk_commits(&f.odb, &[c[2]], &[c[1]], &WalkOptions::default()).is_err());
+}
+
+#[test]
+fn a_commit_behind_a_tag_is_read_when_the_tag_is_named() {
+    let f = WalkFixture::new(ObjectFormat::Sha1);
+    let c = chain(&f, None, &[5010, 5020, 5030, 5040, 5050, 5060, 5070]);
+    let (below, tip) = (c[5], c[6]);
+    let h = chain(&f, Some(tip), &[1000, 900, 800]);
+    let tag = |name: &str| {
+        let data = format!(
+            "object {}\ntype commit\ntag {name}\ntagger a <a@b> 1 +0000\n\nt\n",
+            h[0]
+        );
+        f.write_object(ObjectType::Tag, data.as_bytes())
+    };
+    let (one, other) = (tag("one"), tag("other"));
+
+    // Each row is followed by `tip ^below`.
+    let walk = |row: &[(ObjectId, bool)]| {
+        let tips: Vec<WalkTip> = row
+            .iter()
+            .chain(&[(tip, false), (below, true)])
+            .map(|&(oid, excluded)| WalkTip {
+                oid,
+                excluded,
+                left: false,
+            })
+            .collect();
+        walk_commits_marked(&f.odb, &tips, &WalkOptions::default())
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|c| c.oid)
+            .collect::<Vec<_>>()
+    };
+    let (h2, not_h2, not_h3) = ((h[1], false), (h[1], true), (h[2], true));
+    let (tagged, not_tagged) = ((one, false), (one, true));
+
+    assert_eq!(walk(&[not_h2, tagged]), [tip]);
+    assert_eq!(walk(&[tagged, not_h2]), []);
+    assert_eq!(walk(&[not_h3, tagged, not_h2]), []);
+    // `h2` is excluded from its first naming on, before the tag is read.
+    assert_eq!(walk(&[h2, tagged, not_h2]), [tip]);
+    // So is the tag, whichever naming of it excludes it.
+    assert_eq!(walk(&[not_h2, tagged, tagged]), [tip]);
+    assert_eq!(walk(&[not_h2, tagged, not_tagged]), []);
+    // Another tag of the same commit is another object.
+    assert_eq!(walk(&[not_h2, tagged, (other, false)]), [tip]);
+    assert_eq!(walk(&[not_h2, tagged, (other, true)]), []);
 }

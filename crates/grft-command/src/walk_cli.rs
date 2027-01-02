@@ -20,6 +20,7 @@ use grft_core::revision::{
     RevisionError,
     WalkOptions,
     WalkOrder,
+    WalkTip,
     resolve_range_with_cwd,
 };
 
@@ -270,8 +271,6 @@ pub fn try_parse_walk_flag<'a>(
 /// The tips of a walk.
 #[derive(Default)]
 pub struct Tips {
-    pub positive: Vec<ObjectId>,
-    pub negative: Vec<ObjectId>,
     /// Both kinds with the name each was given by, in the order git reads
     /// them: the first to name a commit gives it its name.
     pub named: Vec<NamedTip>,
@@ -281,20 +280,30 @@ pub struct Tips {
 pub struct NamedTip {
     pub oid: ObjectId,
     pub name: Vec<u8>,
+    /// Left out of the walk, with what it reaches.
+    pub excluded: bool,
     /// The left side of `a...b`.
     pub left: bool,
 }
 
 impl Tips {
+    /// The tips as the walk takes them, in the order they were named.
+    pub fn walk_tips(&self) -> Vec<WalkTip> {
+        self.named
+            .iter()
+            .map(|tip| WalkTip {
+                oid: tip.oid,
+                excluded: tip.excluded,
+                left: tip.left,
+            })
+            .collect()
+    }
+
     fn push(&mut self, oid: ObjectId, excluded: bool, name: &[u8], left: bool) {
-        if excluded {
-            self.negative.push(oid);
-        } else {
-            self.positive.push(oid);
-        }
         self.named.push(NamedTip {
             oid,
             name: name.to_vec(),
+            excluded,
             left,
         });
     }

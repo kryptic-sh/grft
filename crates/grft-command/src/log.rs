@@ -10,10 +10,7 @@ use grft_core::object::{
     Commit,
     ObjectType,
 };
-use grft_core::revision::{
-    WalkTip,
-    walk_commits_marked,
-};
+use grft_core::revision::walk_commits_marked;
 
 use crate::pretty::{
     Clock,
@@ -229,11 +226,10 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     let tips = if opts.walk.inputs.is_empty() && !opts.walk.has_ref_selector {
         match store.resolve(b"HEAD") {
             Ok(Some(head)) => Tips {
-                positive: vec![head.oid],
-                negative: Vec::new(),
                 named: vec![NamedTip {
                     oid: head.oid,
                     name: b"HEAD".to_vec(),
+                    excluded: false,
                     left: false,
                 }],
             },
@@ -247,24 +243,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         }
     };
 
-    let marked: Vec<WalkTip> = if opts.format.pretty.needs_marks() {
-        tips.named
-            .iter()
-            .map(|tip| WalkTip {
-                oid: tip.oid,
-                left: tip.left,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let walked = walk_commits_marked(
-        &odb,
-        &tips.positive,
-        &tips.negative,
-        &opts.walk.walk,
-        &marked,
-    );
+    let walked = walk_commits_marked(&odb, &tips.walk_tips(), &opts.walk.walk);
     let (commits, marks) = match walked {
         Ok(walked) => walked,
         Err(err) => return fatal_bytes(stderr, err.to_string().as_bytes()),

@@ -65,11 +65,6 @@ impl Template {
     pub(super) fn needs_decorations(&self) -> bool {
         self.has(|what| matches!(what, Placeholder::Decorate(_)))
     }
-
-    /// Whether the walk has to say how it reached each commit (`%S`, `%m`).
-    pub(super) fn needs_marks(&self) -> bool {
-        self.has(|what| matches!(what, Placeholder::Source | Placeholder::Mark))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

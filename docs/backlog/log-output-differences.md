@@ -22,8 +22,26 @@ Probed against git 2.56.1; each needs a corpus case with its fix.
   refuses the commit from there.
 - **`--ancestry-path` with nothing excluded** is fatal in git
   (`--ancestry-path given but there are no bottom commits`); grft lists commits.
-  With `a...b` and other tips together it can list more than git.
+  With `a...b` and other tips together it can list more than git, and without
+  `a...b` too: `--ancestry-path c4 ^c5 ^c1` lists `c4` where git lists nothing,
+  with `c1` to `c4` in a line, `c5` merging `c1` and `c3`, and `c3` to `c5`
+  older than `c1`.
 - **`--first-parent`** can list commits in another order with `--boundary`, or
-  with a topological order and several tips.
+  with a topological order and several tips. With `--boundary` it can also list
+  other commits than git.
 - **`%S` under `--topo-order`, `--date-order` or `--author-date-order`:** git's
   answer can change with the commit-graph; grft gives one answer.
+- **Topological orders with a commit-graph**, where the walk stops early: git
+  can list other commits than it does without the graph; grft gives the answer
+  git gives without it.
+- **Commits read while a revision is parsed:** git's exclusion of parents goes
+  on through them too, and grft's through tips and walked commits only. Seen
+  with `~<n>`, with `<rev>^@` (which reads `<rev>`) and with the merge base
+  search of `a...b`: after twelve commits with rising dates and then `h1`, `h2`,
+  `h3`, each older than the last, `log h3~3 ^h3 ^c11` prints nothing in git and
+  `c12` in grft. It needs the revision parser to report what it read, and a
+  merge base search that reads what git's does.
+- **`^<rev>^@`** is an unknown revision to grft; git excludes the parents.
+- **`--ancestry-path` where the excluded commits are older than what they
+  exclude** can list nothing where git lists commits
+  (`--ancestry-path ^h2 c12 ^c5` on the history above).
