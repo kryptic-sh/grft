@@ -14,6 +14,10 @@ use std::io::{
 };
 
 use grft_core::config::parse_bool;
+use grft_core::object::{
+    AttributesScan,
+    scan_attributes,
+};
 use grft_core::repo::config::{
     PLATFORM_SYSTEM_CONFIG,
     vars as config_vars,
@@ -34,20 +38,15 @@ use crate::Context;
 /// to convert.
 const ATTRIBUTES_MAX_BYTES: u64 = 1 << 20;
 
+/// What git has before a path that it passes over when nothing is there.
+const OPTIONAL: &[u8] = b":(optional)";
+
 /// The longest path whose directories are searched for attributes.
 const PATH_MAX_BYTES: usize = 4096;
 
-/// The attributes that make git convert content.
-const CONVERTING: [&[u8]; 6] = [
-    b"text",
-    b"eol",
-    b"crlf",
-    b"ident",
-    b"filter",
-    b"working-tree-encoding",
-];
-
 const ATTRIBUTES: &str = "hash-object of a file that attributes may convert (use --no-filters)";
+const ATTRIBUTES_WARNING: &str =
+    "hash-object where git warns about an attributes file (use --no-filters)";
 const ATTRIBUTE_SOURCE: &str = "hash-object with attributes read from a tree (use --no-filters)";
 const ATTRIBUTE_FILES_UNKNOWN: &str =
     "hash-object where git's system-wide files are not known (set GRFT_GIT, or use --no-filters)";
@@ -191,39 +190,60 @@ impl<'a> Conversion<'a> {
         if self.settings.has_broken_filter() {
             return Some(BROKEN_FILTER);
         }
-        match self.system_attributes() {
+        let system = match self.system_attributes() {
             Err(why) => return Some(why),
-            Ok(Some(file)) if self.may_convert(&file) => return Some(ATTRIBUTES),
-            Ok(_) => {}
-        }
-        let global = match self.settings.attributes_file() {
-            Some(file) => match self.expand(file) {
-                Some(file) => Some(file),
-                None => return Some(ATTRIBUTES),
-            },
-            None => {
-                let set = |name: &str| {
-                    env.var(name)
-                        .map(path::from_arg)
-                        .filter(|value| !value.is_empty())
-                };
-                set("XDG_CONFIG_HOME")
-                    .map(|dir| [&dir[..], b"/git/attributes"].concat())
-                    .or_else(|| {
-                        env.var(config_vars::HOME).map(|home| {
-                            [&path::from_arg(home)[..], b"/.config/git/attributes"].concat()
-                        })
-                    })
-            }
+            Ok(system) => system,
+        };
+        let Some(global) = self.global_attributes() else {
+            return Some(ATTRIBUTES);
         };
         let info = self
             .repo
             .map(|repo| [repo.common_dir(), b"/info/attributes"].concat());
-        [global, info]
+        system
             .into_iter()
-            .flatten()
-            .any(|file| self.may_convert(&file))
-            .then_some(ATTRIBUTES)
+            .chain(global)
+            .chain(info)
+            .find_map(|file| self.reason(&file, true))
+    }
+
+    /// The user's attributes files: `core.attributesFile`, else git's file
+    /// under `XDG_CONFIG_HOME` or `HOME`. An optional one that cannot be
+    /// looked at is given together with the default. `None` for a name that
+    /// cannot be made out.
+    fn global_attributes(&self) -> Option<Vec<Vec<u8>>> {
+        let env = &self.cx.env;
+        let default = || {
+            let set = |name: &str| {
+                env.var(name)
+                    .map(path::from_arg)
+                    .filter(|value| !value.is_empty())
+            };
+            set("XDG_CONFIG_HOME")
+                .map(|dir| [&dir[..], b"/git/attributes"].concat())
+                .or_else(|| {
+                    env.var(config_vars::HOME).map(|home| {
+                        [&path::from_arg(home)[..], b"/.config/git/attributes"].concat()
+                    })
+                })
+        };
+        let Some(file) = self.settings.attributes_file() else {
+            return Some(default().into_iter().collect());
+        };
+        let Some(optional) = file.strip_prefix(OPTIONAL) else {
+            return Some(vec![self.expand(file)?]);
+        };
+        if optional.is_empty() {
+            return Some(default().into_iter().collect());
+        }
+        let file = self.expand(optional)?;
+        let there =
+            path::to_os(&path::join(&self.cwd, &file)).is_ok_and(|file| fs::metadata(file).is_ok());
+        Some(if there {
+            vec![file]
+        } else {
+            std::iter::once(file).chain(default()).collect()
+        })
     }
 
     /// git's system-wide attributes file, `gitattributes` beside its own
@@ -290,67 +310,71 @@ impl<'a> Conversion<'a> {
             return Some(ATTRIBUTES);
         }
         let resolved = resolve_dots(path);
-        let found = [path, &resolved].into_iter().any(|path| {
+        [path, &resolved].into_iter().find_map(|path| {
             let directories = path
                 .iter()
                 .enumerate()
                 .filter(|&(_, &b)| path::is_dir_sep(b))
                 .map(|(i, _)| &path[..=i]);
-            std::iter::once(&b""[..]).chain(directories).any(|dir| {
-                let file = [dir, b".gitattributes"].concat();
-                self.may_convert_in_tree(&file)
-                    || work_tree
-                        .is_some_and(|top| self.may_convert_in_tree(&path::join(top, &file)))
-            })
-        });
-        found.then_some(ATTRIBUTES)
+            std::iter::once(&b""[..])
+                .chain(directories)
+                .find_map(|dir| {
+                    let file = [dir, b".gitattributes"].concat();
+                    let below_top = work_tree.map(|top| path::join(top, &file));
+                    std::iter::once(file)
+                        .chain(below_top)
+                        .find_map(|file| self.reason_in_tree(&file, work_tree))
+                })
+        })
     }
 
-    /// As [`Self::may_convert`], for a `.gitattributes`: git does not follow
-    /// a link there, and warns about it, which is not built.
-    fn may_convert_in_tree(&self, file: &[u8]) -> bool {
-        let is_link = path::to_os(&path::join(&self.cwd, file))
+    /// As [`Self::reason`], for a `.gitattributes`: git does not follow a
+    /// link there, and warns about it, which is not built. Only the one at
+    /// the top of the work tree may define macros.
+    fn reason_in_tree(&self, file: &[u8], work_tree: Option<&[u8]>) -> Option<&'static str> {
+        let full = path::join(&self.cwd, file);
+        let is_link = path::to_os(&full)
             .is_ok_and(|file| fs::symlink_metadata(file).is_ok_and(|m| m.is_symlink()));
-        is_link || self.may_convert(file)
+        if is_link {
+            return Some(ATTRIBUTES);
+        }
+        let top = work_tree.is_some_and(|top| {
+            resolve_dots(&full) == resolve_dots(&path::join(top, b".gitattributes"))
+        });
+        self.reason(file, top)
     }
 
-    /// Whether the attributes file `file`, from where git runs, sets an
-    /// attribute that converts.
-    fn may_convert(&self, file: &[u8]) -> bool {
+    /// Why the attributes file `file`, from where git runs, refuses.
+    fn reason(&self, file: &[u8], macros_allowed: bool) -> Option<&'static str> {
         if file.is_empty() {
-            return false;
+            return None;
         }
-        let Ok(file) = path::to_os(&path::join(&self.cwd, file)).map(|p| p.into_owned()) else {
-            return false;
-        };
+        let file = path::to_os(&path::join(&self.cwd, file))
+            .map(|p| p.into_owned())
+            .ok()?;
         match fs::metadata(&file) {
-            Ok(metadata) if metadata.is_dir() => return false,
+            Ok(metadata) if metadata.is_dir() => return None,
             Ok(_) => {}
             Err(err) => {
-                return !matches!(
+                return (!matches!(
                     err.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                );
+                ))
+                .then_some(ATTRIBUTES);
             }
         }
         let mut data = Vec::new();
         let read =
             File::open(&file).and_then(|f| f.take(ATTRIBUTES_MAX_BYTES + 1).read_to_end(&mut data));
-        read.is_err() || data.len() as u64 > ATTRIBUTES_MAX_BYTES || sets_converting(&data)
+        if read.is_err() || data.len() as u64 > ATTRIBUTES_MAX_BYTES {
+            return Some(ATTRIBUTES);
+        }
+        match scan_attributes(&data, macros_allowed) {
+            AttributesScan::Inert => None,
+            AttributesScan::Converts => Some(ATTRIBUTES),
+            AttributesScan::Warns => Some(ATTRIBUTES_WARNING),
+        }
     }
-}
-
-/// Whether a line of an attributes file, macro definitions included, sets
-/// an attribute of [`CONVERTING`]. Unsetting one converts nothing.
-fn sets_converting(data: &[u8]) -> bool {
-    data.split(|&b| b == b'\n')
-        .map(<[u8]>::trim_ascii_start)
-        .filter(|line| !line.starts_with(b"#"))
-        .flat_map(|line| line.split(u8::is_ascii_whitespace))
-        .any(|word| {
-            let name = word.split(|&b| b == b'=').next().unwrap_or_default();
-            CONVERTING.contains(&name)
-        })
 }
 
 /// `path` with its `.` and `..` components resolved by text alone.
@@ -375,30 +399,6 @@ fn resolve_dots(path: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn attributes_that_convert() {
-        for text in [
-            "*.txt text",
-            "*.c\teol=lf",
-            "* text=auto\r",
-            "[attr]mine filter=x",
-            "*.bin -diff crlf=input",
-            "a working-tree-encoding=UTF-16",
-        ] {
-            assert!(sets_converting(text.as_bytes()), "{text}");
-        }
-        for text in [
-            "",
-            "# * text",
-            "*.png binary",
-            "*.png -text !eol",
-            "*.rtf diff=astextplain",
-            "*.o export-ignore",
-        ] {
-            assert!(!sets_converting(text.as_bytes()), "{text}");
-        }
-    }
 
     #[test]
     fn dots_are_resolved_by_text() {

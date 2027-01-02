@@ -218,7 +218,7 @@ pub(super) fn parse<'a>(
         if arg == b"--help-all" {
             return Err(Stop::Help);
         }
-        if arg == b"--help" {
+        if arg == b"--help" || arg.starts_with(b"--git-completion-helper") {
             return Err(Stop::NotImplemented(arg));
         }
         if let Some(whole) = arg.strip_prefix(b"--") {
@@ -272,6 +272,12 @@ pub(super) fn parse<'a>(
                     };
                     options.kind = value;
                     break;
+                }
+                // git reads a `-` among the switches as the start of a long
+                // name, and knows none there.
+                b'-' => {
+                    let message = [b"unknown option `", &switches[i + 1..], b"'"].concat();
+                    return Err(usage_error(stderr, &message));
                 }
                 _ if switch.is_ascii() => {
                     let message = [b"unknown switch `", &[switch][..], b"'"].concat();

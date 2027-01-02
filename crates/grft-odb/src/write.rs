@@ -12,7 +12,10 @@ use std::io::{
     Read,
     Write,
 };
-use std::path::Path;
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -105,12 +108,34 @@ pub enum WriteError {
     /// The temporary file could not be made for another reason.
     #[error("unable to create temporary file")]
     CreateTemp(#[source] io::Error),
-    /// Writing, flushing or setting permissions failed.
+    /// Writing the temporary file failed.
     #[error("unable to write loose object file")]
     Write(#[source] io::Error),
+    /// The temporary file could not be flushed to disk.
+    #[error("fsync error on '{}'", .path.display())]
+    Sync {
+        /// The temporary file.
+        path: PathBuf,
+        /// What the OS said.
+        source: io::Error,
+    },
     /// The finished file could not be given the object's name.
-    #[error("unable to move loose object file into place")]
-    Publish(#[source] io::Error),
+    #[error("unable to write file {}", .path.display())]
+    Publish {
+        /// The object's path.
+        path: PathBuf,
+        /// What the OS said.
+        source: io::Error,
+    },
+    /// The object is in place, and could not be given the permissions it is
+    /// to be shared with.
+    #[error("unable to set permission to '{}'", .path.display())]
+    SetPermissions {
+        /// The object's path.
+        path: PathBuf,
+        /// What the OS said.
+        source: io::Error,
+    },
     /// The reader of the content failed.
     #[error("unable to read the object's content")]
     Read(#[source] io::Error),
@@ -240,13 +265,15 @@ impl Odb {
         // and git report it.
         temp.publish(file, &path, options)
             .map_err(|err| match err {
-                WriteError::Publish(err)
+                WriteError::Publish { source, .. }
                     if matches!(
-                        err.kind(),
-                        io::ErrorKind::PermissionDenied | io::ErrorKind::NotADirectory
+                        source.kind(),
+                        io::ErrorKind::PermissionDenied
+                            | io::ErrorKind::NotADirectory
+                            | io::ErrorKind::NotFound
                     ) =>
                 {
-                    create_error(err)
+                    create_error(source)
                 }
                 other => other,
             })?;
@@ -298,7 +325,11 @@ fn copy_content(
 /// shared as `shared` says.
 fn create_fanout(fanout: &Path, shared: &SharedRepository) -> Result<(), WriteError> {
     match fs::create_dir(fanout) {
-        Ok(()) => permissions::share(fanout, shared),
+        Ok(()) => permissions::share(fanout, shared).map_err(|err| match err {
+            // git says this of a directory it cannot share too.
+            permissions::ShareError::Io(err) => WriteError::CreateTemp(err),
+            permissions::ShareError::Refused(err) => err.into(),
+        }),
         // Something else there shows when the file is made in it.
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(err) => Err(create_error(err)),

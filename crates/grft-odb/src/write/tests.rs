@@ -276,3 +276,21 @@ fn a_fan_out_directory_that_is_a_file_is_said_so() {
     }
     assert_eq!(files(dir.path()), ["ce"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fan_out_link_that_leads_nowhere_is_said_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let odb = Odb::open(dir.path(), Sha1);
+    let fanout = odb.loose_path(&hello(Sha1));
+    std::os::unix::fs::symlink("nowhere", fanout.parent().unwrap()).unwrap();
+    let options = WriteOptions::default();
+    let from_bytes = odb.write_object(ObjectType::Blob, b"hello\n", &options);
+    let from_reader = odb.write_object_from(ObjectType::Blob, 6, &mut &b"hello\n"[..], &options);
+    for got in [from_bytes, from_reader] {
+        assert!(
+            matches!(&got, Err(WriteError::CreateTemp(e)) if e.kind() == io::ErrorKind::NotFound),
+            "{got:?}"
+        );
+    }
+}

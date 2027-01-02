@@ -9,12 +9,12 @@ setup = [
   { write = "a", content = "hello\n" },
   { write = "empty", content = "" },
   { write = "crlf", content = "a\r\nb\r\n" },
-  { write = "d/nul", content = "a\u0000b" },
+  { write = "d/zero-byte", content = "a\u0000b" },
 ]
 run = [
-  "hash-object a empty crlf d/nul",
+  "hash-object a empty crlf d/zero-byte",
   "hash-object -w a",
-  "hash-object -w -t blob a empty crlf d/nul a",
+  "hash-object -w -t blob a empty crlf d/zero-byte a",
   "hash-object -wtblob --no-filters -- crlf",
   "count-objects",
 ]
@@ -160,6 +160,8 @@ run = [
   "hash-object --bogus",
   "hash-object -x",
   "hash-object -é",
+  "hash-object -w-foo a",
+  "hash-object -w-",
   "hash-object -t",
   "hash-object --path",
   "hash-object --stdin=1",
@@ -216,13 +218,13 @@ setup = [
   "init -q",
   { write = "empty", content = "" },
   { write = "junk", content = "junk\n" },
-  { write = "nul", content = "tree \u0000" },
+  { write = "zero", content = "tree \u0000" },
   { write = "tree", content = "tree abc\n" },
 ]
 run = [
   "hash-object -t commit empty",
   "hash-object -t commit junk",
-  "hash-object -w -t commit nul",
+  "hash-object -w -t commit zero",
   "hash-object -t commit tree",
   "hash-object -t tag empty",
   "hash-object -t tag junk",
@@ -286,6 +288,10 @@ name = "hash_object_checks_the_entries_of_a_sha1_tree"
 formats = ["sha1"]
 setup = [
   "init -q",
+  { write = "behind", content = "120000 x\\.git\u200cmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "twice-named", content = "120000 .gitattributes:\\.gitmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011120000 .gitmodules:\\.gitmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "prefix", content = "40000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a/b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "forgotten", content = "100644 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a.x\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 b.x\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a.y\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
   { write = "ok", content = "100644 a.c\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
   { write = "modes", content = "100664 b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011040000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
   { write = "names", content = "100644 .\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 ..\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 GIT~1\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a/b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
@@ -302,6 +308,10 @@ run = [
   "hash-object -t tree twice",
   "hash-object -t tree short",
   "hash-object -w -t tree empty-name",
+  "hash-object -t tree behind",
+  "hash-object -t tree twice-named",
+  "hash-object -t tree prefix",
+  "hash-object -t tree forgotten",
 ]
 
 [[cases]]
@@ -359,6 +369,9 @@ run = [
   "-c core.autocrlf=x hash-object a",
   "-c core.compression=x hash-object a",
   "-c filter.x.clean hash-object --stdin",
+  "-c core.fsync=none -c core.fsyncObjectFiles=true hash-object -w a",
+  "-c core.attributesfile=:(optional)missing hash-object a",
+  "-c core.excludesfile=~grft-no-such-user/x hash-object --no-filters a",
 ]
 
 # Attributes that only mark files binary or for diffs convert nothing, and
@@ -411,3 +424,16 @@ run = [
   "hash-object -t tree notblob",
   "hash-object -w -t tree alias both",
 ]
+
+# The message ends with what the OS says.
+[[cases]]
+name = "hash_object_cannot_write_into_what_is_no_directory"
+platforms = ["unix"]
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "a", content = "hello\n" },
+  { write = ".git/objects/ce", content = "" },
+]
+run = "hash-object -w a"
+expect_status = 128

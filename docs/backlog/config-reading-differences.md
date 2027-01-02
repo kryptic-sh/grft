@@ -19,3 +19,6 @@ case and a fix.
   on a key with no value prints two `error:` lines, an empty line on stdout and
   exits 0 in git. grft adds `fatal: error processing config file(s)` and
   exits 128.
+- **A `~` that names no home in `core.attributesfile` or `core.excludesfile`:**
+  git stops in every command that reads the `core` settings. grft does in
+  `hash-object` only.

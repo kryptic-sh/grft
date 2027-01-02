@@ -50,8 +50,8 @@ crates/
 ├── grft-core/          # lib: the git library, re-exporting the split crates
 ├── grft-config/        # lib: config syntax, lookups, value types, -c config
 ├── grft-hash/          # lib: object IDs, SHA-1 and SHA-256, and the shallow file
-├── grft-object/        # lib: git object parsing and formatting (blob, tree, commit, tag)
-├── grft-odb/           # lib: object database reading (loose objects)
+├── grft-object/        # lib: git object parsing, checks and formatting
+├── grft-odb/           # lib: object database (loose objects and packfiles)
 ├── grft-refs/          # lib: reference storage reading (loose refs, packed-refs,
 │                       #      symrefs, and reflogs)
 ├── grft-repo/          # lib: finding a repository, its config files and format,

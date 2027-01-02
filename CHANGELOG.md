@@ -86,7 +86,8 @@ type and size can still be read.
   commits and tags, `check_object` (with `Checked` and `CheckError`), which
   refuses the malformed objects `git hash-object` refuses, `check_attributes`,
   `check_submodule`, `DotFile` and their messages for the blobs a tree names,
-  and `unquote_c_style`.
+  `scan_attributes` (with `AttributesScan`), which says whether an attributes
+  file may have git convert or warn, and `unquote_c_style`.
 - The `grft-odb` crate (`grft_core::odb`): reads loose objects and packs, with
   multi-pack-index, alternates and commit-graph. Objects over 64 MiB are refused
   unless `Odb::with_max_object_bytes` raises the limit. It also writes loose
@@ -130,6 +131,8 @@ type and size can still be read.
 
 ### Fixed
 
+- An operation the system does not permit (`EPERM`) is reported as
+  `Operation not permitted`, as git reports it, not as `Permission denied`.
 - On Windows, `HOME` is used as it is set, as git uses it, for the name of
   `<HOME>/.config/git/config` in messages that name that file, and where the
   owner check compares a directory with it; only `~` expansion turns its

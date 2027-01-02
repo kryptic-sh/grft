@@ -10,4 +10,8 @@ characters as `?`) is matched.
 The same holds for `fatal: bad shallow line: <line>`: `ShallowError::BadLine`
 keeps the line's bytes, and its `Display`, which the commands write, does not.
 
+A `-` among short options (`cat-file -p-foo`) gets `unknown option` and what
+follows it in git. grft says so in `hash-object`; its other commands, each with
+its own copy of that parsing, say ``unknown switch `-'``.
+
 The library's errors and the CLI need a byte-exact way to write these messages.

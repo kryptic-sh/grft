@@ -96,11 +96,27 @@ impl Settings {
             FATAL
         })?;
         let mut keys = KeyResolver::default();
-        let entries = loaded
+        let entries: Vec<_> = loaded
             .into_iter()
             .map(|item| (keys.resolve(&item.entry), item))
             .collect();
-        Ok(Self { entries })
+        let settings = Self { entries };
+        if let Some(value) = settings.unexpandable_path(&interpolation) {
+            let said = [&b"failed to expand user dir in: '"[..], value, b"'"].concat();
+            return Err(fatal_bytes(stderr, &said));
+        }
+        Ok(settings)
+    }
+
+    /// The first value of a path that git expands as it reads it, here for
+    /// no use of its own, and cannot: a `~` that names no home.
+    fn unexpandable_path(&self, interpolation: &Interpolation) -> Option<&[u8]> {
+        self.entries
+            .iter()
+            .filter(|(name, _)| name == b"core.attributesfile" || name == b"core.excludesfile")
+            .filter_map(|(_, item)| item.entry.value())
+            .map(|value| value.strip_prefix(b":(optional)").unwrap_or(value))
+            .find(|value| value.starts_with(b"~") && interpolation.expand(value).is_err())
     }
 
     fn last(&self, name: &str) -> Option<&Loaded> {
@@ -201,11 +217,10 @@ impl Settings {
         let compression_level = level.map_or(defaults.compression_level, |level| {
             u32::try_from(level).unwrap_or(ZLIB_DEFAULT_LEVEL)
         });
-        let object_files = self.value("core.fsyncobjectfiles").map(parse_bool);
-        let fsync = match self.value("core.fsync") {
-            Some(list) => syncs_loose_objects(list.unwrap_or_default()),
-            None => object_files == Some(Some(true)),
-        };
+        let fsync = flushes_objects(
+            self.value("core.fsync").flatten(),
+            self.value("core.fsyncobjectfiles").map(parse_bool),
+        );
         WriteOptions {
             compression_level,
             shared: self
@@ -220,14 +235,22 @@ impl Settings {
     }
 }
 
+/// Whether loose objects are flushed to disk: where the `core.fsync` list
+/// names them, and where `core.fsyncObjectFiles` is true whatever the list
+/// says.
+fn flushes_objects(list: Option<&[u8]>, object_files: Option<Option<bool>>) -> bool {
+    list.is_some_and(syncs_loose_objects) || object_files == Some(Some(true))
+}
+
 /// Whether the `core.fsync` list names loose objects, which the default
-/// leaves out: an item names every component it is the start of.
+/// leaves out: an item names every component it is the start of. A `-` with
+/// nothing after it ends the list.
 fn syncs_loose_objects(list: &[u8]) -> bool {
     const HOLDING: [&[u8]; 5] = [b"loose-object", b"objects", b"committed", b"added", b"all"];
-    list.split(|&b| b == b',').any(|item| {
-        let item = item.trim_ascii_start();
-        !item.is_empty() && HOLDING.iter().any(|name| name.starts_with(item))
-    })
+    list.split(|&b| b == b',')
+        .map(<[u8]>::trim_ascii_start)
+        .take_while(|&item| item != b"-")
+        .any(|item| !item.is_empty() && HOLDING.iter().any(|name| name.starts_with(item)))
 }
 
 /// A number as `strtol` reads all of it in base 8, if it is one.
@@ -327,6 +350,26 @@ mod tests {
         }
         for list in ["", "none", "pack", "-loose-object", "index,reference"] {
             assert!(!syncs_loose_objects(list.as_bytes()), "{list}");
+        }
+    }
+
+    #[test]
+    fn either_setting_has_objects_flushed() {
+        let on = Some(Some(true));
+        for (list, object_files, expected) in [
+            (None, None, false),
+            (None, on, true),
+            (Some("none"), on, true),
+            (Some("-loose-object"), on, true),
+            (Some("loose-object"), Some(Some(false)), true),
+            (Some("pack"), None, false),
+            (Some("-,loose-object"), None, false),
+        ] {
+            assert_eq!(
+                flushes_objects(list.map(str::as_bytes), object_files),
+                expected,
+                "{list:?} {object_files:?}"
+            );
         }
     }
 }

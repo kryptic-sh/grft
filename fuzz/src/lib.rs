@@ -29,10 +29,19 @@ use grft_hash::{
     parse_shallow,
 };
 use grft_object::{
+    AttributesScan,
+    CheckError,
     Commit,
     Identity,
+    ObjectType,
     Tag,
     Tree,
+    check_attributes,
+    check_object,
+    check_submodule,
+    quote_path_c_style,
+    scan_attributes,
+    unquote_c_style,
 };
 use grft_odb::alternates::{
     parse_alternate_env_list,
@@ -111,6 +120,10 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("commit_graph", commit_graph),
     ("alternates", alternates),
     ("shallow", shallow),
+    ("check_object", object_checks),
+    ("dot_blobs", dot_blobs),
+    ("attributes", attributes),
+    ("unquote", unquote),
 ];
 
 /// How many entries of one input have their lookups checked: each lookup
@@ -1157,4 +1170,80 @@ pub fn shallow(data: &[u8]) {
             }
         }
     }
+}
+
+/// Fails if what began at `started` took longer than an input of `len`
+/// bytes may: a floor for a loaded machine, and then time in proportion.
+fn within_time(started: std::time::Instant, len: usize) {
+    let kibibytes = u32::try_from(len / 1024).unwrap_or(u32::MAX);
+    let limit = CHECK_TIME_FLOOR.saturating_add(CHECK_TIME_PER_KIB.saturating_mul(kibibytes));
+    let took = started.elapsed();
+    assert!(took < limit, "{len} bytes took {took:?}");
+}
+
+const CHECK_TIME_FLOOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+const CHECK_TIME_PER_KIB: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// The checks of a tree, commit and tag before one is hashed, in both
+/// formats: never a panic, a refusal says why, and time in proportion to
+/// the input.
+pub fn object_checks(data: &[u8]) {
+    let started = std::time::Instant::now();
+    for format in [ObjectFormat::Sha1, ObjectFormat::Sha256] {
+        for kind in [ObjectType::Tree, ObjectType::Commit, ObjectType::Tag] {
+            match check_object(format, kind, data, &|name| !name.contains(&b' ')) {
+                Ok(checked) => assert!(
+                    checked
+                        .modules
+                        .iter()
+                        .chain(&checked.attributes)
+                        .all(|oid| oid.format() == format)
+                ),
+                Err(CheckError::Malformed(lines)) => assert!(!lines.is_empty()),
+            }
+        }
+    }
+    within_time(started, data.len());
+}
+
+/// The blobs a tree's `.gitmodules` and `.gitattributes` entries name.
+pub fn dot_blobs(data: &[u8]) {
+    let started = std::time::Instant::now();
+    let _ = check_attributes(data);
+    for entry in Parser::blob(data, b"fuzz").map_while(Result::ok) {
+        let _ = check_submodule(&entry.name(), entry.value());
+    }
+    within_time(started, data.len());
+}
+
+/// An attributes file: a scan that finds it inert where macros are allowed
+/// finds no line converting where they are not.
+pub fn attributes(data: &[u8]) {
+    let started = std::time::Instant::now();
+    let allowed = scan_attributes(data, true);
+    let below = scan_attributes(data, false);
+    if allowed == AttributesScan::Inert {
+        assert_ne!(below, AttributesScan::Converts);
+    }
+    within_time(started, data.len());
+}
+
+/// A C-quoted path: what is read is no longer than what held it, and any
+/// bytes quoted read back as they were.
+pub fn unquote(data: &[u8]) {
+    let started = std::time::Instant::now();
+    if let Some((path, rest)) = unquote_c_style(data) {
+        assert!(path.len() + rest.len() + 2 <= data.len());
+    }
+    for quote_non_ascii in [false, true] {
+        let mut quoted = Vec::new();
+        quote_path_c_style(data, quote_non_ascii, &mut quoted).expect("a Vec takes all");
+        // A name with nothing to escape is written bare.
+        if quoted != data {
+            let read = unquote_c_style(&quoted).map(|(path, rest)| (path, rest.len()));
+            assert_eq!(read, Some((data.to_vec(), 0)));
+        }
+    }
+    within_time(started, data.len());
 }

@@ -60,6 +60,33 @@ fn trees() {
         (file(b"x\\GIT~1 ."), &["hasDotgit"]),
         (file(b".g\xe2\x80\x8cit"), &["hasDotgit"]),
         (file(b".gitx"), &[]),
+        // Behind a `\` only the rules of NTFS hold.
+        (entry("120000", b"x\\.git\xe2\x80\x8cmodules"), &[]),
+        (
+            entry("120000", b".gitmodules:\\.gitmodules"),
+            &["gitmodulesSymlink", "gitmodulesSymlink"],
+        ),
+        (
+            entry("120000", b".gitattributes:\\.gitmodules"),
+            &["gitattributesSymlink", "gitmodulesSymlink"],
+        ),
+        (
+            [dir(b"a"), file(b"a/b")].concat(),
+            &["fullPathname", "treeNotSorted"],
+        ),
+        // Looking `b` up forgets `a`.
+        (
+            [
+                file(b"a"),
+                file(b"a.x"),
+                file(b"b.x"),
+                dir(b"b"),
+                file(b"a.y"),
+                dir(b"a"),
+            ]
+            .concat(),
+            &["treeNotSorted"],
+        ),
         (file(b".git\x80"), &["hasDotgit"]),
         (file(b".git\xef\xbf\xbfz"), &["hasDotgit"]),
         (file(b".git\xc2\x80"), &[]),
@@ -267,4 +294,12 @@ fn submodule_variables() {
     ] {
         assert_eq!(ids(variable, value), expected, "{variable}={value}");
     }
+}
+
+/// Each part after a `\\` of this name was once read to the end of it.
+#[test]
+fn a_long_name_of_many_parts_is_checked_at_once() {
+    let name = "\\\u{e9}".repeat(1_000_000);
+    let data = entry("100644", name.as_bytes());
+    assert_eq!(said(ObjectType::Tree, &data), ["largePathname"]);
 }

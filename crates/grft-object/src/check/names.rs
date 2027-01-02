@@ -23,7 +23,8 @@ fn hfs_is(mut name: &[u8], target: &[u8]) -> bool {
             continue;
         }
         if !byte.is_ascii() {
-            let next = name
+            // A character takes four bytes at most.
+            let next = name[..name.len().min(4)]
                 .utf8_chunks()
                 .next()
                 .and_then(|chunk| chunk.valid().chars().next());
@@ -102,16 +103,29 @@ fn is_short_name(name: &[u8], long: &[u8], hashed: &[u8]) -> bool {
     (numbered || hashed) && ntfs_trailing(rest, false)
 }
 
-/// Whether HFS+ or NTFS opens `name` as the file `long`.
-fn is_file(name: &[u8], long: &[u8], hashed: &[u8]) -> bool {
-    hfs_is(name, long)
-        || after(name, long).is_some_and(|rest| ntfs_trailing(rest, false))
+/// Whether NTFS opens `name` as the file `long`.
+fn is_ntfs_file(name: &[u8], long: &[u8], hashed: &[u8]) -> bool {
+    after(name, long).is_some_and(|rest| ntfs_trailing(rest, false))
         || is_short_name(name, long, hashed)
 }
 
+/// Whether HFS+ or NTFS opens `name` as the file `long`.
+fn is_file(name: &[u8], long: &[u8], hashed: &[u8]) -> bool {
+    hfs_is(name, long) || is_ntfs_file(name, long, hashed)
+}
+
 pub(super) fn is_dot_gitmodules(name: &[u8]) -> bool {
-    // git takes this one behind a `\` too.
-    components(name).any(|part| is_file(part, b".gitmodules", b"gi7eba"))
+    is_file(name, b".gitmodules", b"gi7eba")
+}
+
+/// How many of the parts after a `\` in `name` NTFS opens as `.gitmodules`.
+/// git looks behind a `\` for this file and `.git` only, and by the rules of
+/// NTFS alone.
+pub(super) fn gitmodules_behind_backslashes(name: &[u8]) -> usize {
+    components(name)
+        .skip(1)
+        .filter(|part| is_ntfs_file(part, b".gitmodules", b"gi7eba"))
+        .count()
 }
 
 pub(super) fn is_dot_gitattributes(name: &[u8]) -> bool {

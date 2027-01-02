@@ -2,16 +2,16 @@
 //! [`quote_path_c_style`](crate::quote_path_c_style).
 
 /// The bytes that `quoted`, which starts with `"`, stands for up to the
-/// closing `"`; what follows that is left alone. `None` if there is no
-/// closing quote or an escape git does not know.
-pub fn unquote_c_style(quoted: &[u8]) -> Option<Vec<u8>> {
+/// closing `"`, and what follows that. `None` if there is no closing quote
+/// or an escape git does not know.
+pub fn unquote_c_style(quoted: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     let mut rest = quoted.strip_prefix(b"\"")?;
     let mut out = Vec::new();
     loop {
         let (&byte, after) = rest.split_first()?;
         rest = after;
         match byte {
-            b'"' => return Some(out),
+            b'"' => return Some((out, rest)),
             b'\\' => {
                 let (&escape, after) = rest.split_first()?;
                 rest = after;
@@ -56,7 +56,8 @@ mod tests {
             (br#""a\"b""#, b"a\"b"),
             (br#""\a\b\f\n\r\t\v\\""#, b"\x07\x08\x0c\n\r\t\x0b\\"),
         ] {
-            assert_eq!(unquote_c_style(line).as_deref(), Some(path), "{line:?}");
+            let got = unquote_c_style(line).map(|(path, _)| path);
+            assert_eq!(got.as_deref(), Some(path), "{line:?}");
         }
     }
 
@@ -72,7 +73,13 @@ mod tests {
             br#""\400""#,
             br#""x\"#,
         ] {
-            assert_eq!(unquote_c_style(line), None, "{line:?}");
+            assert!(unquote_c_style(line).is_none(), "{line:?}");
         }
+    }
+
+    #[test]
+    fn what_follows_the_closing_quote_is_left() {
+        let got = unquote_c_style(br#""a"text x"#);
+        assert_eq!(got, Some((b"a".to_vec(), &b"text x"[..])));
     }
 }

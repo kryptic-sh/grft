@@ -6,21 +6,29 @@ use std::path::Path;
 
 use super::{
     SharedRepository,
-    WriteError,
+    SharedRepositoryError,
 };
+
+/// Why a path was not given its shared permissions.
+pub(super) enum ShareError {
+    /// The setting is one git refuses.
+    Refused(SharedRepositoryError),
+    /// The permissions could not be read or set.
+    Io(io::Error),
+}
 
 /// Gives the file or directory `path` the permissions `shared` asks for.
 ///
 /// # Errors
 ///
-/// Returns [`WriteError::Shared`] for a setting git refuses, and
-/// [`WriteError::Write`] if the permissions cannot be read or set.
-pub(super) fn share(path: &Path, shared: &SharedRepository) -> Result<(), WriteError> {
+/// Returns [`ShareError::Refused`] for a setting git refuses, and
+/// [`ShareError::Io`] if the permissions cannot be read or set.
+pub(super) fn share(path: &Path, shared: &SharedRepository) -> Result<(), ShareError> {
     match shared {
         SharedRepository::Umask => Ok(()),
-        SharedRepository::Refused(err) => Err(err.clone().into()),
+        SharedRepository::Refused(err) => Err(ShareError::Refused(err.clone())),
         SharedRepository::Group | SharedRepository::Everybody | SharedRepository::Mode(_) => {
-            apply(path, shared).map_err(WriteError::Write)
+            apply(path, shared).map_err(ShareError::Io)
         }
     }
 }

@@ -16,6 +16,7 @@ use std::io::{
     Read,
     Write,
 };
+use std::path::Path;
 
 use grft_core::hash::{
     ObjectFormat,
@@ -87,15 +88,15 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         Ok(repo) => repo,
         Err(code) => return code,
     };
+    let settings = match Settings::load(cx, repo.as_ref(), stderr) {
+        Ok(settings) => settings,
+        Err(code) => return code,
+    };
     if let Some(conflict) = options.conflict() {
         let _ = writeln!(stderr, "error: {conflict}");
         options::write_usage(stderr);
         return USAGE;
     }
-    let settings = match Settings::load(cx, repo.as_ref(), stderr) {
-        Ok(settings) => settings,
-        Err(code) => return code,
-    };
     let mut command = match Command::new(cx, &options, repo.as_ref(), &settings, stderr) {
         Ok(command) => command,
         Err(code) => return code,
@@ -275,10 +276,11 @@ impl<'a> Command<'a> {
         let mut lines = BufReader::new(source.file);
         loop {
             let mut line = Vec::new();
+            // A read that fails ends the paths, as the end of them does.
             let read = (&mut lines)
                 .take(LINE_MAX_BYTES)
                 .read_until(b'\n', &mut line)
-                .map_err(|e| fatal_bytes(stderr, path::os_error_message(&e).as_bytes()))?;
+                .unwrap_or(0);
             if read == 0 {
                 return Ok(());
             }
@@ -294,8 +296,10 @@ impl<'a> Command<'a> {
                 ));
             }
             if line.first() == Some(&b'"') {
-                line = unquote_c_style(&line)
+                // What follows the closing quote is not looked at.
+                let (path, _) = unquote_c_style(&line)
                     .ok_or_else(|| fatal_bytes(stderr, b"line is badly quoted"))?;
+                line = path;
             }
             // The OS takes a path up to its first NUL.
             if let Some(nul) = line.iter().position(|&b| b == 0) {
@@ -368,13 +372,16 @@ impl<'a> Command<'a> {
             Ok(source) if !source.is_dir => source,
             _ => return Err(self.unable(vpath, stderr)),
         };
+        // Whether this is a blob git streams, for its size.
+        let mut big = false;
         if let Some(size) = source.size {
             let threshold = self
                 .settings
                 .big_file_threshold()
                 .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
+            big = kind == ObjectType::Blob && size > threshold;
             // git streams such a blob into a pack.
-            if self.store.is_some() && kind == ObjectType::Blob && size > threshold {
+            if big && self.store.is_some() {
                 return Err(not_implemented(
                     stderr,
                     Some(b"hash-object -w of a file over core.bigFileThreshold"),
@@ -382,33 +389,38 @@ impl<'a> Command<'a> {
             }
         }
         let checked = kind != ObjectType::Blob && !options.literally;
+        // What is only hashed is read in parts. What is written is held, as
+        // git holds it, which puts its temporary file where git puts it. A
+        // file read past its start is streamed only where git streams it.
+        let streamed = !checked && self.store.is_none() && (source.offset == 0 || big);
         match source.size {
-            Some(size) if !checked => {
+            Some(size) if streamed => {
                 let mut reader = Guarded::new((&mut source.file).take(size), guard);
-                let result = match &self.store {
-                    Some(store) => {
-                        store
-                            .odb
-                            .write_object_from(kind, size, &mut reader, &store.options)
-                    }
-                    None => hash_object_from(self.format, kind, size, &mut reader),
-                };
+                let result = hash_object_from(self.format, kind, size, &mut reader);
                 if let Some(why) = reader.refusal() {
                     return Err(not_implemented(stderr, Some(why.as_bytes())));
+                }
+                // A blob git streams it reads; anything else it maps.
+                if !big && source.leave_mapped(size).is_err() {
+                    return Err(self.unable(vpath, stderr));
                 }
                 result.map_err(|e| self.failed(&e, vpath, stderr))
             }
             size => {
                 let mut data = Vec::new();
                 let read = match size {
-                    Some(size) => (&mut source.file)
-                        .take(size)
-                        .read_to_end(&mut data)
-                        .map(|n| n as u64 == size),
+                    Some(size) => source.read_regular(size, &mut data),
                     None => source.file.read_to_end(&mut data).map(|_| true),
                 };
-                if !matches!(read, Ok(true)) {
-                    return Err(self.unable(vpath, stderr));
+                match read {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        let named = vpath.unwrap_or(b"<unknown>");
+                        let said = [&b"short read while indexing "[..], named].concat();
+                        let _ = stderr.write_all(&repo::report_line("error", &said));
+                        return Err(self.unable(vpath, stderr));
+                    }
+                    Err(_) => return Err(self.unable(vpath, stderr)),
                 }
                 if let Some(why) = guard.refusal(&data) {
                     return Err(not_implemented(stderr, Some(why.as_bytes())));
@@ -482,6 +494,21 @@ impl<'a> Command<'a> {
         fatal_bytes(stderr, &[b"Unable to ", verb, b" ", name, end].concat())
     }
 
+    /// A file of the store as git names it: below the objects directory as
+    /// that is written.
+    fn in_objects(&self, file: &Path) -> Vec<u8> {
+        let Some(store) = &self.store else {
+            return path::from_os(file);
+        };
+        match file.strip_prefix(store.odb.objects_dir()) {
+            Ok(rest) => {
+                let rest = path::from_os(rest);
+                [&store.display[..], b"/", &rest].concat()
+            }
+            Err(_) => path::from_os(file),
+        }
+    }
+
     fn failed(&self, err: &WriteError, vpath: Option<&[u8]>, stderr: &mut dyn Write) -> u8 {
         let mut error = |message: &[u8]| {
             let _ = stderr.write_all(&repo::report_line("error", message));
@@ -504,12 +531,40 @@ impl<'a> Command<'a> {
                 )
                 .as_bytes(),
             ),
-            WriteError::Write(e) | WriteError::Publish(e) => error(
-                format!(
+            // git dies on these two where it finds them.
+            WriteError::Write(e) => {
+                let message = format!(
                     "unable to write loose object file: {}",
                     path::os_error_message(e)
-                )
-                .as_bytes(),
+                );
+                return fatal_bytes(stderr, message.as_bytes());
+            }
+            WriteError::Sync { path: file, source } => {
+                let said = [
+                    &b"fsync error on '"[..],
+                    &self.in_objects(file),
+                    b"': ",
+                    path::os_error_message(source).as_bytes(),
+                ]
+                .concat();
+                return fatal_bytes(stderr, &said);
+            }
+            WriteError::Publish { path: file, source } => error(
+                &[
+                    &b"unable to write file "[..],
+                    &self.in_objects(file),
+                    b": ",
+                    path::os_error_message(source).as_bytes(),
+                ]
+                .concat(),
+            ),
+            WriteError::SetPermissions { path: file, .. } => error(
+                &[
+                    &b"unable to set permission to '"[..],
+                    &self.in_objects(file),
+                    b"'",
+                ]
+                .concat(),
             ),
             WriteError::Read(_) | WriteError::SizeMismatch { .. } => {}
             // git dies on these where it finds them.

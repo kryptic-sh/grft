@@ -5,6 +5,7 @@
 //! UTF-8 strings, and every parser takes an [`ObjectFormat`] so SHA-1 and
 //! SHA-256 objects share one code path.
 
+mod attributes;
 mod blob;
 mod check;
 mod commit;
@@ -17,6 +18,10 @@ mod unquote;
 use std::fmt;
 use std::str::FromStr;
 
+pub use attributes::{
+    AttributesScan,
+    scan_attributes,
+};
 pub use blob::Blob;
 pub use check::{
     ATTRIBUTES_MAX_BYTES,

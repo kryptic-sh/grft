@@ -8,6 +8,7 @@ use grft_hash::{
 };
 
 use super::names::{
+    gitmodules_behind_backslashes,
     is_dot_git,
     is_dot_gitattributes,
     is_dot_gitignore,
@@ -48,14 +49,6 @@ impl Entry<'_> {
 
     const fn is_symlink(&self) -> bool {
         self.mode & MODE_TYPE_BITS == SYMLINK
-    }
-
-    /// The bytes entries sort by: a directory's name ends in `/`.
-    fn sort_key(&self) -> impl Iterator<Item = u8> {
-        self.name
-            .iter()
-            .copied()
-            .chain(self.is_dir().then_some(b'/'))
     }
 }
 
@@ -98,77 +91,117 @@ fn decode(rest: &[u8], raw_len: usize) -> Result<Entry<'_>, &'static str> {
     })
 }
 
-/// What the entries have been found to do wrong, each said once.
-#[derive(Default)]
-struct Found {
-    null_oid: bool,
-    full_path: bool,
-    dot: bool,
-    dot_dot: bool,
-    dot_git: bool,
-    zero_padded: bool,
-    bad_mode: bool,
-    duplicate: bool,
-    unsorted: bool,
-    long_name: bool,
+/// What can be wrong with a tree as a whole, in the order git reports it;
+/// each is said once, however many entries show it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Finding {
+    NullId,
+    FullPathname,
+    Dot,
+    DotDot,
+    DotGit,
+    ZeroPaddedMode,
+    BadMode,
+    Duplicate,
+    Unsorted,
+    LongName,
 }
 
-impl Found {
-    fn messages(&self) -> impl Iterator<Item = Vec<u8>> {
-        [
-            (
-                self.null_oid,
-                "nullSha1",
-                "contains entries pointing to null sha1",
-            ),
-            (self.full_path, "fullPathname", "contains full pathnames"),
-            (self.dot, "hasDot", "contains '.'"),
-            (self.dot_dot, "hasDotdot", "contains '..'"),
-            (self.dot_git, "hasDotgit", "contains '.git'"),
-            (
-                self.zero_padded,
-                "zeroPaddedFilemode",
-                "contains zero-padded file modes",
-            ),
-            (self.bad_mode, "badFilemode", "contains bad file modes"),
-            (
-                self.duplicate,
-                "duplicateEntries",
-                "contains duplicate file entries",
-            ),
-            (self.unsorted, "treeNotSorted", "not properly sorted"),
-            (
-                self.long_name,
-                "largePathname",
-                "contains excessively large pathname",
-            ),
-        ]
-        .into_iter()
-        .filter(|&(found, ..)| found)
-        .map(|(_, id, text)| fsck(id, text))
+impl Finding {
+    fn message(self) -> Vec<u8> {
+        let (id, text) = match self {
+            Self::NullId => ("nullSha1", "contains entries pointing to null sha1"),
+            Self::FullPathname => ("fullPathname", "contains full pathnames"),
+            Self::Dot => ("hasDot", "contains '.'"),
+            Self::DotDot => ("hasDotdot", "contains '..'"),
+            Self::DotGit => ("hasDotgit", "contains '.git'"),
+            Self::ZeroPaddedMode => ("zeroPaddedFilemode", "contains zero-padded file modes"),
+            Self::BadMode => ("badFilemode", "contains bad file modes"),
+            Self::Duplicate => ("duplicateEntries", "contains duplicate file entries"),
+            Self::Unsorted => ("treeNotSorted", "not properly sorted"),
+            Self::LongName => ("largePathname", "contains excessively large pathname"),
+        };
+        fsck(id, text)
     }
 }
 
-/// Names used by a file and again by a directory further on, as git finds
-/// them: it remembers a file whose name the next entry extends with a byte
-/// that sorts before `/`, and looks for a directory's name among those only
-/// when the entry before the directory extends it so.
-#[derive(Default)]
-struct Files<'a>(BTreeSet<&'a [u8]>);
+/// What an entry's ID, name and the way its mode is written show.
+fn of_entry(entry: &Entry<'_>) -> impl Iterator<Item = Finding> {
+    [
+        (entry.oid.iter().all(|&b| b == 0), Finding::NullId),
+        (entry.name.contains(&b'/'), Finding::FullPathname),
+        (entry.name == b".", Finding::Dot),
+        (entry.name == b"..", Finding::DotDot),
+        (is_dot_git(entry.name), Finding::DotGit),
+        (entry.zero_padded, Finding::ZeroPaddedMode),
+        (entry.name.len() > NAME_MAX_BYTES, Finding::LongName),
+    ]
+    .into_iter()
+    .filter_map(|(shows, finding)| shows.then_some(finding))
+}
 
-impl<'a> Files<'a> {
-    /// Takes an entry and the one before it, and says whether they show a
-    /// directory named as an earlier file.
-    fn add(&mut self, previous: &Entry<'a>, entry: &Entry<'a>) -> bool {
-        if !previous.is_dir() && extends(entry.name, previous.name) {
-            self.0.insert(previous.name);
+fn of_mode(entry: &Entry<'_>) -> Option<Finding> {
+    (!MODES.contains(&entry.mode)).then_some(Finding::BadMode)
+}
+
+/// What the order of two neighbouring entries shows.
+fn of_neighbours(previous: &Entry<'_>, entry: &Entry<'_>) -> Option<Finding> {
+    if previous.name == entry.name {
+        Some(Finding::Duplicate)
+    } else {
+        (!sorts_before(previous, entry)).then_some(Finding::Unsorted)
+    }
+}
+
+/// Whether the order of a tree has `first` before `second`: by the bytes of
+/// their names, and where one name is the start of the other by the one byte
+/// that follows it, which for a directory whose name ends there is `/`.
+fn sorts_before(first: &Entry<'_>, second: &Entry<'_>) -> bool {
+    let common = first.name.len().min(second.name.len());
+    let following = |entry: &Entry<'_>| {
+        let ends_in = if entry.is_dir() { b'/' } else { 0 };
+        entry.name.get(common).copied().unwrap_or(ends_in)
+    };
+    first.name[..common]
+        .cmp(&second.name[..common])
+        .then_with(|| following(first).cmp(&following(second)))
+        .is_lt()
+}
+
+/// The names git remembers to tell a file and a directory of one name apart
+/// that are not neighbours: a file whose name the next entry continues with
+/// a byte that sorts before `/`, as `a.x` continues `a`. Where an entry so
+/// continues the name of the directory after it, that name is looked for
+/// among them, the latest first, and each one passed over that it does not
+/// itself continue so is forgotten.
+#[derive(Default)]
+struct Remembered<'a>(Vec<&'a [u8]>);
+
+impl<'a> Remembered<'a> {
+    /// Whether `previous` and `entry` show a directory named as an earlier
+    /// file.
+    fn duplicate(&mut self, previous: &Entry<'a>, entry: &Entry<'a>) -> bool {
+        if !previous.is_dir() && continues(entry.name, previous.name) {
+            self.0.push(previous.name);
         }
-        entry.is_dir() && extends(previous.name, entry.name) && self.0.contains(entry.name)
+        if !entry.is_dir() || !continues(previous.name, entry.name) {
+            return false;
+        }
+        while let Some(&name) = self.0.last() {
+            if name == entry.name {
+                return true;
+            }
+            if continues(entry.name, name) {
+                break;
+            }
+            self.0.pop();
+        }
+        false
     }
 }
 
 /// Whether `long` is `short` followed by a byte that sorts before `/`.
-fn extends(long: &[u8], short: &[u8]) -> bool {
+fn continues(long: &[u8], short: &[u8]) -> bool {
     long.strip_prefix(short)
         .and_then(|more| more.first())
         .is_some_and(|&b| b < b'/')
@@ -187,8 +220,8 @@ pub(super) fn check(
 ) -> Result<(), CheckError> {
     let raw_len = format.raw_len();
     let mut lines = Vec::new();
-    let mut found = Found::default();
-    let mut files = Files::default();
+    let mut found = BTreeSet::new();
+    let mut remembered = Remembered::default();
     let mut previous: Option<Entry<'_>> = None;
     let mut rest = data;
     let mut next = match rest {
@@ -202,13 +235,7 @@ pub(super) fn check(
         },
     };
     while let Some(entry) = next.take() {
-        found.null_oid |= entry.oid.iter().all(|&b| b == 0);
-        found.full_path |= entry.name.contains(&b'/');
-        found.dot |= entry.name == b".";
-        found.dot_dot |= entry.name == b"..";
-        found.dot_git |= is_dot_git(entry.name);
-        found.zero_padded |= entry.zero_padded;
-        found.long_name |= entry.name.len() > NAME_MAX_BYTES;
+        found.extend(of_entry(&entry));
         check_dot_files(format, &entry, checked, &mut lines);
 
         rest = &rest[entry.len..];
@@ -224,20 +251,16 @@ pub(super) fn check(
             }
         }
 
-        found.bad_mode |= !MODES.contains(&entry.mode);
+        found.extend(of_mode(&entry));
         if let Some(previous) = previous {
-            if previous.name == entry.name {
-                found.duplicate = true;
-            } else {
-                // Two names that differ and still sort the same, `a` the directory
-                // and `a/` the file, are out of order to git.
-                found.unsorted |= previous.sort_key().ge(entry.sort_key());
+            found.extend(of_neighbours(&previous, &entry));
+            if remembered.duplicate(&previous, &entry) {
+                found.insert(Finding::Duplicate);
             }
-            found.duplicate |= files.add(&previous, &entry);
         }
         previous = Some(entry);
     }
-    lines.extend(found.messages());
+    lines.extend(found.into_iter().map(Finding::message));
     if lines.is_empty() {
         Ok(())
     } else {
@@ -255,44 +278,44 @@ fn check_dot_files(
 ) {
     let name = entry.name;
     let symlink = entry.is_symlink();
-    let modules = is_dot_gitmodules(name);
-    let attributes = is_dot_gitattributes(name);
-    if !symlink {
-        // An entry always holds an ID of the tree's format.
-        if let Ok(oid) = ObjectId::from_bytes(format, entry.oid) {
-            if modules {
-                checked.modules.push(oid);
+    // An entry always holds an ID of the tree's format.
+    let oid = ObjectId::from_bytes(format, entry.oid).ok();
+    let modules_link = || fsck("gitmodulesSymlink", ".gitmodules is a symbolic link");
+    // The whole name first, then what follows each `\` in it.
+    if symlink {
+        for (matches, message) in [
+            (is_dot_gitmodules(name), modules_link()),
+            (
+                is_dot_gitattributes(name),
+                fsck("gitattributesSymlink", ".gitattributes is a symlink"),
+            ),
+            (
+                is_dot_gitignore(name),
+                fsck("gitignoreSymlink", ".gitignore is a symlink"),
+            ),
+            (
+                is_dot_mailmap(name),
+                fsck("mailmapSymlink", ".mailmap is a symlink"),
+            ),
+        ] {
+            if matches {
+                lines.push(message);
             }
-            if attributes {
-                checked.attributes.push(oid);
-            }
+        }
+        for _ in 0..gitmodules_behind_backslashes(name) {
+            lines.push(modules_link());
         }
         return;
     }
-    for (matches, id, text) in [
-        (
-            modules,
-            "gitmodulesSymlink",
-            ".gitmodules is a symbolic link",
-        ),
-        (
-            attributes,
-            "gitattributesSymlink",
-            ".gitattributes is a symlink",
-        ),
-        (
-            is_dot_gitignore(name),
-            "gitignoreSymlink",
-            ".gitignore is a symlink",
-        ),
-        (
-            is_dot_mailmap(name),
-            "mailmapSymlink",
-            ".mailmap is a symlink",
-        ),
-    ] {
-        if matches {
-            lines.push(fsck(id, text));
-        }
+    let Some(oid) = oid else {
+        return;
+    };
+    if is_dot_gitmodules(name) {
+        checked.modules.push(oid);
     }
+    if is_dot_gitattributes(name) {
+        checked.attributes.push(oid);
+    }
+    let behind = gitmodules_behind_backslashes(name);
+    checked.modules.extend(std::iter::repeat_n(oid, behind));
 }
