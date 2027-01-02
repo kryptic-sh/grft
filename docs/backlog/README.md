@@ -14,6 +14,7 @@ deletes its file and its line.
 ## Compatibility with git
 
 - [Config error messages are not byte-exact](config-error-bytes.md)
+- [`config` reads some things differently from git](config-reading-differences.md)
 - [Discovery and `safe.directory` differ from git in corners](discovery-and-safe-directory-differences.md)
 - [Give grft an install prefix and exec dir of its own](install-prefix.md)
 - [Options git has that grft refuses](unimplemented-options.md)
