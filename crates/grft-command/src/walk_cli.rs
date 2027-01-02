@@ -267,51 +267,70 @@ pub fn try_parse_walk_flag<'a>(
     None
 }
 
-/// Resolves all parsed [`RevInput`] entries into `(positive, negative)` tip OIDs.
+/// The tips of a walk.
+#[derive(Default)]
+pub struct Tips {
+    pub positive: Vec<ObjectId>,
+    pub negative: Vec<ObjectId>,
+    /// Both kinds with the name each was given by, in the order git reads
+    /// them: the first to name a commit gives it its name.
+    pub named: Vec<NamedTip>,
+}
+
+/// A tip and what named it.
+pub struct NamedTip {
+    pub oid: ObjectId,
+    pub name: Vec<u8>,
+    /// The left side of `a...b`.
+    pub left: bool,
+}
+
+impl Tips {
+    fn push(&mut self, oid: ObjectId, excluded: bool, name: &[u8], left: bool) {
+        if excluded {
+            self.negative.push(oid);
+        } else {
+            self.positive.push(oid);
+        }
+        self.named.push(NamedTip {
+            oid,
+            name: name.to_vec(),
+            left,
+        });
+    }
+}
+
+/// Resolves all parsed [`RevInput`] entries into the tips of a walk.
 pub fn collect_tips(
     inputs: &[RevInput<'_>],
     repo: &Repository,
     store: &RefStore,
     odb: &Odb,
     stderr: &mut dyn Write,
-) -> Result<(Vec<ObjectId>, Vec<ObjectId>), u8> {
-    let mut positive = Vec::new();
-    let mut negative = Vec::new();
+) -> Result<Tips, u8> {
+    let mut tips = Tips::default();
 
     for input in inputs {
         match input {
             RevInput::Range { spec, negated } => {
                 let entries = match resolve_range_with_cwd(odb, store, repo.prefix(), spec) {
-                    Ok(entries) => entries,
+                    Ok(mut entries) => {
+                        // git reads merge bases first, then the left side, which
+                        // orders commits of one timestamp and names them.
+                        entries.sort_by_key(|entry| (!entry.excluded, !entry.symmetric_left));
+                        entries
+                    }
                     Err(err) => return Err(report_rev_error(spec, repo, odb, &err, stderr)),
                 };
                 for entry in entries {
-                    let is_neg = entry.excluded ^ *negated;
-                    if is_neg {
-                        negative.push(entry.oid);
-                    } else {
-                        positive.push(entry.oid);
-                    }
+                    let excluded = entry.excluded ^ *negated;
+                    tips.push(entry.oid, excluded, &entry.name, entry.symmetric_left);
                 }
             }
             RevInput::All { negated } => {
-                add_matching_refs(
-                    store,
-                    None,
-                    None,
-                    *negated,
-                    &mut positive,
-                    &mut negative,
-                    stderr,
-                )?;
+                add_matching_refs(store, None, None, *negated, &mut tips, stderr)?;
                 match store.resolve(b"HEAD") {
-                    Ok(Some(head)) => {
-                        if *negated {
-                            negative.push(head.oid);
-                        } else {
-                            positive.push(head.oid);
-                        }
-                    }
+                    Ok(Some(head)) => tips.push(head.oid, *negated, b"HEAD", false),
                     Ok(None) => {}
                     Err(err) => return Err(fatal_bytes(stderr, err.to_string().as_bytes())),
                 }
@@ -322,8 +341,7 @@ pub fn collect_tips(
                     Some(b"refs/heads/"),
                     *pattern,
                     *negated,
-                    &mut positive,
-                    &mut negative,
+                    &mut tips,
                     stderr,
                 )?;
             }
@@ -333,8 +351,7 @@ pub fn collect_tips(
                     Some(b"refs/tags/"),
                     *pattern,
                     *negated,
-                    &mut positive,
-                    &mut negative,
+                    &mut tips,
                     stderr,
                 )?;
             }
@@ -344,15 +361,14 @@ pub fn collect_tips(
                     Some(b"refs/remotes/"),
                     *pattern,
                     *negated,
-                    &mut positive,
-                    &mut negative,
+                    &mut tips,
                     stderr,
                 )?;
             }
         }
     }
 
-    Ok((positive, negative))
+    Ok(tips)
 }
 
 fn matches_ref_glob(short_ref: &[u8], pattern: &[u8]) -> bool {
@@ -375,8 +391,7 @@ fn add_matching_refs(
     prefix: Option<&[u8]>,
     pattern: Option<&[u8]>,
     negated: bool,
-    positive: &mut Vec<ObjectId>,
-    negative: &mut Vec<ObjectId>,
+    tips: &mut Tips,
     stderr: &mut dyn Write,
 ) -> Result<(), u8> {
     let refs = store
@@ -384,6 +399,7 @@ fn add_matching_refs(
         .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?;
 
     for reference in refs {
+        let mut name = reference.name.as_slice();
         if let Some(pfx) = prefix {
             let Some(short) = reference.name.strip_prefix(pfx) else {
                 continue;
@@ -393,6 +409,7 @@ fn add_matching_refs(
             {
                 continue;
             }
+            name = short;
         }
         let oid = match reference.target {
             RefTarget::Direct(oid) => oid,
@@ -402,11 +419,7 @@ fn add_matching_refs(
                 Err(err) => return Err(fatal_bytes(stderr, err.to_string().as_bytes())),
             },
         };
-        if negated {
-            negative.push(oid);
-        } else {
-            positive.push(oid);
-        }
+        tips.push(oid, negated, name, false);
     }
 
     Ok(())

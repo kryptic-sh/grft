@@ -175,12 +175,12 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
     };
 
-    let (positive, negative) = match collect_tips(&opts.walk.inputs, &repo, &store, &odb, stderr) {
+    let tips = match collect_tips(&opts.walk.inputs, &repo, &store, &odb, stderr) {
         Ok(tips) => tips,
         Err(code) => return code,
     };
 
-    let commits = match walk_commits(&odb, &positive, &negative, &opts.walk.walk) {
+    let commits = match walk_commits(&odb, &tips.positive, &tips.negative, &opts.walk.walk) {
         Ok(commits) => commits,
         Err(err) => return fatal_bytes(stderr, err.to_string().as_bytes()),
     };

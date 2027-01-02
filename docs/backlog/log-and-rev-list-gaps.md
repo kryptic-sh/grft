@@ -4,14 +4,20 @@
 
 Probed against git 2.56.1.
 
-- **Wrong output, silently:** a `--format` placeholder grft lacks is printed as
-  typed, and the command exits 0. Missing are the mailmap and local-part names
-  (`%aN`, `%aE`, `%al`, `%aL` and the committer's), the date forms `%aD`, `%ar`,
-  `%as`, `%ah` and the committer's, `%S`, `%e`, `%f`, `%m`, `%N`, the reflog
-  (`%gd` and its kin) and signature (`%G?` and its kin) ones, `%C(...)` and the
-  short colours, padding and wrapping (`%<(n)`, `%>(n)`, `%w(...)`),
-  `%(trailers)`, `%(describe)`, `%(decorate)`, and the `+`, `-` and space
-  modifiers. Until each works, grft should refuse it rather than print it.
+- **Refused placeholders:** the mailmap names (`%aN`, `%aE`, `%aL` and the
+  committer's), `%N`, the reflog (`%gd` and its kin) and signature (`%G?` and
+  its kin) ones, padding and wrapping (`%<(n)`, `%>(n)`, `%w(...)`),
+  `%(trailers)` and `%(describe)`. One that is built moves from
+  `pretty/user_format/refused.rs` to `parse.rs`.
+- **Local time:** `%ah`, `%ch` and `--date=human` are refused unless `TZ` names
+  UTC, as grft reads no time zone data. It would take a TZif and POSIX `TZ`
+  reader (with a fuzz target) and an answer for Windows. The `local` and
+  `-local` date modes, `auto:` and `format:` are refused too.
+- **Color:** grft prints none, so `%C(...)` and `%C(auto)` expand to nothing
+  where git, on a terminal or with `color.ui=always`, writes codes. A negative
+  `%<|(n)` is judged against `COLUMNS` or 80, never the terminal's width.
+- **Names of formats:** `format.pretty` and `pretty.<name>` are not read, and an
+  abbreviated name (`--pretty=one`) is `invalid --pretty format`.
 - **Refused as unknown, with git's own error:** `log` does not take `-s`, and
   neither `log` nor `show` takes `--no-walk`, `--reflog`, `-i` or `--encoding`;
   `rev-list` prints its usage for `--no-walk`, `--left-only`, `--cherry-pick`,

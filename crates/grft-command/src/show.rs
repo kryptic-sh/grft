@@ -22,9 +22,11 @@ use grft_core::repo::Repository;
 use grft_core::revision::resolve_single_with_cwd;
 
 use crate::pretty::{
+    Clock,
     CommitView,
     DateModeParse,
     Decoration,
+    FormatError,
     FormatOptions,
     PrettyFormat,
     PrettyParse,
@@ -32,6 +34,7 @@ use crate::pretty::{
     load_decorations,
     parse_date_mode,
     parse_pretty,
+    terminal_columns,
     unrecognized_argument_fatal,
     write_date_line,
     write_identity_line,
@@ -143,7 +146,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         return FATAL;
     };
 
-    let opts = match parse_args(args, stderr) {
+    let mut opts = match parse_args(args, terminal_columns(&cx.env), stderr) {
         ParseOutcome::Run(opts) => opts,
         ParseOutcome::Help => {
             write_usage(stdout);
@@ -155,6 +158,12 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         }
         ParseOutcome::Exit(code) => return code,
     };
+
+    opts.format.clock = Clock::from_env(&cx.env);
+    if let Some(asked) = opts.format.refused() {
+        let what = [b"show ", asked.as_slice()].concat();
+        return not_implemented(stderr, Some(&what));
+    }
 
     if let Some(pathspec) = opts.first_pathspec {
         let what = [b"show ", pathspec].concat();
@@ -190,9 +199,11 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     let mut shown_commits = HashSet::new();
     let mut buf = Vec::new();
 
-    for item in &items {
-        if let Err(msg) = render_item(
+    for (index, item) in items.iter().enumerate() {
+        let source = opts.objects.get(index).copied().unwrap_or(b"HEAD");
+        if let Err(err) = render_item(
             item,
+            source,
             &odb,
             repo_abbrev,
             &decorations,
@@ -202,7 +213,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
             &mut buf,
             stdout,
         ) {
-            return fatal_bytes(stderr, msg.as_bytes());
+            return err.report(stderr);
         }
     }
 
@@ -343,6 +354,7 @@ fn commit_needs_diff(odb: &Odb, commit: &Commit<'_>) -> Result<bool, String> {
 )]
 fn render_item(
     item: &ResolvedShow<'_>,
+    source: &[u8],
     odb: &Odb,
     repo_abbrev: Option<usize>,
     decorations: &HashMap<ObjectId, Vec<Decoration>>,
@@ -351,7 +363,8 @@ fn render_item(
     shown_commits: &mut HashSet<ObjectId>,
     buf: &mut Vec<u8>,
     stdout: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<(), FormatError> {
+    let unreadable = |e: &dyn std::fmt::Display| FormatError::Object(e.to_string());
     match item {
         ResolvedShow::Blob(data) => {
             let _ = stdout.write_all(data);
@@ -381,13 +394,14 @@ fn render_item(
             if *prev_was_non_blob {
                 let _ = stdout.write_all(b"\n");
             }
-            let tag = Tag::parse(odb.format(), raw).map_err(|e| e.to_string())?;
+            let tag = Tag::parse(odb.format(), raw).map_err(|e| unreadable(&e))?;
             buf.clear();
             format_tag_header(&tag, format, buf);
             let _ = stdout.write_all(buf);
             *prev_was_non_blob = true;
             render_item(
                 target,
+                source,
                 odb,
                 repo_abbrev,
                 decorations,
@@ -405,7 +419,7 @@ fn render_item(
             if *prev_was_non_blob && format.pretty.uses_blank_separator() {
                 let _ = stdout.write_all(b"\n");
             }
-            let commit = Commit::parse(odb.format(), raw).map_err(|e| e.to_string())?;
+            let commit = Commit::parse(odb.format(), raw).map_err(|e| unreadable(&e))?;
             buf.clear();
             let empty_decs: &[Decoration] = &[];
             let decs = decorations.get(oid).map_or(empty_decs, Vec::as_slice);
@@ -417,11 +431,12 @@ fn render_item(
                     commit: &commit,
                     boundary: false,
                     decorations: decs,
+                    source: Some(source),
+                    left: false,
                 },
                 format,
                 buf,
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
             let _ = stdout.write_all(buf);
             *prev_was_non_blob = true;
         }
@@ -453,11 +468,11 @@ fn write_tagger_header(tagger: &Identity<'_>, format: &FormatOptions, out: &mut 
         PrettyFormat::Oneline => {}
         PrettyFormat::Fuller => {
             write_identity_line(b"Tagger:     ", tagger, out);
-            write_date_line(b"TaggerDate: ", tagger, date_mode, out);
+            write_date_line(b"TaggerDate: ", tagger, date_mode, format.clock.now, out);
         }
         PrettyFormat::Medium => {
             write_identity_line(b"Tagger: ", tagger, out);
-            write_date_line(b"Date:   ", tagger, date_mode, out);
+            write_date_line(b"Date:   ", tagger, date_mode, format.clock.now, out);
         }
         PrettyFormat::Short
         | PrettyFormat::Full
@@ -470,7 +485,7 @@ fn write_tagger_header(tagger: &Identity<'_>, format: &FormatOptions, out: &mut 
     }
 }
 
-fn parse_args<'a>(args: &'a [OsString], stderr: &mut dyn Write) -> ParseOutcome<'a> {
+fn parse_args<'a>(args: &'a [OsString], columns: i32, stderr: &mut dyn Write) -> ParseOutcome<'a> {
     let mut no_patch = false;
     let mut format = FormatOptions::default();
     let mut objects = Vec::new();
@@ -509,7 +524,7 @@ fn parse_args<'a>(args: &'a [OsString], stderr: &mut dyn Write) -> ParseOutcome<
             .strip_prefix(b"--pretty=")
             .or_else(|| arg.strip_prefix(b"--format="))
         {
-            match parse_pretty(val) {
+            match parse_pretty(val, columns) {
                 PrettyParse::Ok(pretty) => format.pretty = pretty,
                 PrettyParse::NotImplemented => return ParseOutcome::NotImplemented(arg),
                 PrettyParse::Invalid => {
@@ -614,7 +629,7 @@ mod tests {
         let mut err = Vec::new();
         let args = [OsString::from_vec(b"--\xffbad".to_vec())];
         assert!(matches!(
-            parse_args(&args, &mut err),
+            parse_args(&args, 80, &mut err),
             ParseOutcome::Exit(FATAL)
         ));
         assert_eq!(err, b"fatal: unrecognized argument: --\xffbad\n");

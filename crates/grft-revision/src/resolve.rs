@@ -46,6 +46,7 @@ use crate::spec::{
     RevBase,
     RevSpec,
     RevSuffix,
+    find_range_operator,
     parse_range_spec,
     parse_rev_spec,
 };
@@ -76,6 +77,11 @@ pub struct RangeEntry {
     pub excluded: bool,
     /// The original input revision/range specification bytes.
     pub original_spec: Vec<u8>,
+    /// What git calls the endpoint (`%S`): the revision as written, `HEAD`
+    /// for an omitted side, and the object ID for a merge base.
+    pub name: Vec<u8>,
+    /// Whether this is the left side of `a...b`.
+    pub symmetric_left: bool,
 }
 
 /// Resolves a single revision expression (`gitrevisions`) against `odb` and
@@ -142,6 +148,23 @@ pub fn resolve_range_with_cwd(
 ) -> Result<Vec<RangeEntry>, RevisionError> {
     let parsed = parse_range_spec(spec)?;
     let original_spec = spec.to_vec();
+    let sides = |dots: usize| {
+        let at = find_range_operator(spec)?.map_or(spec.len(), |(_, at)| at);
+        let side = |bytes: &[u8]| {
+            if bytes.is_empty() {
+                b"HEAD".to_vec()
+            } else {
+                bytes.to_vec()
+            }
+        };
+        let right = spec.get(at + dots..).unwrap_or_default();
+        Ok::<_, RevisionError>((side(&spec[..at]), side(right)))
+    };
+    // The revision before a `^@`, `^!` or `^-<n>`.
+    let before_suffix = || {
+        let at = spec.iter().rposition(|&b| b == b'^').unwrap_or(spec.len());
+        spec[..at].to_vec()
+    };
     match parsed {
         RangeSpec::Single(rev) => {
             let res = resolve_rev_spec(odb, refs, cwd_prefix, &rev, spec)?;
@@ -149,6 +172,8 @@ pub fn resolve_range_with_cwd(
                 oid: res.oid,
                 excluded: false,
                 original_spec,
+                name: spec.to_vec(),
+                symmetric_left: false,
             }])
         }
         RangeSpec::Exclude(rev) => {
@@ -157,21 +182,28 @@ pub fn resolve_range_with_cwd(
                 oid: res.oid,
                 excluded: true,
                 original_spec,
+                name: spec.strip_prefix(b"^").unwrap_or(spec).to_vec(),
+                symmetric_left: false,
             }])
         }
         RangeSpec::TwoDot { left, right } => {
             let l_oid = resolve_endpoint(odb, refs, cwd_prefix, left.as_ref(), spec)?;
             let r_oid = resolve_endpoint(odb, refs, cwd_prefix, right.as_ref(), spec)?;
+            let (left_name, right_name) = sides(2)?;
             Ok(vec![
                 RangeEntry {
                     oid: r_oid,
                     excluded: false,
                     original_spec: original_spec.clone(),
+                    name: right_name,
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: l_oid,
                     excluded: true,
                     original_spec,
+                    name: left_name,
+                    symmetric_left: false,
                 },
             ])
         }
@@ -180,21 +212,28 @@ pub fn resolve_range_with_cwd(
             let r_oid = resolve_endpoint(odb, refs, cwd_prefix, right.as_ref(), spec)?;
             let bases = merge_bases(odb, l_oid, r_oid)?;
             let mut entries = Vec::with_capacity(2 + bases.len());
+            let (left_name, right_name) = sides(3)?;
             entries.push(RangeEntry {
                 oid: r_oid,
                 excluded: false,
                 original_spec: original_spec.clone(),
+                name: right_name,
+                symmetric_left: false,
             });
             entries.push(RangeEntry {
                 oid: l_oid,
                 excluded: false,
                 original_spec: original_spec.clone(),
+                name: left_name,
+                symmetric_left: true,
             });
             for base in bases {
                 entries.push(RangeEntry {
                     oid: base,
                     excluded: true,
                     original_spec: original_spec.clone(),
+                    name: base.to_string().into_bytes(),
+                    symmetric_left: false,
                 });
             }
             Ok(entries)
@@ -208,6 +247,8 @@ pub fn resolve_range_with_cwd(
                     oid: parent_oid,
                     excluded: false,
                     original_spec: original_spec.clone(),
+                    name: before_suffix(),
+                    symmetric_left: false,
                 })
                 .collect())
         }
@@ -219,12 +260,16 @@ pub fn resolve_range_with_cwd(
                 oid: res.oid,
                 excluded: false,
                 original_spec: original_spec.clone(),
+                name: before_suffix(),
+                symmetric_left: false,
             });
             for parent_oid in parents {
                 entries.push(RangeEntry {
                     oid: parent_oid,
                     excluded: true,
                     original_spec: original_spec.clone(),
+                    name: before_suffix(),
+                    symmetric_left: false,
                 });
             }
             Ok(entries)
@@ -245,11 +290,15 @@ pub fn resolve_range_with_cwd(
                     oid: res.oid,
                     excluded: false,
                     original_spec: original_spec.clone(),
+                    name: before_suffix(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: parent_oid,
                     excluded: true,
                     original_spec,
+                    name: before_suffix(),
+                    symmetric_left: false,
                 },
             ])
         }

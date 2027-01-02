@@ -6,6 +6,9 @@ mod decoration;
 mod message;
 mod user_format;
 
+#[cfg(test)]
+mod tests;
+
 use std::io::Write;
 
 use grft_core::hash::ObjectId;
@@ -19,22 +22,33 @@ use grft_core::odb::{
 };
 
 pub use date::{
+    Clock,
     DateMode,
     DateModeParse,
     format_date,
     parse_date_mode,
 };
-use decoration::write_decorations;
 pub use decoration::{
     Decoration,
     load_decorations,
+};
+use decoration::{
+    DecorationStyle,
+    write_decorations,
 };
 use message::write_indented_message;
 pub use message::{
     commit_body,
     commit_subject,
 };
-use user_format::expand_user_format;
+use user_format::{
+    Settings,
+    expand_user_format,
+};
+pub use user_format::{
+    Template,
+    terminal_columns,
+};
 
 use crate::fatal_bytes;
 use crate::rev_diag::format_odb_oid;
@@ -50,8 +64,8 @@ pub enum PrettyFormat {
     Fuller,
     Reference,
     Raw,
-    Format(Vec<u8>),
-    Tformat(Vec<u8>),
+    Format(Template),
+    Tformat(Template),
 }
 
 impl PrettyFormat {
@@ -64,14 +78,22 @@ impl PrettyFormat {
         )
     }
 
-    /// Whether custom placeholders `%d` or `%D` appear in a user format string.
-    pub fn needs_decorations(&self) -> bool {
+    /// The parsed string of a user format.
+    const fn template(&self) -> Option<&Template> {
         match self {
-            Self::Format(fmt) | Self::Tformat(fmt) => {
-                fmt.windows(2).any(|w| w == b"%d" || w == b"%D")
-            }
-            _ => false,
+            Self::Format(template) | Self::Tformat(template) => Some(template),
+            _ => None,
         }
+    }
+
+    /// Whether a user format shows ref names.
+    pub fn needs_decorations(&self) -> bool {
+        self.template().is_some_and(Template::needs_decorations)
+    }
+
+    /// Whether a user format asks how the walk reached a commit.
+    pub fn needs_marks(&self) -> bool {
+        self.template().is_some_and(Template::needs_marks)
     }
 }
 
@@ -83,16 +105,17 @@ pub enum PrettyParse {
     Invalid,
 }
 
-/// Parses `--pretty=<raw>` or `--format=<raw>`.
-pub fn parse_pretty(raw: &[u8]) -> PrettyParse {
+/// Parses `--pretty=<raw>` or `--format=<raw>`, for a terminal `columns`
+/// wide.
+pub fn parse_pretty(raw: &[u8], columns: i32) -> PrettyParse {
     if let Some(rest) = raw.strip_prefix(b"format:") {
-        return PrettyParse::Ok(PrettyFormat::Format(rest.to_vec()));
+        return PrettyParse::Ok(PrettyFormat::Format(Template::parse(rest, columns)));
     }
     if let Some(rest) = raw.strip_prefix(b"tformat:") {
-        return PrettyParse::Ok(PrettyFormat::Tformat(rest.to_vec()));
+        return PrettyParse::Ok(PrettyFormat::Tformat(Template::parse(rest, columns)));
     }
     match raw {
-        b"" => PrettyParse::Ok(PrettyFormat::Tformat(Vec::new())),
+        b"" => PrettyParse::Ok(PrettyFormat::Tformat(Template::default())),
         b"medium" => PrettyParse::Ok(PrettyFormat::Medium),
         b"oneline" => PrettyParse::Ok(PrettyFormat::Oneline),
         b"short" => PrettyParse::Ok(PrettyFormat::Short),
@@ -101,7 +124,9 @@ pub fn parse_pretty(raw: &[u8]) -> PrettyParse {
         b"reference" => PrettyParse::Ok(PrettyFormat::Reference),
         b"raw" => PrettyParse::Ok(PrettyFormat::Raw),
         b"email" | b"mboxrd" => PrettyParse::NotImplemented,
-        _ if raw.contains(&b'%') => PrettyParse::Ok(PrettyFormat::Tformat(raw.to_vec())),
+        _ if raw.contains(&b'%') => {
+            PrettyParse::Ok(PrettyFormat::Tformat(Template::parse(raw, columns)))
+        }
         _ => PrettyParse::Invalid,
     }
 }
@@ -117,9 +142,23 @@ pub struct FormatOptions {
     pub abbrev_commit: bool,
     pub no_abbrev: bool,
     pub parents: bool,
+    pub clock: Clock,
 }
 
 impl FormatOptions {
+    /// The first option or placeholder that grft cannot honour, as it was
+    /// asked for: checked before anything is printed.
+    pub fn refused(&self) -> Option<Vec<u8>> {
+        let local_is_utc = self.clock.local_is_utc;
+        if self.date_mode == Some(DateMode::Human) && !local_is_utc {
+            return Some(b"--date=human".to_vec());
+        }
+        self.pretty
+            .template()
+            .and_then(|template| template.refused(local_is_utc))
+            .map(|name| [b"--format=", name.as_slice()].concat())
+    }
+
     /// Minimum abbreviation length for abbreviated fields (`Merge:`, `%h`,
     /// `%t`, `%p`, `reference`), or `None` when `--no-abbrev` or
     /// `core.abbrev=no` applies.
@@ -156,20 +195,57 @@ pub struct CommitView<'a> {
     pub commit: &'a Commit<'a>,
     pub boundary: bool,
     pub decorations: &'a [Decoration],
+    /// The name the walk came from (`%S`), or `None` when it named none.
+    pub source: Option<&'a [u8]>,
+    /// Whether a left tip of `a...b` reaches the commit (`%m`).
+    pub left: bool,
+}
+
+/// Why a commit could not be formatted.
+#[derive(Debug)]
+pub enum FormatError {
+    /// Reading from the object database failed.
+    Odb(OdbError),
+    /// `%C(always,<name>)` names no color.
+    InvalidColor(Vec<u8>),
+    /// An object to be shown could not be read.
+    Object(String),
+}
+
+impl From<OdbError> for FormatError {
+    fn from(err: OdbError) -> Self {
+        Self::Odb(err)
+    }
+}
+
+impl FormatError {
+    /// Writes git's lines for the failure and returns [`crate::FATAL`].
+    pub fn report(&self, stderr: &mut dyn Write) -> u8 {
+        match self {
+            Self::Odb(err) => fatal_bytes(stderr, err.to_string().as_bytes()),
+            Self::Object(msg) => fatal_bytes(stderr, msg.as_bytes()),
+            Self::InvalidColor(name) => {
+                let msg = [b"invalid color value: ", name.as_slice()].concat();
+                let _ = stderr.write_all(&grft_core::repo::report_line("error", &msg));
+                fatal_bytes(stderr, b"unable to parse --pretty format")
+            }
+        }
+    }
 }
 
 /// Formats a commit according to `opts` into `out`.
 ///
 /// # Errors
 ///
-/// Returns [`OdbError`] if abbreviating an object ID fails while reading from `odb`.
+/// Returns [`FormatError`] if abbreviating an object ID fails while reading
+/// from `odb`, or a user format names no color where it must.
 pub fn format_commit(
     odb: &Odb,
     repo_abbrev: Option<usize>,
     view: &CommitView<'_>,
     opts: &FormatOptions,
     out: &mut Vec<u8>,
-) -> Result<(), OdbError> {
+) -> Result<(), FormatError> {
     let oid = view.oid;
     let commit = view.commit;
     let boundary = view.boundary;
@@ -177,6 +253,12 @@ pub fn format_commit(
     let abbrev = opts.abbrev(repo_abbrev);
     let commit_abbrev = opts.commit_abbrev(repo_abbrev);
     let date_mode = opts.effective_date_mode();
+    let now = opts.clock.now;
+    let settings = Settings {
+        abbrev,
+        date_mode,
+        now,
+    };
 
     match &opts.pretty {
         PrettyFormat::Medium => {
@@ -192,7 +274,7 @@ pub fn format_commit(
             )?;
             write_merge_line(odb, &commit.parents, abbrev, out)?;
             write_identity_line(b"Author: ", &commit.author, out);
-            write_date_line(b"Date:   ", &commit.author, date_mode, out);
+            write_date_line(b"Date:   ", &commit.author, date_mode, now, out);
             write_indented_message(commit.message, false, out);
         }
         PrettyFormat::Short => {
@@ -239,9 +321,9 @@ pub fn format_commit(
             )?;
             write_merge_line(odb, &commit.parents, abbrev, out)?;
             write_identity_line(b"Author:     ", &commit.author, out);
-            write_date_line(b"AuthorDate: ", &commit.author, date_mode, out);
+            write_date_line(b"AuthorDate: ", &commit.author, date_mode, now, out);
             write_identity_line(b"Commit:     ", &commit.committer, out);
-            write_date_line(b"CommitDate: ", &commit.committer, date_mode, out);
+            write_date_line(b"CommitDate: ", &commit.committer, date_mode, now, out);
             write_indented_message(commit.message, false, out);
         }
         PrettyFormat::Raw => {
@@ -296,7 +378,7 @@ pub fn format_commit(
                     out.extend_from_slice(p_str.as_bytes());
                 }
             }
-            write_decorations(decorations, false, true, out);
+            write_decorations(decorations, false, &DecorationStyle::default(), out);
             out.push(b' ');
             out.extend_from_slice(&commit_subject(commit.message));
             out.push(b'\n');
@@ -311,15 +393,16 @@ pub fn format_commit(
                 commit.author.timestamp,
                 commit.author.tz_offset,
                 date_mode,
+                now,
             ));
             out.extend_from_slice(b")\n");
         }
-        PrettyFormat::Format(fmt) => {
-            expand_user_format(odb, oid, commit, decorations, abbrev, date_mode, fmt, out)?;
+        PrettyFormat::Format(template) => {
+            expand_user_format(odb, view, settings, template, out)?;
         }
-        PrettyFormat::Tformat(fmt) => {
-            if !fmt.is_empty() {
-                expand_user_format(odb, oid, commit, decorations, abbrev, date_mode, fmt, out)?;
+        PrettyFormat::Tformat(template) => {
+            if !template.is_empty() {
+                expand_user_format(odb, view, settings, template, out)?;
                 out.push(b'\n');
             }
         }
@@ -355,7 +438,7 @@ fn write_commit_header_line(
             out.extend_from_slice(p_str.as_bytes());
         }
     }
-    write_decorations(decorations, false, true, out);
+    write_decorations(decorations, false, &DecorationStyle::default(), out);
     out.push(b'\n');
     Ok(())
 }
@@ -389,9 +472,15 @@ pub fn write_identity_line(prefix: &[u8], ident: &Identity<'_>, out: &mut Vec<u8
 }
 
 /// Writes `<prefix><formatted-date>\n`.
-pub fn write_date_line(prefix: &[u8], ident: &Identity<'_>, mode: DateMode, out: &mut Vec<u8>) {
+pub fn write_date_line(
+    prefix: &[u8],
+    ident: &Identity<'_>,
+    mode: DateMode,
+    now: i64,
+    out: &mut Vec<u8>,
+) {
     out.extend_from_slice(prefix);
-    out.extend_from_slice(&format_date(ident.timestamp, ident.tz_offset, mode));
+    out.extend_from_slice(&format_date(ident.timestamp, ident.tz_offset, mode, now));
     out.push(b'\n');
 }
 

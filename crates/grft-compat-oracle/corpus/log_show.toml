@@ -205,3 +205,200 @@ run = [
   "show --date",
   "show --format",
 ]
+
+[[cases]]
+name = "log_format_message_and_person_placeholders"
+setup = [
+  "init -q -b main",
+  { write = "crlf", content = "  Fix: the (big)  thing... now_ok -- é \r\nsecond line  \r\n\r\nbody  \r\n\r\nmore é\r\n\r\n" },
+  "commit -q --allow-empty --cleanup=verbatim -F crlf",
+  "commit -q --allow-empty --allow-empty-message -m ''",
+  "-c i18n.commitEncoding=bogus-enc commit -q --allow-empty -m '.a.. .b -.'",
+  { write = "blank", content = "\n\n \n!!! ...x.\n \n\n  body\n\n\n" },
+  "commit -q --allow-empty --cleanup=verbatim --author='Jöhn <jöhn@sub@example.com>' -F blank",
+  "commit -q --allow-empty --author='No At <noat>' -m 'a\u000c\u000b \n\u000c\nz '",
+]
+run = [
+  "log --format='[%s][%f][%b][%B][%e]'",
+  "log --format='%al|%cl|%an|%ae|%aD|%cD|%as|%cs'",
+  "log --oneline",
+  "log --pretty=reference",
+  "log --format='x%+sY%-bZ% s|%+b|%-b|% b|%+e|%-e|% e|%+al'",
+  "log --pretty='format:%s%n%n%-b|'",
+  "log --format='a%n%n%-b%-e%-d|a%n%n%+b% d'",
+  "log --format='%m %(count)%(total) %S'",
+]
+
+[[cases]]
+name = "log_format_colors_and_decorations"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m root",
+  "tag -a v1 -m 'Release v1'",
+  "tag light",
+  "commit -q --allow-empty -m second",
+  "branch side",
+  "update-ref refs/remotes/origin/main HEAD",
+]
+run = [
+  "log --format='%C(red)%Cred%Cgreen%Cblue%Creset%C(auto)%C(auto,red)%C(bogus)%C()%C(always)|%h'",
+  "log --format='%C(always,red)%C(always,bold blue)%C(always,reset)%C(always,)%C(always,#ff0000 12 ul)|%C( always,red)%C(Always,red)'",
+  "log --format='a%n%-C(red)b%+C(always,red)% C(green)'",
+  "log --format='%d|%D|%(decorate)|%(decorate:)'",
+  "log --format='%(decorate:prefix=<,suffix=>,separator=;,pointer==>,tag=T:)'",
+  "log --format='%(decorate:prefix=%x41%n%%%x2C%x29%q%x4,suffix=%s)'",
+  "log --format='%(decorate:prefix,suffix,tag=,)|%(decorate:prefix=a,prefix=b)'",
+  "log --format='x%+dY%-DZ% (decorate)'",
+  "show -s --format='%S %m %C(always,red)%d' v1 side",
+  "log -n1 --format=%C(always,bogus)",
+  "log -n1 --format=%h%C(always,auto,red)",
+  "show --format=%C(always,bogus) v1",
+  "log -0 --format=%C(always,bogus)",
+]
+
+[[cases]]
+name = "log_format_unknown_and_malformed_placeholders"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m root",
+]
+run = [
+  "log --format='%|%Q|%a|%aZ|%c|%x|%x4|%xZZ|%G|%g|%GX|%C|%C(red|%Cfoo|%Cre'",
+  "log --format='%+Q|%-Q|% Q|%++s|%+-s|%+x41|%+%|%-%|% %|%+%%|%+%+s|%+a|%+aZ|%+x4|%+(foo)|%+<(x)|%+C(red|%+'",
+  "log --format='%w|%w(|%w( )|%w(5 )|%w(-1)|%w(x)|%w(5,1,2,3)|%w(16385)|%w(0x5)|%+w(5)|%-w(5)|% w(5)'",
+  "log --format='%<|%<(|%<(x)s|%<(0)|%<(-5)|%<(0x5)|%<(16385)|%<|(0)|%<|(-81)|%>(-5)|%>><(5)|%>x|%> (5)|%<(0,bad)|%<(5'",
+  "log --format='%<(5,bad)'",
+  "log --format='a%<(5,bad)|%%|100%%'",
+  "log --format='%(foo)|%(trailers:bad)|%(trailers:key)|%(trailers:,)|%(trailers:only=bogus)|%(trailersx)|%(describe:abbrev=x)|%(describe:match=)|%(describe:bad)'",
+  "log --format='%(decorate:bad)|%(decorate:,prefix=a)|%(decorate|%(count:x)|%%aN %%d'",
+]
+
+[[cases]]
+name = "log_format_source_and_marks"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m root",
+  "commit -q --allow-empty -m base",
+  "checkout -q -b side",
+  "commit -q --allow-empty -m side1",
+  "checkout -q main",
+  "commit -q --allow-empty -m main1",
+  "merge -q --no-ff side -m merge",
+  "commit -q --allow-empty -m tip",
+  "checkout -q side",
+  "commit -q --allow-empty -m side2",
+  "checkout -q main",
+  "tag -a v1 -m v1 HEAD~1",
+  "update-ref refs/remotes/origin/main HEAD~2",
+]
+run = [
+  "log --format='%m %S %s'",
+  "log --format='%m %S %s' main side",
+  "log --format='%m %S %s' side main",
+  "log --format='%m %S %s' --all",
+  "log --format='%m %S %s' --branches",
+  "log --format='%m %S %s' --branches=ma*",
+  "log --format='%m %S %s' --tags --remotes",
+  "log --format='%m %S %s' --all --not --tags",
+  "log --format='%m %S %s' v1 main",
+  "log --format='%m %S %s' main v1",
+  "log --format='%m %S %s' --boundary side..main",
+  "log --format='%m %S %s' --boundary side..",
+  "log --format='%m %S %s' --boundary main...side",
+  "log --format=%s side...main",
+  "rev-list --boundary main...side",
+  "log --format='%m %S %s' --boundary HEAD~2...refs/heads/side",
+  "log --format='%m %S %s' --boundary HEAD^!",
+  "log --format='%m %S %s' HEAD^@",
+  "log --format='%m %S %s' HEAD^-",
+  "log --format='%m %S %s' --first-parent side main",
+  "log --format='%m %S %s' --reverse --topo-order side main",
+  "log --format='%m %S %s' ^v1 side",
+  "show -s --format='%m %S %s' HEAD side",
+  "show -s --format='%m %S %s' v1",
+  "show -s --format=%S",
+]
+
+[[cases]]
+name = "log_relative_and_human_dates"
+env = { GIT_TEST_DATE_NOW = "1718452800" }
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1500000000 +0000' -m years",
+  "commit -q --allow-empty --date='@1686830400 +0000' -m 'one year'",
+  "commit -q --allow-empty --date='@1704024000 +0000' -m 'last year'",
+  "commit -q --allow-empty --date='@1704110400 +0000' -m months",
+  "commit -q --allow-empty --date='@1718020800 +0200' -m 'five days'",
+  "commit -q --allow-empty --date='@1718107200 +0000' -m 'four days'",
+  "commit -q --allow-empty --date='@1718366400 -0330' -m 'yesterday'",
+  "commit -q --allow-empty --date='@1718409540 +0000' -m 'before midnight'",
+  "commit -q --allow-empty --date='@1718452700 +0000' -m 'seconds'",
+  "commit -q --allow-empty --date='@1718456400 +0000' -m 'later today'",
+  "commit -q --allow-empty --date='@1718539200 +0000' -m 'tomorrow'",
+  "tag -a v1 -m v1",
+]
+run = [
+  "log --format='%ar|%ah|%cr|%ch|%s'",
+  "log --date=relative",
+  "log --date=human --pretty=fuller",
+  "log --date human --format='%ad|%cd'",
+  "log --date=relative --pretty=reference",
+  "show -s --date=human v1",
+  "show -s --date=relative v1",
+]
+
+# Empty commits rebased with their author dates as committer dates, to give
+# the two sides distinct ones.
+[[cases]]
+name = "log_and_rev_list_order_tips_by_date"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty --date='@1700001000 +0000' -m base",
+  "rebase -q -f --committer-date-is-author-date --root",
+  "checkout -q -b old",
+  "commit -q --allow-empty --date='@1700002000 +0000' -m left",
+  "commit -q --allow-empty --date='@1700003000 +0000' -m left2",
+  "rebase -q -f --committer-date-is-author-date main",
+  "checkout -q -b new main",
+  "commit -q --allow-empty --date='@1700004000 +0000' -m right",
+  "commit -q --allow-empty --date='@1700005000 +0000' -m right2",
+  "rebase -q -f --committer-date-is-author-date main",
+]
+run = [
+  "log --format='%m %ct %s' old...new",
+  "log --format=%s --topo-order old...new",
+  "log --format=%s --topo-order new...old",
+  "log --format=%s --topo-order old new",
+  "log --format=%s --topo-order new old",
+  "log --format=%s --date-order old...new",
+  "log --format=%s --author-date-order old new",
+  "log --format=%s --topo-order --reverse old...new",
+  "log --format=%s --topo-order -n 3 old...new",
+  "log --format=%s --topo-order --skip 1 old new",
+  "log --format='%m %s' --topo-order --boundary old...new",
+  "log --format='%m %s' --date-order --boundary old new ^main",
+  "rev-list old...new",
+  "rev-list --topo-order old...new",
+  "rev-list --topo-order old new",
+  "rev-list --date-order old...new",
+  "rev-list --author-date-order old...new",
+  "rev-list --topo-order --reverse --boundary old...new",
+  "rev-list --topo-order -n 2 --skip 1 old new",
+]
+
+[[cases]]
+name = "log_format_source_the_walk_never_named"
+setup = [
+  "init -q -b main",
+  "commit -q --allow-empty -m base",
+  "checkout -q -b side",
+  "commit -q --allow-empty -m left",
+  "commit -q --allow-empty -m left2",
+  "checkout -q main",
+  "commit -q --allow-empty -m main1",
+  "merge -q --no-ff side -m merge",
+]
+run = [
+  "log --first-parent --boundary --format='%m [%S][%+S] %s' main~1..main",
+  "log --first-parent --boundary --format='a%n%-S|b% S|' main~1..main",
+]

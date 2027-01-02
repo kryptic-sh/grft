@@ -10,9 +10,13 @@ use grft_core::object::{
     Commit,
     ObjectType,
 };
-use grft_core::revision::walk_commits;
+use grft_core::revision::{
+    WalkTip,
+    walk_commits_marked,
+};
 
 use crate::pretty::{
+    Clock,
     CommitView,
     DateModeParse,
     Decoration,
@@ -23,10 +27,13 @@ use crate::pretty::{
     load_decorations,
     parse_date_mode,
     parse_pretty,
+    terminal_columns,
     unrecognized_argument_fatal,
 };
 use crate::walk_cli::{
+    NamedTip,
     RevInput,
+    Tips,
     WalkCliState,
     collect_tips,
     try_parse_walk_flag,
@@ -186,7 +193,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         return FATAL;
     };
 
-    let mut opts = match parse_args(args, stderr) {
+    let mut opts = match parse_args(args, terminal_columns(&cx.env), stderr) {
         ParseOutcome::Run(opts) => opts,
         ParseOutcome::Help => {
             write_usage(stdout);
@@ -198,6 +205,12 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         }
         ParseOutcome::Exit(code) => return code,
     };
+
+    opts.format.clock = Clock::from_env(&cx.env);
+    if let Some(asked) = opts.format.refused() {
+        let what = [b"log ", asked.as_slice()].concat();
+        return not_implemented(stderr, Some(&what));
+    }
 
     if let Some(pathspec) = opts.first_pathspec {
         let what = [b"log ", pathspec].concat();
@@ -213,9 +226,17 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
     };
 
-    let (positive, negative) = if opts.walk.inputs.is_empty() && !opts.walk.has_ref_selector {
+    let tips = if opts.walk.inputs.is_empty() && !opts.walk.has_ref_selector {
         match store.resolve(b"HEAD") {
-            Ok(Some(head)) => (vec![head.oid], Vec::new()),
+            Ok(Some(head)) => Tips {
+                positive: vec![head.oid],
+                negative: Vec::new(),
+                named: vec![NamedTip {
+                    oid: head.oid,
+                    name: b"HEAD".to_vec(),
+                    left: false,
+                }],
+            },
             Ok(None) => return unborn_head_fatal(&store, stderr),
             Err(err) => return fatal_bytes(stderr, err.to_string().as_bytes()),
         }
@@ -226,8 +247,26 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         }
     };
 
-    let commits = match walk_commits(&odb, &positive, &negative, &opts.walk.walk) {
-        Ok(commits) => commits,
+    let marked: Vec<WalkTip> = if opts.format.pretty.needs_marks() {
+        tips.named
+            .iter()
+            .map(|tip| WalkTip {
+                oid: tip.oid,
+                left: tip.left,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let walked = walk_commits_marked(
+        &odb,
+        &tips.positive,
+        &tips.negative,
+        &opts.walk.walk,
+        &marked,
+    );
+    let (commits, marks) = match walked {
+        Ok(walked) => walked,
         Err(err) => return fatal_bytes(stderr, err.to_string().as_bytes()),
     };
 
@@ -274,6 +313,10 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         let decs = decorations
             .get(&walk_commit.oid)
             .map_or(empty_decs, Vec::as_slice);
+        let mark = marks.get(&walk_commit.oid);
+        let source = mark
+            .and_then(|mark| tips.named.get(mark.tip))
+            .map(|tip| tip.name.as_slice());
         if let Err(err) = format_commit(
             &odb,
             repo_abbrev,
@@ -282,11 +325,13 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
                 commit: &commit,
                 boundary: walk_commit.boundary,
                 decorations: decs,
+                source,
+                left: mark.is_some_and(|mark| mark.left),
             },
             &opts.format,
             &mut buf,
         ) {
-            return fatal_bytes(stderr, err.to_string().as_bytes());
+            return err.report(stderr);
         }
         let _ = stdout.write_all(&buf);
     }
@@ -294,7 +339,7 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     0
 }
 
-fn parse_args<'a>(args: &'a [OsString], stderr: &mut dyn Write) -> ParseOutcome<'a> {
+fn parse_args<'a>(args: &'a [OsString], columns: i32, stderr: &mut dyn Write) -> ParseOutcome<'a> {
     let mut walk = WalkCliState::default();
     let mut format = FormatOptions::default();
     let mut first_pathspec = None;
@@ -345,7 +390,7 @@ fn parse_args<'a>(args: &'a [OsString], stderr: &mut dyn Write) -> ParseOutcome<
             .strip_prefix(b"--pretty=")
             .or_else(|| arg.strip_prefix(b"--format="))
         {
-            match parse_pretty(val) {
+            match parse_pretty(val, columns) {
                 PrettyParse::Ok(pretty) => format.pretty = pretty,
                 PrettyParse::NotImplemented => return ParseOutcome::NotImplemented(arg),
                 PrettyParse::Invalid => {
@@ -451,7 +496,7 @@ mod tests {
         let mut err = Vec::new();
         let args = [OsString::from_vec(b"--\xffbad".to_vec())];
         assert!(matches!(
-            parse_args(&args, &mut err),
+            parse_args(&args, 80, &mut err),
             ParseOutcome::Exit(FATAL)
         ));
         assert_eq!(err, b"fatal: unrecognized argument: --\xffbad\n");

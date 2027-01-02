@@ -109,6 +109,24 @@ impl PartialOrd for HeapItem {
     }
 }
 
+/// A tip as it was named, for [`walk_commits_marked`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkTip {
+    /// A commit, or a tag of one.
+    pub oid: ObjectId,
+    /// Whether this is the left side of `a...b`.
+    pub left: bool,
+}
+
+/// How [`walk_commits_marked`] came to a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkMark {
+    /// The index of the tip that reached the commit first.
+    pub tip: usize,
+    /// Whether a left tip of `a...b` reaches it.
+    pub left: bool,
+}
+
 /// Walks the commit DAG starting from `positive` tips and excluding commits
 /// reachable from `negative` tips, according to `opts`.
 ///
@@ -125,14 +143,45 @@ pub fn walk_commits(
     negative: &[ObjectId],
     opts: &WalkOptions,
 ) -> Result<Vec<WalkCommit>, RevisionError> {
+    walk_commits_marked(odb, positive, negative, opts, &[]).map(|(commits, _)| commits)
+}
+
+/// [`walk_commits`], also saying how each commit was reached.
+///
+/// `tips` are the tips of both kinds in the order that names them: a commit
+/// takes the mark of the first tip that is it, and each parent not yet marked
+/// that of the child the walk takes first, newest first. An excluded commit
+/// passes nothing on. With no `tips` there are no marks.
+///
+/// # Errors
+///
+/// As [`walk_commits`].
+pub fn walk_commits_marked(
+    odb: &Odb,
+    positive: &[ObjectId],
+    negative: &[ObjectId],
+    opts: &WalkOptions,
+    tips: &[WalkTip],
+) -> Result<(Vec<WalkCommit>, HashMap<ObjectId, WalkMark>), RevisionError> {
+    let mut marks: HashMap<ObjectId, WalkMark> = HashMap::new();
+    for (tip, named) in tips.iter().enumerate() {
+        let (target, kind) = peel_tags_to_non_tag(odb, named.oid)?;
+        if kind == ObjectType::Commit {
+            marks
+                .entry(target)
+                .or_insert(WalkMark { tip, left: false })
+                .left |= named.left;
+        }
+    }
+
     let pos_tips = peel_commit_tips(odb, positive)?;
     if pos_tips.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), marks));
     }
     let neg_tips = peel_commit_tips(odb, negative)?;
 
     let mut cache: HashMap<ObjectId, CommitInfo> = HashMap::new();
-    let mut nodes = collect_subgraph(odb, &pos_tips, &neg_tips, opts, &mut cache)?;
+    let mut nodes = collect_subgraph(odb, &pos_tips, &neg_tips, opts, &mut cache, &mut marks)?;
 
     if opts.ancestry_path && !neg_tips.is_empty() {
         filter_ancestry_path(&pos_tips, &neg_tips, opts.first_parent, &cache, &mut nodes);
@@ -144,17 +193,22 @@ pub fn walk_commits(
         .collect();
 
     if active_set.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), marks));
     }
+
+    // The topological orders start as git's date walk does: newest committer
+    // first, tips of one time as given.
+    let mut newest_tips = pos_tips.clone();
+    newest_tips.sort_by_key(|oid| Reverse(cache.get(oid).map_or(0, |info| info.committer_ts)));
 
     let ordered = match opts.order {
         WalkOrder::Default => order_default(&pos_tips, &active_set, opts.first_parent, &cache),
-        WalkOrder::Topo => order_topo(&pos_tips, &active_set, opts.first_parent, &cache)?,
+        WalkOrder::Topo => order_topo(&newest_tips, &active_set, opts.first_parent, &cache)?,
         WalkOrder::Date => {
-            order_topo_by_date(&pos_tips, &active_set, opts.first_parent, false, &cache)?
+            order_topo_by_date(&newest_tips, &active_set, opts.first_parent, false, &cache)?
         }
         WalkOrder::AuthorDate => {
-            order_topo_by_date(&pos_tips, &active_set, opts.first_parent, true, &cache)?
+            order_topo_by_date(&newest_tips, &active_set, opts.first_parent, true, &cache)?
         }
     };
 
@@ -168,7 +222,7 @@ pub fn walk_commits(
         out.reverse();
     }
 
-    Ok(out)
+    Ok((out, marks))
 }
 
 fn peel_commit_tips(odb: &Odb, oids: &[ObjectId]) -> Result<Vec<ObjectId>, RevisionError> {
@@ -224,6 +278,7 @@ fn collect_subgraph(
     neg_tips: &[ObjectId],
     opts: &WalkOptions,
     cache: &mut HashMap<ObjectId, CommitInfo>,
+    marks: &mut HashMap<ObjectId, WalkMark>,
 ) -> Result<HashMap<ObjectId, NodeMark>, RevisionError> {
     let use_commit_graph = opts.order != WalkOrder::AuthorDate;
     let mut nodes: HashMap<ObjectId, NodeMark> = HashMap::new();
@@ -285,6 +340,7 @@ fn collect_subgraph(
             } else {
                 parents.len()
             };
+            pass_mark(marks, item.oid, &parents[..count]);
             for &parent in &parents[..count] {
                 match nodes.get_mut(&parent) {
                     Some(pmark) => {
@@ -360,6 +416,17 @@ fn collect_subgraph(
     }
 
     Ok(nodes)
+}
+
+/// Gives each of `parents` the mark of `child`: its tip where the parent has
+/// none yet, and its side.
+fn pass_mark(marks: &mut HashMap<ObjectId, WalkMark>, child: ObjectId, parents: &[ObjectId]) {
+    let Some(&mark) = marks.get(&child) else {
+        return;
+    };
+    for &parent in parents {
+        marks.entry(parent).or_insert(mark).left |= mark.left;
+    }
 }
 
 fn mark_visited_uninteresting(

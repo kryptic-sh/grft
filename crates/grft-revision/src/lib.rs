@@ -52,7 +52,10 @@ pub use spec::{
 };
 pub use walk::{
     WalkCommit,
+    WalkMark,
     WalkOptions,
     WalkOrder,
+    WalkTip,
     walk_commits,
+    walk_commits_marked,
 };

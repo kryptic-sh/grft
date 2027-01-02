@@ -212,7 +212,7 @@ pub fn parse_range_spec(input: &[u8]) -> Result<RangeSpec, RevisionError> {
     }
 }
 
-fn find_range_operator(input: &[u8]) -> Result<Option<(bool, usize)>, RevisionError> {
+pub(crate) fn find_range_operator(input: &[u8]) -> Result<Option<(bool, usize)>, RevisionError> {
     let mut pos = 0;
     while pos < input.len() {
         if input[pos..].starts_with(b"^{") || input[pos..].starts_with(b"@{") {

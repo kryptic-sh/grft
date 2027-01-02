@@ -100,22 +100,56 @@ pub fn load_decorations(
     Ok(map)
 }
 
-/// Appends ` (<decorations>)` (when `with_parens`) or `<decorations>` to `out`.
+/// The text around and between ref names, as `%(decorate:...)` sets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DecorationStyle {
+    pub prefix: Vec<u8>,
+    pub suffix: Vec<u8>,
+    pub separator: Vec<u8>,
+    /// Between `HEAD` and the branch it names.
+    pub pointer: Vec<u8>,
+    /// Before a tag's name.
+    pub tag: Vec<u8>,
+}
+
+impl Default for DecorationStyle {
+    /// The style of `%d` and of the built-in formats.
+    fn default() -> Self {
+        Self {
+            prefix: b" (".to_vec(),
+            suffix: b")".to_vec(),
+            separator: b", ".to_vec(),
+            pointer: b" -> ".to_vec(),
+            tag: b"tag: ".to_vec(),
+        }
+    }
+}
+
+impl DecorationStyle {
+    /// The style of `%D`, with nothing around the names.
+    pub(super) fn bare() -> Self {
+        Self {
+            prefix: Vec::new(),
+            suffix: Vec::new(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Appends `decorations` to `out` in `style`; nothing when there are none.
 pub(super) fn write_decorations(
     decorations: &[Decoration],
     full_names: bool,
-    with_parens: bool,
+    style: &DecorationStyle,
     out: &mut Vec<u8>,
 ) {
     if decorations.is_empty() {
         return;
     }
-    if with_parens {
-        out.extend_from_slice(b" (");
-    }
+    out.extend_from_slice(&style.prefix);
     for (idx, dec) in decorations.iter().enumerate() {
         if idx > 0 {
-            out.extend_from_slice(b", ");
+            out.extend_from_slice(&style.separator);
         }
         let name = if full_names {
             &dec.full_name
@@ -125,11 +159,12 @@ pub(super) fn write_decorations(
         match dec.kind {
             DecorationKind::Head => out.extend_from_slice(b"HEAD"),
             DecorationKind::HeadBranch => {
-                out.extend_from_slice(b"HEAD -> ");
+                out.extend_from_slice(b"HEAD");
+                out.extend_from_slice(&style.pointer);
                 out.extend_from_slice(name);
             }
             DecorationKind::Tag => {
-                out.extend_from_slice(b"tag: ");
+                out.extend_from_slice(&style.tag);
                 out.extend_from_slice(name);
             }
             DecorationKind::Branch | DecorationKind::Remote | DecorationKind::Other => {
@@ -137,7 +172,5 @@ pub(super) fn write_decorations(
             }
         }
     }
-    if with_parens {
-        out.push(b')');
-    }
+    out.extend_from_slice(&style.suffix);
 }

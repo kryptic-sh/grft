@@ -11,8 +11,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The new commands read SHA-1 and SHA-256 repositories, with loose or packed
 objects and `files` or `reftable` refs. None of them writes to a repository.
 What git has and grft lacks is refused, in most cases as not implemented; some
-options, fields and revisions get git's error for an unknown one, and a `log` or
-`show` format placeholder that grft lacks is printed as written. No command
+options, fields and revisions get git's error for an unknown one. A `log` or
+`show` format placeholder that git expands and grft does not is refused before
+anything is printed, and one git does not know is printed as written. No command
 reads the content of an object over 64 MiB: `cat-file -p` and `show` refuse one,
 and `verify-pack` fails a pack that holds one, while its type and size can still
 be read.
@@ -37,12 +38,17 @@ be read.
   Paths, `--objects` and filtering by author, message or date are refused.
 - `grft log`: the same commit selection, except `--count`, with `--oneline`,
   `--pretty`, `--format` and `--date` (`default`, `iso`, `iso-strict`, `short`,
-  `unix`, `raw`, `rfc`). Diffs, paths, `--graph` and `--decorate` are refused;
-  `%d` and `%D` show ref names. The placeholders known, here and in `show`, are
-  the hashes (`%H %h %T %t %P %p`), the message (`%s %b %B`), author and
-  committer name, email and dates (`%an %ae %ad %at %ai %aI`, and the same with
-  `c`), ref names (`%d %D`) and `%n %% %x<hex>`; any other is printed as
-  written.
+  `unix`, `raw`, `rfc`, `relative`, `human`). Diffs, paths, `--graph` and
+  `--decorate` are refused. The placeholders, here and in `show`, are the hashes
+  (`%H %h %T %t %P %p`), the message (`%s %f %b %B %e`), author and committer
+  name, email, local part and dates
+  (`%an %ae %al %ad %aD %ar %at %ai %aI %as %ah`, and the same with `c`), `%d`,
+  `%D` and `%(decorate:...)`, `%S`, `%m`, the color ones (which print nothing
+  except with `always`), `%n %% %x<hex> %(count) %(total)`, and the `+`, `-` and
+  space modifiers. The mailmap, notes, reflog, signature, trailer, describe,
+  padding and wrapping placeholders are refused. `%ah`, `%ch` and `--date=human`
+  need the local time zone, which grft knows only when `TZ` names UTC, and are
+  refused otherwise.
 - `grft show` for tags, trees and blobs, and for commits with `-s`, since it
   shows no diffs yet.
 - `grft merge-base` (`-a`, `--octopus`, `--is-ancestor`, `--independent`),
@@ -68,8 +74,9 @@ be read.
 - The `grft-refs` crate (`grft_core::refs`): reads loose refs, `packed-refs`,
   reftable and reflogs, and checks ref names.
 - The `grft-revision` crate (`grft_core::revision`): parses and resolves
-  `gitrevisions`, walks history, finds merge bases, and names and describes
-  commits. The revisions that do not resolve yet, above, are still parsed.
+  `gitrevisions`, walks history (`walk_commits_marked` also says which tip
+  reached each commit), finds merge bases, and names and describes commits. The
+  revisions that do not resolve yet, above, are still parsed.
 - `grft-config`: `parse_color` with `ColorError`, `parse_bool`, `parse_int`,
   `BoolOrInt` with `parse_bool_or_int`, `Entry::bool_or_int`,
   `ConfigFile::get_bool_or_int`, `Parser::blob`, `Parser::stdin`,

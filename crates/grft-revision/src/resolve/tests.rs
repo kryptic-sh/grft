@@ -648,11 +648,15 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: c4,
                     excluded: false,
                     original_spec: b"v1.0..HEAD".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: tag_c2,
                     excluded: true,
                     original_spec: b"v1.0..HEAD".to_vec(),
+                    name: b"v1.0".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -663,16 +667,22 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: c3,
                     excluded: false,
                     original_spec: b"v1.0...side".to_vec(),
+                    name: b"side".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: tag_c2,
                     excluded: false,
                     original_spec: b"v1.0...side".to_vec(),
+                    name: b"v1.0".to_vec(),
+                    symmetric_left: true,
                 },
                 RangeEntry {
                     oid: c1,
                     excluded: true,
                     original_spec: b"v1.0...side".to_vec(),
+                    name: c1.to_string().into_bytes(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -682,6 +692,8 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                 oid: tag_c2,
                 excluded: true,
                 original_spec: b"^v1.0".to_vec(),
+                name: b"v1.0".to_vec(),
+                symmetric_left: false,
             }]
         );
         assert_eq!(
@@ -691,11 +703,15 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: tag_c2,
                     excluded: false,
                     original_spec: b"v1.0^!".to_vec(),
+                    name: b"v1.0".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c1,
                     excluded: true,
                     original_spec: b"v1.0^!".to_vec(),
+                    name: b"v1.0".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -706,11 +722,15 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: tag_c2,
                     excluded: false,
                     original_spec: b"v1.0^-".to_vec(),
+                    name: b"v1.0".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c1,
                     excluded: true,
                     original_spec: b"v1.0^-".to_vec(),
+                    name: b"v1.0".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -721,11 +741,15 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: c2,
                     excluded: false,
                     original_spec: b"HEAD^@".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c3,
                     excluded: false,
                     original_spec: b"HEAD^@".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -736,16 +760,22 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: c4,
                     excluded: false,
                     original_spec: b"HEAD^!".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c2,
                     excluded: true,
                     original_spec: b"HEAD^!".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c3,
                     excluded: true,
                     original_spec: b"HEAD^!".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -756,11 +786,15 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: c4,
                     excluded: false,
                     original_spec: b"HEAD^-".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c2,
                     excluded: true,
                     original_spec: b"HEAD^-".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
@@ -771,11 +805,15 @@ fn resolves_refs_oids_ancestry_peeling_paths_reflogs_search_and_ranges_in_both_f
                     oid: c4,
                     excluded: false,
                     original_spec: b"HEAD^-2".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
                 RangeEntry {
                     oid: c3,
                     excluded: true,
                     original_spec: b"HEAD^-2".to_vec(),
+                    name: b"HEAD".to_vec(),
+                    symmetric_left: false,
                 },
             ]
         );
