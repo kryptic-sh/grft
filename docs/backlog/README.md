@@ -21,6 +21,7 @@ deletes its file and its line.
 
 ## Compatibility with git
 
+- [A broken ref stops commands that git carries on with](broken-refs.md)
 - [Some error messages are not byte-exact](config-error-bytes.md)
 - [`config` reads some things differently from git](config-reading-differences.md)
 - [Discovery and `safe.directory` differ from git in corners](discovery-and-safe-directory-differences.md)

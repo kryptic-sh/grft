@@ -33,3 +33,5 @@
   without `--tags`: git says `fatal: No tags can describe '<oid>'.` and
   `Try --always, or create some tags.`; grft
   `fatal: No names found, cannot describe anything.`
+- **`HEAD:<path>..HEAD`** is a range in git; grft looks for a path
+  `<path>..HEAD` in `HEAD`.
