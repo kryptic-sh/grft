@@ -10,12 +10,14 @@ Part of the [kryptic.sh](https://kryptic.sh) suite.
 
 ## Status
 
-**Early development: not a replacement for git yet.** grft answers `version`
-(also `--version` and `-v`), `--exec-path` and `rev-parse`'s questions about the
-repository (`--git-dir`, `--show-toplevel` and the like), with `-C`, `-c`,
-`--git-dir`, `--work-tree` and `--bare`; every other git command is refused as
-not implemented. The library crates cover object IDs and hashing, config files,
-and finding and opening a repository. The build order is in
+**Early development: not a replacement for git yet.** grft can read a
+repository, with `cat-file`, `config`, `count-objects`, `describe`,
+`for-each-ref`, `log`, `ls-tree`, `merge-base`, `name-rev`, `rev-list`,
+`rev-parse`, `show`, `show-ref`, `symbolic-ref` and `verify-pack`, each with
+only part of git's options; it also answers `version` and `--exec-path`. Nothing
+writes to a repository yet, there are no diffs, and other git commands are
+refused. The library crates cover hashing, objects, the object database, refs,
+revisions, config files and repositories. The build order is in
 [the plans](docs/plan/README.md), and open work is in
 [the backlog](docs/backlog/README.md).
 

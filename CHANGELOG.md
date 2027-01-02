@@ -6,12 +6,106 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+The new commands read SHA-1 and SHA-256 repositories, with loose or packed
+objects and `files` or `reftable` refs. None of them writes to a repository.
+What git has and grft lacks is refused, in most cases as not implemented; some
+options, fields and revisions get git's error for an unknown one, and a `log` or
+`show` format placeholder that grft lacks is printed as written. No command
+reads the content of an object over 64 MiB: `cat-file -p` and `show` refuse one,
+and `verify-pack` fails a pack that holds one, while its type and size can still
+be read.
+
+- `grft cat-file` with `-t`, `-s`, `-e`, `-p` and `<type> <object>`. The batch
+  modes are refused.
+- `grft verify-pack` (`-v`, `-s`, `--object-format`) and `grft count-objects`
+  (`-v`, `-H`).
+- `grft show-ref`: listing and patterns, `--head`, `--branches`, `--tags`, `-d`,
+  `-s`, `--abbrev`, `-q`, `--verify` and `--exists`.
+- `grft for-each-ref` with `--format`, `--sort`, `--count` and patterns, for the
+  fields `refname`, `objectname`, `objecttype`, `objectsize`, `symref` and
+  `HEAD`, some with modifiers such as `:short`.
+- `grft symbolic-ref <name>`, reading only, with `-q`, `--short` and
+  `--no-recurse`.
+- `grft ls-tree` with `-d`, `-r`, `-t`, `-l`, `-z`, `--name-only`,
+  `--name-status`, `--object-only`, `--full-name`, `--full-tree`, `--abbrev`,
+  `--format` and paths.
+- `grft rev-list`: ranges, `--all`, `--branches`, `--tags`, `--remotes`,
+  `--not`, limits, ordering, `--merges`, `--no-merges`, `--first-parent`,
+  `--ancestry-path`, `--boundary`, `--parents`, abbreviation and `--count`.
+  Paths, `--objects` and filtering by author, message or date are refused.
+- `grft log`: the same commit selection, except `--count`, with `--oneline`,
+  `--pretty`, `--format` and `--date` (`default`, `iso`, `iso-strict`, `short`,
+  `unix`, `raw`, `rfc`). Diffs, paths, `--graph` and `--decorate` are refused;
+  `%d` and `%D` show ref names. The placeholders known, here and in `show`, are
+  the hashes (`%H %h %T %t %P %p`), the message (`%s %b %B`), author and
+  committer name, email and dates (`%an %ae %ad %at %ai %aI`, and the same with
+  `c`), ref names (`%d %D`) and `%n %% %x<hex>`; any other is printed as
+  written.
+- `grft show` for tags, trees and blobs, and for commits with `-s`, since it
+  shows no diffs yet.
+- `grft merge-base` (`-a`, `--octopus`, `--is-ancestor`, `--independent`),
+  `grft name-rev` (`--all` or commits) and `grft describe`, each with its common
+  options. `merge-base --fork-point`, `name-rev --annotate-stdin`, and
+  `describe` with `--contains`, `--dirty`, `--broken` or a blob are refused.
+- `grft config`, reading only: `--get`, `--get-all`, `--list`, the `get` and
+  `list` forms, the file choices (`--system`, `--global`, `--local`,
+  `--worktree`, `-f`, `--blob`), includes, `--type` (`bool`, `int`,
+  `bool-or-int`, `path`, `color`), `--default`, `-z`, `--name-only`,
+  `--show-origin` and `--show-scope`. Writing and value patterns are refused.
+- `grft rev-parse` resolves revisions and ranges, such as `HEAD~2`, `v1^{tree}`,
+  `HEAD:path`, `@{-1}`, `:/text`, abbreviated object IDs and `a...b`, and takes
+  `--verify`, `-q`, `--short`, `--symbolic`, `--symbolic-full-name` and
+  `--abbrev-ref`. `cat-file` and the history commands take revisions too. In
+  none of them do `@{upstream}`, `@{push}`, `@{<date>}` or `:<path>` (an index
+  entry) resolve yet.
+- The `grft-object` crate (`grft_core::object`): parsers for blobs, trees,
+  commits and tags.
+- The `grft-odb` crate (`grft_core::odb`): reads loose objects and packs, with
+  multi-pack-index, alternates and commit-graph. Objects over 64 MiB are refused
+  unless `Odb::with_max_object_bytes` raises the limit.
+- The `grft-refs` crate (`grft_core::refs`): reads loose refs, `packed-refs`,
+  reftable and reflogs, and checks ref names.
+- The `grft-revision` crate (`grft_core::revision`): parses and resolves
+  `gitrevisions`, walks history, finds merge bases, and names and describes
+  commits. The revisions that do not resolve yet, above, are still parsed.
+- `grft-config`: `parse_color` with `ColorError`, `parse_bool`, `parse_int`,
+  `BoolOrInt` with `parse_bool_or_int`, `Entry::bool_or_int`,
+  `ConfigFile::get_bool_or_int`, `Parser::blob`, `Parser::stdin`,
+  `Origin::phrase` and `wildmatch::Flags::pathname`.
+- `grft-repo`: `config::read_config` (with `ReadConfig`, `ConfigSource` and
+  `Loaded`), which reads the config from a chosen source; `config::KeyResolver`
+  and `config::Scope::as_str`; on `Repository`, `include_context` and accessors
+  for `core.quotePath`, `core.abbrev`, `core.commitGraph` and
+  `core.multiPackIndex`; `safe::Interpolation::from_env` and
+  `safe::path_exists`.
+- `grft-hash`: `ShortId`, an abbreviated object ID, and `std::io::Write` for
+  `Hasher`.
+
+### Changed
+
+- **Breaking:** `grft_config::wildmatch::Flags` has a new `pathname` field, so a
+  `Flags { casefold }` literal no longer compiles. Add `..Flags::default()`,
+  which matches paths as before.
+- The "not implemented" message names the command or option that was refused,
+  instead of saying that no git commands are implemented.
+- The shell completions and man pages cover the new commands, and `--man-dir`
+  writes a page for each.
+
 ### Fixed
 
 - On Windows, `HOME` is used as it is set, as git uses it, for the name of
   `<HOME>/.config/git/config` in messages that name that file, and where the
   owner check compares a directory with it; only `~` expansion turns its
   backslashes into `/`.
+- `includeIf.onbranch` now matches in a reftable repository.
+- A variable whose quoted subsection holds a NUL byte (`[core "Editor\0"]`)
+  counts as the variable it is cut to when that one was set earlier, as in git.
+- A `GIT_CONFIG_SYSTEM` name such as `dir/../config` appears in messages as
+  `config`, as git prints it.
+- On 32-bit Unix, `GIT_CONFIG_COUNT` is read with a 32-bit range, as git reads
+  it there.
 
 ## [0.2.0] - 2026-12-23
 
