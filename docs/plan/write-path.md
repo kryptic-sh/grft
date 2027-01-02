@@ -54,7 +54,9 @@ too big for a single review is split.
    merging.
 7. **Commits, tags and branches:** `commit-tree`, `tag` and `branch`, with the
    editor and the message cleanup modes that `tag -a` and
-   `branch --edit-description` use.
+   `branch --edit-description` use. Their listings need the
+   [fields and filters](../backlog/ref-listing-fields-and-filters.md) that
+   `for-each-ref` lacks.
 8. **The work-tree scan:** ignore rules, pathspecs, the untracked cache.
    Commands: `add`, `rm`, `mv`, `check-ignore`, and the `ls-files` options that
    scan (`--others` and its excludes) or take a pathspec.

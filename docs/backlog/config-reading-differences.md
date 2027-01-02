@@ -9,6 +9,10 @@ case and a fix.
   ignores it and reads the usual files. `-f` overrides it; with `--local`,
   `--global`, `--system`, `--worktree` or `--blob` git refuses:
   `only one config file at a time`, exit 129.
+- **`GIT_CONFIG_SYSTEM` that climbs out of the directory:** git keeps `./../sys`
+  and `x/../../sys` as written in messages and `--show-origin`; grft says
+  `../sys`. With `./x/../../sys` git ends up reading no file, and grft reads
+  `../sys`.
 - **A bad line in a listed file:** `config -f <file> --list` in git prints the
   entries before the line, then dies. grft prints only the error.
 - **A bad typed value from a blob:** `config --blob <blob> --type=color --get`

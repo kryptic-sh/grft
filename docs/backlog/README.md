@@ -11,12 +11,20 @@ deletes its file and its line.
 - [Say when the refactor starts, and whether `ci.yml` is split](refactor-plan-decisions.md)
 - [Decide whether to make `CI result` a required check](require-ci-result-check.md)
 
+## Next
+
+- [`log`, `show` and `rev-list` lack formats and options](log-and-rev-list-gaps.md)
+- [Some revision selectors do not resolve](revision-selectors.md)
+- [`for-each-ref` lacks most fields and filters](ref-listing-fields-and-filters.md)
+
 ## Compatibility with git
 
 - [Config error messages are not byte-exact](config-error-bytes.md)
 - [`config` reads some things differently from git](config-reading-differences.md)
 - [Discovery and `safe.directory` differ from git in corners](discovery-and-safe-directory-differences.md)
 - [Give grft an install prefix and exec dir of its own](install-prefix.md)
+- [Objects over 64 MiB cannot be read](object-size-limit.md)
+- [Three revision answers differ from git](revision-error-differences.md)
 - [Options git has that grft refuses](unimplemented-options.md)
 
 ## Tests
