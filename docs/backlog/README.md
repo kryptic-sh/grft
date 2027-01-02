@@ -18,6 +18,7 @@ deletes its file and its line.
 - [Some revision selectors do not resolve](revision-selectors.md)
 - [`for-each-ref` lacks some fields and most filters](ref-listing-fields-and-filters.md)
 - [A walk reads all of history before it prints](walk-reads-everything.md)
+- [Two pull requests wait to land](open-pull-requests.md)
 
 ## Compatibility with git
 
