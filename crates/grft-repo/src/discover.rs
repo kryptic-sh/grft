@@ -1350,7 +1350,9 @@ mod tests {
     /// has it, and turns its backslashes only where it expands `~`.
     #[test]
     fn only_the_tilde_home_converts_backslashes() {
-        let env = Environment::new([("HOME".into(), r"C:\h".into())], Ok("/".into()));
+        // `/` has no drive, so Windows does not count it as absolute.
+        let cwd = if cfg!(windows) { r"C:\" } else { "/" };
+        let env = Environment::new([("HOME".into(), r"C:\h".into())], Ok(cwd.into()));
         let options = Options::from_env(&env).unwrap();
         assert_eq!(options.owner.home.as_deref(), Some(&br"C:\h"[..]));
         let expanded: &[u8] = if cfg!(windows) { b"C:/h" } else { br"C:\h" };
