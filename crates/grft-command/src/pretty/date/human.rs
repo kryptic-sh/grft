@@ -11,6 +11,20 @@ use super::{
 /// `--date=human` and `%ah`, with UTC as the local zone. `offset_secs` is the
 /// date's own zone, in which its day and time are read.
 pub(super) fn human(timestamp: i64, offset_secs: i64, now: i64) -> Vec<u8> {
+    let zone = format_tz_hhmm(offset_secs);
+    human_in_zone(timestamp, offset_secs, &zone, timestamp, now)
+}
+
+/// The same with the zone written as `zone`, for a caller that shows it as it
+/// was stored, and today's age counted from `age_of`, which is not `timestamp`
+/// where the caller shows another date in its place.
+pub fn human_in_zone(
+    timestamp: i64,
+    offset_secs: i64,
+    zone: &str,
+    age_of: i64,
+    now: i64,
+) -> Vec<u8> {
     let local = timestamp.saturating_add(offset_secs);
     let days = local.div_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
@@ -23,7 +37,7 @@ pub(super) fn human(timestamp: i64, offset_secs: i64, now: i64) -> Vec<u8> {
         return format!("{month_name} {day} {year}").into_bytes();
     }
     if (month, day) == (now_month, now_day) {
-        return relative(timestamp, now);
+        return relative(age_of, now);
     }
     let seconds = local.rem_euclid(86_400);
     let (hour, minute) = (seconds / 3600, seconds % 3600 / 60);
@@ -33,7 +47,7 @@ pub(super) fn human(timestamp: i64, offset_secs: i64, now: i64) -> Vec<u8> {
         let mut out = format!("{weekday} {hour:02}:{minute:02}");
         if offset_secs != 0 {
             out.push(' ');
-            out.push_str(&format_tz_hhmm(offset_secs));
+            out.push_str(zone);
         }
         return out.into_bytes();
     }

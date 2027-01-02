@@ -1,7 +1,6 @@
 //! `git for-each-ref`: iterate over repository references with filtering,
 //! sorting, and custom `--format` output.
 
-use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::io::Write;
 
@@ -10,25 +9,29 @@ use grft_core::config::wildmatch::{
     wildmatch,
 };
 use grft_core::hash::ObjectId;
-use grft_core::object::ObjectType;
-use grft_core::odb::{
-    Odb,
-    OdbError,
-};
 use grft_core::refs::{
     RefStore,
     RefTarget,
 };
 use grft_core::repo;
 
+use crate::pretty::Clock;
+use crate::ref_format::{
+    FieldError,
+    Fields,
+    ParseError,
+    Reader,
+    RefInput,
+    SortKey,
+    Sorted,
+    Template,
+    Value,
+};
 use crate::{
     Context,
-    DEFAULT_ABBREV_LEN,
     FATAL,
-    MIN_ABBREV_LEN,
     USAGE,
     fatal_bytes,
-    format_oid,
     not_implemented,
     open_odb,
     ref_store,
@@ -44,51 +47,15 @@ const DEFAULT_FORMAT: &[u8] = b"%(objectname) %(objecttype)\t%(refname)";
 struct Options<'a> {
     format: &'a [u8],
     count: Option<usize>,
-    sort_keys: Vec<SortKey>,
+    sort_keys: Vec<&'a [u8]>,
     patterns: Vec<&'a [u8]>,
-}
-
-#[derive(Clone, Copy)]
-enum SortField {
-    Refname,
-    Objectname,
-    Objecttype,
-    Objectsize,
-    Symref,
-    Head,
-}
-
-#[derive(Clone, Copy)]
-struct SortKey {
-    field: SortField,
-    descending: bool,
-}
-
-enum Atom {
-    Refname,
-    RefnameShort,
-    RefnameStrip(isize),
-    Objectname(Option<usize>),
-    Objecttype,
-    Objectsize,
-    Symref,
-    SymrefShort,
-    Head,
-}
-
-enum FormatToken {
-    Literal(Vec<u8>),
-    Atom(Atom),
 }
 
 struct RefEntry {
     name: Vec<u8>,
-    short_name: Option<Vec<u8>>,
     oid: ObjectId,
-    object_type: Option<ObjectType>,
-    object_size: Option<u64>,
     symref: Option<Vec<u8>>,
-    short_symref: Option<Vec<u8>>,
+    peeled: Option<ObjectId>,
     is_head: bool,
 }
 
@@ -121,38 +88,26 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
             write_usage(stdout);
             return 0;
         }
-        ParseOutcome::NotImplemented(arg) => {
-            let what = [b"for-each-ref ", arg].concat();
-            return not_implemented(stderr, Some(&what));
-        }
+        ParseOutcome::NotImplemented(arg) => return refuse(arg, stderr),
         ParseOutcome::Exit(code) => return code,
     };
 
-    let tokens = match parse_format(opts.format, stderr) {
-        Ok(tokens) => tokens,
-        Err(code) => return code,
+    // The format is checked before the sort keys, as git checks them.
+    let clock = Clock::from_env(&cx.env);
+    let mut fields = Fields::default();
+    let (template, sort_keys) = match parse_fields(&mut fields, &opts, clock.local_is_utc) {
+        Ok(parsed) => parsed,
+        Err(err) => return report_parse_error(&err, stderr),
     };
+    if let Some(what) = fields.refused() {
+        return refuse(what, stderr);
+    }
 
     let store = match ref_store(&repo) {
         Ok(store) => store,
         Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
     };
-
-    let needs_header = tokens
-        .iter()
-        .any(|t| matches!(t, FormatToken::Atom(Atom::Objecttype | Atom::Objectsize)))
-        || opts
-            .sort_keys
-            .iter()
-            .any(|k| matches!(k.field, SortField::Objecttype | SortField::Objectsize));
-    let needs_refname_short = tokens
-        .iter()
-        .any(|t| matches!(t, FormatToken::Atom(Atom::RefnameShort)));
-    let needs_symref_short = tokens
-        .iter()
-        .any(|t| matches!(t, FormatToken::Atom(Atom::SymrefShort)));
-
-    let odb = if needs_header {
+    let odb = if fields.needs_objects() {
         match open_odb(&repo, &cx.env) {
             Ok(odb) => Some(odb),
             Err(msg) => return fatal_bytes(stderr, msg.as_bytes()),
@@ -161,41 +116,123 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
         None
     };
 
-    let mut entries = match collect_entries(
-        &store,
-        odb.as_ref(),
-        &opts.patterns,
-        needs_refname_short,
-        needs_symref_short,
-        stderr,
-    ) {
+    let entries = match collect_entries(&store, &opts.patterns, stderr) {
         Ok(entries) => entries,
         Err(code) => return code,
     };
 
-    for key in &opts.sort_keys {
-        entries.sort_by(|a, b| compare_entries(a, b, *key));
+    let listing = Listing {
+        reader: Reader {
+            store: &store,
+            odb: odb.as_ref(),
+            abbrev: repo.abbrev(),
+            now: clock.now,
+        },
+        fields: &fields,
+        template: &template,
+        sort_keys: &sort_keys,
+        limit: opts.count.filter(|&n| n > 0).unwrap_or(usize::MAX),
+    };
+    match listing.write(&entries, stdout) {
+        Ok(()) => 0,
+        Err(err) => report_field_error(&err, stderr),
+    }
+}
+
+fn parse_fields(
+    fields: &mut Fields,
+    opts: &Options<'_>,
+    local_is_utc: bool,
+) -> Result<(Template, Vec<SortKey>), ParseError> {
+    let template = fields.parse_template(opts.format, local_is_utc)?;
+    let mut sort_keys = Vec::new();
+    for raw in &opts.sort_keys {
+        sort_keys.extend(fields.parse_sort_key(raw, local_is_utc)?);
+    }
+    Ok((template, sort_keys))
+}
+
+fn refuse(what: &[u8], stderr: &mut dyn Write) -> u8 {
+    not_implemented(stderr, Some(&[b"for-each-ref ", what].concat()))
+}
+
+fn report_parse_error(err: &ParseError, stderr: &mut dyn Write) -> u8 {
+    match err {
+        ParseError::Fatal(message) => fatal_bytes(stderr, message),
+        ParseError::Malformed(rest) => {
+            let _ = stderr.write_all(b"error: malformed format string ");
+            let _ = stderr.write_all(rest);
+            let _ = stderr.write_all(b"\n");
+            write_usage(stderr);
+            USAGE
+        }
+    }
+}
+
+fn report_field_error(err: &FieldError, stderr: &mut dyn Write) -> u8 {
+    if let Some(error) = &err.error {
+        let _ = stderr.write_all(&repo::report_line("error", error));
+    }
+    fatal_bytes(stderr, &err.fatal)
+}
+
+/// What turns the refs into output.
+struct Listing<'a> {
+    reader: Reader<'a>,
+    fields: &'a Fields,
+    template: &'a Template,
+    sort_keys: &'a [SortKey],
+    limit: usize,
+}
+
+impl Listing<'_> {
+    fn values(&self, entry: &RefEntry) -> Result<Vec<Value>, FieldError> {
+        let input = RefInput {
+            name: &entry.name,
+            oid: entry.oid,
+            symref: entry.symref.as_deref(),
+            peeled: entry.peeled,
+            is_head: entry.is_head,
+        };
+        self.reader.values(self.fields, &input)
     }
 
-    if let Some(limit) = opts.count
-        && limit > 0
-    {
-        entries.truncate(limit);
+    fn line(&self, values: &[Value], stdout: &mut dyn Write) {
+        let mut line = Vec::new();
+        self.template.write(values, &mut line);
+        line.push(b'\n');
+        let _ = stdout.write_all(&line);
     }
 
-    for entry in &entries {
-        write_formatted(&tokens, entry, stdout);
+    /// A ref is read when a comparison needs it, or when its line holds
+    /// something of it: a ref that neither needs is never read.
+    fn write(&self, entries: &[RefEntry], stdout: &mut dyn Write) -> Result<(), FieldError> {
+        let mut sorted = if self.sort_keys.is_empty() {
+            Sorted {
+                order: (0..entries.len()).collect(),
+                values: Vec::new(),
+            }
+        } else {
+            self.fields.sort(self.sort_keys, entries.len(), |index| {
+                self.values(&entries[index])
+            })?
+        };
+        for &index in sorted.order.iter().take(self.limit) {
+            let read = sorted.values.get_mut(index).and_then(Option::take);
+            let values = match read {
+                Some(values) => values,
+                None if self.template.has_fields() => self.values(&entries[index])?,
+                None => Vec::new(),
+            };
+            self.line(&values, stdout);
+        }
+        Ok(())
     }
-
-    0
 }
 
 fn collect_entries(
     store: &RefStore,
-    odb: Option<&Odb>,
     patterns: &[&[u8]],
-    needs_refname_short: bool,
-    needs_symref_short: bool,
     stderr: &mut dyn Write,
 ) -> Result<Vec<RefEntry>, u8> {
     let head_branch = match store.resolve(b"HEAD") {
@@ -218,10 +255,16 @@ fn collect_entries(
             continue;
         }
 
-        let (oid, symref) = match reference.target {
-            RefTarget::Direct(oid) => (oid, None),
+        // git uses the packed peeled ID only for the ref that records it, and
+        // takes an all-zero one for none.
+        let (oid, symref, peeled) = match reference.target {
+            RefTarget::Direct(oid) => (
+                oid,
+                None,
+                reference.peeled.filter(|peeled| !peeled.is_null()),
+            ),
             RefTarget::Symbolic(_) => match store.resolve(&reference.name) {
-                Ok(Some(resolved)) => (resolved.oid, Some(resolved.name)),
+                Ok(Some(resolved)) => (resolved.oid, Some(resolved.name), None),
                 Ok(None) => continue,
                 Err(err) => return Err(fatal_bytes(stderr, err.to_string().as_bytes())),
             },
@@ -233,163 +276,18 @@ fn collect_entries(
             continue;
         }
 
-        let (object_type, object_size) = if let Some(odb) = odb {
-            match odb.read_header(&oid) {
-                Ok(hdr) => (Some(hdr.kind), Some(hdr.size)),
-                Err(OdbError::NotFound(_)) => {
-                    let hex = oid.to_string();
-                    let msg = [
-                        b"missing object ",
-                        hex.as_bytes(),
-                        b" for ",
-                        reference.name.as_slice(),
-                    ]
-                    .concat();
-                    return Err(fatal_bytes(stderr, &msg));
-                }
-                Err(err) => return Err(fatal_bytes(stderr, err.to_string().as_bytes())),
-            }
-        } else {
-            (None, None)
-        };
-
-        let short_name = if needs_refname_short {
-            Some(
-                store
-                    .shorten_ref(&reference.name, true)
-                    .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?,
-            )
-        } else {
-            None
-        };
-
-        let short_symref = if needs_symref_short {
-            match symref.as_deref() {
-                Some(target) => Some(
-                    store
-                        .shorten_ref(target, true)
-                        .map_err(|e| fatal_bytes(stderr, e.to_string().as_bytes()))?,
-                ),
-                None => None,
-            }
-        } else {
-            None
-        };
-
         let is_head = head_branch.as_deref() == Some(reference.name.as_slice());
 
         entries.push(RefEntry {
             name: reference.name,
-            short_name,
             oid,
-            object_type,
-            object_size,
             symref,
-            short_symref,
+            peeled,
             is_head,
         });
     }
 
     Ok(entries)
-}
-
-fn compare_entries(a: &RefEntry, b: &RefEntry, key: SortKey) -> Ordering {
-    let ord = match key.field {
-        SortField::Refname => a.name.cmp(&b.name),
-        SortField::Objectname => a.oid.cmp(&b.oid),
-        SortField::Objecttype => {
-            let ta = a.object_type.map_or("", ObjectType::as_str);
-            let tb = b.object_type.map_or("", ObjectType::as_str);
-            ta.cmp(tb)
-        }
-        SortField::Objectsize => a.object_size.cmp(&b.object_size),
-        SortField::Symref => a
-            .symref
-            .as_deref()
-            .unwrap_or_default()
-            .cmp(b.symref.as_deref().unwrap_or_default()),
-        SortField::Head => {
-            let ha = if a.is_head { b'*' } else { b' ' };
-            let hb = if b.is_head { b'*' } else { b' ' };
-            ha.cmp(&hb)
-        }
-    };
-    if key.descending { ord.reverse() } else { ord }
-}
-
-fn write_formatted(tokens: &[FormatToken], entry: &RefEntry, stdout: &mut dyn Write) {
-    for token in tokens {
-        match token {
-            FormatToken::Literal(bytes) => {
-                let _ = stdout.write_all(bytes);
-            }
-            FormatToken::Atom(atom) => match atom {
-                Atom::Refname => {
-                    let _ = stdout.write_all(&entry.name);
-                }
-                Atom::RefnameShort => {
-                    let short = entry.short_name.as_deref().unwrap_or(&entry.name);
-                    let _ = stdout.write_all(short);
-                }
-                Atom::RefnameStrip(count) => {
-                    let _ = stdout.write_all(strip_components(&entry.name, *count));
-                }
-                Atom::Objectname(abbrev) => {
-                    let hex = format_oid(&entry.oid, *abbrev);
-                    let _ = stdout.write_all(hex.as_bytes());
-                }
-                Atom::Objecttype => {
-                    if let Some(kind) = entry.object_type {
-                        let _ = stdout.write_all(kind.as_bytes());
-                    }
-                }
-                Atom::Objectsize => {
-                    if let Some(size) = entry.object_size {
-                        let _ = write!(stdout, "{size}");
-                    }
-                }
-                Atom::Symref => {
-                    if let Some(sym) = &entry.symref {
-                        let _ = stdout.write_all(sym);
-                    }
-                }
-                Atom::SymrefShort => {
-                    if let Some(sym) = &entry.short_symref {
-                        let _ = stdout.write_all(sym);
-                    }
-                }
-                Atom::Head => {
-                    let _ = stdout.write_all(if entry.is_head { b"*" } else { b" " });
-                }
-            },
-        }
-    }
-    let _ = stdout.write_all(b"\n");
-}
-
-fn strip_components(mut name: &[u8], count: isize) -> &[u8] {
-    if count >= 0 {
-        for _ in 0..count.cast_unsigned() {
-            if let Some(pos) = name.iter().position(|&b| b == b'/') {
-                name = &name[pos + 1..];
-            } else {
-                return b"";
-            }
-        }
-        return name;
-    }
-
-    let keep = count.unsigned_abs();
-    let mut seen = 0usize;
-    for (idx, &b) in name.iter().enumerate().rev() {
-        if b == b'/' {
-            seen += 1;
-            if seen == keep {
-                return &name[idx + 1..];
-            }
-        }
-    }
-    name
 }
 
 /// Matches a `for-each-ref` pattern: pathname wildmatch when glob metacharacters
@@ -406,142 +304,6 @@ fn matches_pattern(pat: &[u8], refname: &[u8]) -> bool {
         refname == pat
             || (refname.len() > pat.len() && refname.starts_with(pat) && refname[pat.len()] == b'/')
     }
-}
-
-fn parse_format(fmt: &[u8], stderr: &mut dyn Write) -> Result<Vec<FormatToken>, u8> {
-    let mut tokens = Vec::new();
-    let mut lit = Vec::new();
-    let mut i = 0usize;
-
-    while i < fmt.len() {
-        if fmt[i] != b'%' {
-            lit.push(fmt[i]);
-            i += 1;
-            continue;
-        }
-        if i + 1 >= fmt.len() {
-            lit.push(b'%');
-            i += 1;
-            continue;
-        }
-        match fmt[i + 1] {
-            b'%' => {
-                lit.push(b'%');
-                i += 2;
-            }
-            b'(' => {
-                let start = i + 2;
-                let Some(rel_end) = fmt[start..].iter().position(|&b| b == b')') else {
-                    let _ = stderr.write_all(b"error: malformed format string ");
-                    let _ = stderr.write_all(&fmt[i..]);
-                    let _ = stderr.write_all(b"\n");
-                    write_usage(stderr);
-                    return Err(USAGE);
-                };
-                if !lit.is_empty() {
-                    tokens.push(FormatToken::Literal(std::mem::take(&mut lit)));
-                }
-                let atom_bytes = &fmt[start..start + rel_end];
-                let atom = parse_atom(atom_bytes, stderr)?;
-                tokens.push(FormatToken::Atom(atom));
-                i = start + rel_end + 1;
-            }
-            _ => {
-                if i + 2 < fmt.len()
-                    && let (Some(hi), Some(lo)) = (hex_nibble(fmt[i + 1]), hex_nibble(fmt[i + 2]))
-                {
-                    lit.push((hi << 4) | lo);
-                    i += 3;
-                } else {
-                    lit.push(b'%');
-                    i += 1;
-                }
-            }
-        }
-    }
-
-    if !lit.is_empty() {
-        tokens.push(FormatToken::Literal(lit));
-    }
-    Ok(tokens)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn parse_atom(raw: &[u8], stderr: &mut dyn Write) -> Result<Atom, u8> {
-    match raw {
-        b"refname" => Ok(Atom::Refname),
-        b"refname:short" => Ok(Atom::RefnameShort),
-        b"objectname" => Ok(Atom::Objectname(None)),
-        b"objectname:short" => Ok(Atom::Objectname(Some(DEFAULT_ABBREV_LEN))),
-        b"objecttype" => Ok(Atom::Objecttype),
-        b"objectsize" => Ok(Atom::Objectsize),
-        b"symref" => Ok(Atom::Symref),
-        b"symref:short" => Ok(Atom::SymrefShort),
-        b"HEAD" => Ok(Atom::Head),
-        _ => {
-            if let Some(val) = raw.strip_prefix(b"objectname:short=") {
-                let parsed = std::str::from_utf8(val)
-                    .ok()
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .filter(|&n| n > 0);
-                let Some(n) = parsed else {
-                    let msg = [
-                        b"positive value expected '",
-                        val,
-                        b"' in %(objectname:short=",
-                        val,
-                        b")",
-                    ]
-                    .concat();
-                    return Err(fatal_bytes(stderr, &msg));
-                };
-                return Ok(Atom::Objectname(Some(n.max(MIN_ABBREV_LEN))));
-            }
-            if let Some(val) = raw
-                .strip_prefix(b"refname:lstrip=")
-                .or_else(|| raw.strip_prefix(b"refname:strip="))
-            {
-                let Ok(n) = std::str::from_utf8(val)
-                    .map_err(|_| ())
-                    .and_then(|s| s.parse::<isize>().map_err(|_| ()))
-                else {
-                    let msg = [b"Integer value expected refname:lstrip=", val].concat();
-                    return Err(fatal_bytes(stderr, &msg));
-                };
-                return Ok(Atom::RefnameStrip(n));
-            }
-            let msg = [b"unknown field name: ", raw].concat();
-            Err(fatal_bytes(stderr, &msg))
-        }
-    }
-}
-
-fn parse_sort_key(raw: &[u8], stderr: &mut dyn Write) -> Result<SortKey, u8> {
-    let (descending, name) = match raw.strip_prefix(b"-") {
-        Some(rest) => (true, rest),
-        None => (false, raw),
-    };
-    let field = match name {
-        b"refname" => SortField::Refname,
-        b"objectname" => SortField::Objectname,
-        b"objecttype" => SortField::Objecttype,
-        b"objectsize" => SortField::Objectsize,
-        b"symref" => SortField::Symref,
-        b"HEAD" => SortField::Head,
-        _ => {
-            let msg = [b"unknown field name: ", name].concat();
-            return Err(fatal_bytes(stderr, &msg));
-        }
-    };
-    Ok(SortKey { field, descending })
 }
 
 fn parse_count_value(raw: &[u8], stderr: &mut dyn Write) -> Result<usize, u8> {
@@ -616,10 +378,7 @@ fn parse_args<'a>(args: &'a [OsString], stderr: &mut dyn Write) -> ParseOutcome<
                     Err(code) => return ParseOutcome::Exit(code),
                 }
             } else if let Some(val) = name.strip_prefix(b"sort=") {
-                match parse_sort_key(val, stderr) {
-                    Ok(key) => opts.sort_keys.push(key),
-                    Err(code) => return ParseOutcome::Exit(code),
-                }
+                opts.sort_keys.push(val);
             } else if is_unimplemented_long(name) {
                 return ParseOutcome::NotImplemented(arg);
             } else {
@@ -654,10 +413,7 @@ fn parse_args<'a>(args: &'a [OsString], stderr: &mut dyn Write) -> ParseOutcome<
                             write_usage(stderr);
                             return ParseOutcome::Exit(USAGE);
                         };
-                        match parse_sort_key(next.as_encoded_bytes(), stderr) {
-                            Ok(key) => opts.sort_keys.push(key),
-                            Err(code) => return ParseOutcome::Exit(code),
-                        }
+                        opts.sort_keys.push(next.as_encoded_bytes());
                         i += 1;
                     }
                     _ => {
@@ -780,10 +536,15 @@ usage: git for-each-ref [--count=<count>] [--shell|--perl|--python|--tcl]
     );
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use grft_core::repo::Environment;
+
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn non_utf8_unknown_option_and_switch_preserve_raw_bytes() {
         use std::os::unix::ffi::OsStringExt;
@@ -803,5 +564,51 @@ mod tests {
             ParseOutcome::Exit(USAGE)
         ));
         assert!(err.starts_with(b"error: unknown switch `\xfe'\nusage: git for-each-ref "));
+    }
+
+    /// `for-each-ref <arg>` in a repository whose one ref names an object
+    /// that is not there.
+    fn run_beside_a_ghost(test: &str, arg: &str) -> (u8, Vec<u8>, String) {
+        let name = format!("grft-ref-{test}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let git_dir = dir.join(".git");
+        fs::create_dir_all(git_dir.join("objects")).unwrap();
+        fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+        fs::write(git_dir.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+        fs::write(
+            git_dir.join("config"),
+            b"[core]\n\trepositoryformatversion = 0\n",
+        )
+        .unwrap();
+        let oid = "2".repeat(40);
+        fs::write(git_dir.join("refs/heads/ghost"), format!("{oid}\n")).unwrap();
+
+        let env = Environment::new(
+            [("GIT_CONFIG_NOSYSTEM".into(), "1".into())],
+            Ok(dir.clone()),
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let argv = ["grft", "for-each-ref", arg].map(OsString::from);
+        let code = crate::run(argv, &env, &mut out, &mut err);
+        fs::remove_dir_all(&dir).unwrap();
+        (code, out, String::from_utf8(err).unwrap())
+    }
+
+    // git 2.56.1 crashes here (a double free), so no corpus case can hold it.
+    #[test]
+    fn a_starred_field_of_a_ref_to_a_missing_object_is_fatal() {
+        let got = run_beside_a_ghost("ghost", "--format=%(*refname)");
+        let expected = format!(
+            "fatal: missing object {} for refs/heads/ghost\n",
+            "2".repeat(40)
+        );
+        assert_eq!(got, (FATAL, Vec::new(), expected));
+    }
+
+    #[test]
+    fn a_field_grft_lacks_is_refused_before_anything_is_printed() {
+        let got = run_beside_a_ghost("refused", "--format=%(refname) %(upstream)");
+        let expected = "grft: 'for-each-ref --format=%(upstream)' is not implemented yet\n";
+        assert_eq!(got, (1, Vec::new(), expected.to_owned()));
     }
 }

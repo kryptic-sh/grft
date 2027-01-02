@@ -25,6 +25,7 @@ mod ls_tree;
 mod merge_base;
 mod name_rev;
 mod pretty;
+mod ref_format;
 mod rev_diag;
 mod rev_list;
 mod rev_parse;

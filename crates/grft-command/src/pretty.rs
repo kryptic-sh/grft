@@ -25,7 +25,9 @@ pub use date::{
     Clock,
     DateMode,
     DateModeParse,
+    civil_from_days,
     format_date,
+    format_human_date,
     parse_date_mode,
 };
 pub use decoration::{
@@ -40,6 +42,7 @@ use message::write_indented_message;
 pub use message::{
     commit_body,
     commit_subject,
+    sanitized_subject,
 };
 use user_format::{
     Settings,

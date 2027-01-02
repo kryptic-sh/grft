@@ -69,7 +69,7 @@ fn trim_line_end(mut line: &[u8]) -> &[u8] {
 /// The subject as a file name (`%f`): the first line of the subject, with
 /// each run of other bytes than ASCII letters, digits, `.` and `_` as one
 /// `-`, runs of `.` as one, and no `.` or `-` at the end.
-pub(super) fn sanitized_subject(message: &[u8]) -> Vec<u8> {
+pub fn sanitized_subject(message: &[u8]) -> Vec<u8> {
     let line = trimmed_message_lines(message)
         .first()
         .copied()

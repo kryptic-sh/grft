@@ -16,7 +16,7 @@ deletes its file and its line.
 - [History commands fail in a shallow clone](shallow-clones.md)
 - [`log`, `show` and `rev-list` lack formats and options](log-and-rev-list-gaps.md)
 - [Some revision selectors do not resolve](revision-selectors.md)
-- [`for-each-ref` lacks most fields and filters](ref-listing-fields-and-filters.md)
+- [`for-each-ref` lacks some fields and most filters](ref-listing-fields-and-filters.md)
 - [A walk reads all of history before it prints](walk-reads-everything.md)
 
 ## Compatibility with git

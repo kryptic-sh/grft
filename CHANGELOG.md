@@ -11,12 +11,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The new commands read SHA-1 and SHA-256 repositories, with loose or packed
 objects and `files` or `reftable` refs. None of them writes to a repository.
 What git has and grft lacks is refused, in most cases as not implemented; some
-options, fields and revisions get git's error for an unknown one. A `log` or
-`show` format placeholder that git expands and grft does not is refused before
-anything is printed, and one git does not know is printed as written. No command
-reads the content of an object over 64 MiB: `cat-file -p` and `show` refuse one,
-and `verify-pack` fails a pack that holds one, while its type and size can still
-be read.
+options and revisions get git's error for an unknown one. A `log` or `show`
+format placeholder that git expands and grft does not is refused before anything
+is printed, and one git does not know is printed as written. No command reads
+the content of an object over 64 MiB: `cat-file -p` and `show` refuse one, and
+`verify-pack` fails a pack that holds one, while its type and size can still be
+read.
 
 - `grft cat-file` with `-t`, `-s`, `-e`, `-p` and `<type> <object>`. The batch
   modes are refused.
@@ -25,8 +25,13 @@ be read.
 - `grft show-ref`: listing and patterns, `--head`, `--branches`, `--tags`, `-d`,
   `-s`, `--abbrev`, `-q`, `--verify` and `--exists`.
 - `grft for-each-ref` with `--format`, `--sort`, `--count` and patterns, for the
-  fields `refname`, `objectname`, `objecttype`, `objectsize`, `symref` and
-  `HEAD`, some with modifiers such as `:short`.
+  ref's own fields (`refname` and `symref`, with `:short`, `:lstrip` and
+  `:rstrip`, and `HEAD`), its object's (`objectname`, `objecttype`,
+  `objectsize`, `tree`, `parent`, `numparent`, `object`, `type`, `tag`),
+  `author`, `committer`, `tagger` and `creator` with their names, emails and
+  dates, and the message (`subject`, `body`, `contents`), each also with `*` for
+  a tag's target. The fields git has beside these are refused before anything is
+  printed.
 - `grft symbolic-ref <name>`, reading only, with `-q`, `--short` and
   `--no-recurse`.
 - `grft ls-tree` with `-d`, `-r`, `-t`, `-l`, `-z`, `--name-only`,

@@ -6,6 +6,7 @@ mod relative;
 use grft_core::environment::Environment;
 
 use human::human;
+pub use human::human_in_zone as format_human_date;
 use relative::relative;
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
