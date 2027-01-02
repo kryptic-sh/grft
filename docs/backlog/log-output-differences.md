@@ -36,11 +36,12 @@ Probed against git 2.56.1; each needs a corpus case with its fix.
   git gives without it.
 - **Commits read while a revision is parsed:** git's exclusion of parents goes
   on through them too, and grft's through tips and walked commits only. Seen
-  with `~<n>`, with `<rev>^@` (which reads `<rev>`) and with the merge base
-  search of `a...b`: after twelve commits with rising dates and then `h1`, `h2`,
-  `h3`, each older than the last, `log h3~3 ^h3 ^c11` prints nothing in git and
-  `c12` in grft. It needs the revision parser to report what it read, and a
-  merge base search that reads what git's does.
+  with `~<n>`, with `<rev>^@` and `<tag>^-<n>` (which read `<rev>` and the
+  tagged merge) and with the merge base search of `a...b`: after twelve commits
+  with rising dates and then `h1`, `h2`, `h3`, each older than the last,
+  `log h3~3 ^h3 ^c11` prints nothing in git and `c12` in grft. It needs the
+  revision parser to report what it read, and a merge base search that reads
+  what git's does.
 - **`^<rev>^@`** is an unknown revision to grft; git excludes the parents.
 - **`--ancestry-path` where the excluded commits are older than what they
   exclude** can list nothing where git lists commits

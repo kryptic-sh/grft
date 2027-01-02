@@ -13,9 +13,11 @@ deletes its file and its line.
 
 ## Next
 
+- [History commands fail in a shallow clone](shallow-clones.md)
 - [`log`, `show` and `rev-list` lack formats and options](log-and-rev-list-gaps.md)
 - [Some revision selectors do not resolve](revision-selectors.md)
 - [`for-each-ref` lacks most fields and filters](ref-listing-fields-and-filters.md)
+- [A walk reads all of history before it prints](walk-reads-everything.md)
 
 ## Compatibility with git
 
@@ -25,6 +27,7 @@ deletes its file and its line.
 - [Give grft an install prefix and exec dir of its own](install-prefix.md)
 - [`log` and `show` print some commits differently from git](log-output-differences.md)
 - [Objects over 64 MiB cannot be read](object-size-limit.md)
+- [Replaced objects are not followed](replace-refs.md)
 - [Some revision answers differ from git](revision-error-differences.md)
 - [Options git has that grft refuses](unimplemented-options.md)
 
