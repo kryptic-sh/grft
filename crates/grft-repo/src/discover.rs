@@ -268,7 +268,8 @@ impl Options {
             assume_different_owner,
             owner: OwnerContext {
                 sudo_uid: bytes(vars::SUDO_UID),
-                home: home.clone(),
+                // Compared as it is, unlike the `~` below.
+                home: var(vars::HOME).map(|v| path::from_arg(&v)),
             },
             interpolation: Interpolation {
                 home,
@@ -1343,6 +1344,17 @@ mod tests {
             Options::from_env(&env),
             Err(DiscoverError::Cwd(_))
         ));
+    }
+
+    /// Git for Windows compares a directory with `HOME` as the variable
+    /// has it, and turns its backslashes only where it expands `~`.
+    #[test]
+    fn only_the_tilde_home_converts_backslashes() {
+        let env = Environment::new([("HOME".into(), r"C:\h".into())], Ok("/".into()));
+        let options = Options::from_env(&env).unwrap();
+        assert_eq!(options.owner.home.as_deref(), Some(&br"C:\h"[..]));
+        let expanded: &[u8] = if cfg!(windows) { b"C:/h" } else { br"C:\h" };
+        assert_eq!(options.interpolation.home.as_deref(), Some(expanded));
     }
 
     #[test]

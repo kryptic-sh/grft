@@ -2,6 +2,8 @@
 //! scope/origin display, `--includes`, and `--file` / `--blob` sources.
 
 mod parse;
+#[cfg(test)]
+mod tests;
 mod usage;
 
 use std::ffi::OsString;
@@ -18,7 +20,10 @@ use grft_core::config::{
     parse_color,
     parse_key,
 };
-use grft_core::object::ObjectType;
+use grft_core::object::{
+    ObjectType,
+    quote_path_c_style,
+};
 use grft_core::repo::config::{
     ConfigSource,
     KeyResolver,
@@ -717,7 +722,8 @@ fn report_entry_fatal(entry: &Entry, stderr: &mut dyn Write) -> u8 {
         }
         Origin::File(p) => {
             let prefix = format!("bad config line {} in file ", entry.line());
-            let msg = [prefix.as_bytes(), &path::from_os(p)].concat();
+            // The name as it was opened: on Windows git keeps its backslashes.
+            let msg = [prefix.as_bytes(), p.as_os_str().as_encoded_bytes()].concat();
             fatal_bytes(stderr, &msg)
         }
         other => {
@@ -734,31 +740,24 @@ fn write_prefix(scope: Scope, origin: &Origin, opts: &Options<'_>, stdout: &mut 
         let _ = stdout.write_all(sep);
     }
     if opts.show_origin {
-        match origin {
-            Origin::File(p) => {
-                let _ = stdout.write_all(b"file:");
-                let _ = stdout.write_all(&path::from_os(p));
-            }
-            Origin::Stdin => {
-                let _ = stdout.write_all(b"standard input:");
-            }
-            Origin::Blob(name) => {
-                let _ = stdout.write_all(b"blob:");
-                let _ = stdout.write_all(name);
-            }
-            Origin::SubmoduleBlob(name) => {
-                let _ = stdout.write_all(b"submodule-blob:");
-                let _ = stdout.write_all(name);
-            }
-            Origin::CommandLine(_) => {
-                let _ = stdout.write_all(b"command line:");
-            }
-            Origin::Other(name) => {
-                let _ = stdout.write_all(name);
-                let _ = stdout.write_all(b":");
-            }
-            _ => {}
-        }
+        let (kind, name): (&[u8], &[u8]) = match origin {
+            // The name as it was opened: on Windows git keeps its backslashes.
+            Origin::File(p) => (b"file", p.as_os_str().as_encoded_bytes()),
+            Origin::Stdin => (b"standard input", b""),
+            Origin::Blob(name) => (b"blob", name),
+            Origin::SubmoduleBlob(name) => (b"submodule-blob", name),
+            Origin::CommandLine(_) => (b"command line", b""),
+            Origin::Other(name) => (name, b""),
+            _ => (b"", b""),
+        };
+        let _ = stdout.write_all(kind);
+        let _ = stdout.write_all(b":");
+        // git quotes the name whatever core.quotePath says, but not with -z.
+        let _ = if opts.null {
+            stdout.write_all(name)
+        } else {
+            quote_path_c_style(name, true, stdout)
+        };
         let _ = stdout.write_all(sep);
     }
 }

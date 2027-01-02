@@ -131,14 +131,7 @@ impl Locations {
             Some(file) if file.is_empty() => Vec::new(),
             Some(file) => vec![file],
             None => {
-                let home = path_var(vars::HOME);
-                let xdg = match var(vars::XDG_CONFIG_HOME) {
-                    Some(xdg) if !xdg.is_empty() => Some([&xdg[..], b"/git/config"].concat()),
-                    _ => home
-                        .as_ref()
-                        .map(|home| [&home[..], b"/.config/git/config"].concat()),
-                };
-                let dot = home.map(|home| [&home[..], b"/.gitconfig"].concat());
+                let (xdg, dot) = default_global(env);
                 xdg.into_iter().chain(dot).collect()
             }
         };
@@ -157,6 +150,22 @@ impl Locations {
         let system = self.system.iter().map(|f| (Scope::System, &f[..]));
         system.chain(self.global.iter().map(|f| (Scope::Global, &f[..])))
     }
+}
+
+/// The global files when `GIT_CONFIG_GLOBAL` names none: the XDG one and
+/// `~/.gitconfig`, each `None` when nothing says where it is. git puts
+/// `HOME` as it is before `.config/git/config`, and converts its
+/// backslashes on Windows only where it expands `~`.
+fn default_global(env: &Environment) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let var = |name: &str| env.var(name).map(path::from_arg);
+    let xdg = match var(vars::XDG_CONFIG_HOME) {
+        Some(xdg) if !xdg.is_empty() => Some([&xdg[..], b"/git/config"].concat()),
+        _ => var(vars::HOME).map(|home| [&home[..], b"/.config/git/config"].concat()),
+    };
+    let dot = env
+        .var(vars::HOME)
+        .map(|home| [&path::from_path_env(home)[..], b"/.gitconfig"].concat());
+    (xdg, dot)
 }
 
 /// `GIT_CONFIG_NOSYSTEM` as git reads it.
@@ -326,19 +335,27 @@ pub fn read_config(
             sources.push(Source::CommandLine(command_line_from_env(env)));
         }
         ConfigSource::System => {
-            let path = env
+            let named = env
                 .var(vars::GIT_CONFIG_SYSTEM)
                 .map(|v| path::collapse_dots(&path::from_path_env(v)))
-                .or_else(|| system_config.map(<[u8]>::to_vec))
-                .unwrap_or_default();
-            push_explicit_file(
-                &mut sources,
-                cwd,
-                &path,
-                Scope::System,
-                require_file,
-                warnings,
-            )?;
+                .or_else(|| system_config.map(<[u8]>::to_vec));
+            if let Some(path) = named {
+                push_explicit_file(
+                    &mut sources,
+                    cwd,
+                    &path,
+                    Scope::System,
+                    require_file,
+                    warnings,
+                )?;
+            } else if require_file {
+                // No system file is known at all, which is not the same as
+                // one named by an empty string.
+                return Err(DiscoverError::ConfigFileUnreadable {
+                    path: Vec::new(),
+                    source: io::Error::from(io::ErrorKind::NotFound),
+                });
+            }
         }
         ConfigSource::Global => {
             let path = resolve_explicit_global(env, cwd)?;
@@ -386,7 +403,9 @@ pub fn read_config(
                 && !path::is_absolute(raw_path)
                 && let Some(prefix) = repo.prefix()
             {
-                [prefix, raw_path].concat()
+                // Git for Windows turns the backslashes of the part after
+                // the prefix into `/`.
+                [prefix, &path::forward_slashes(raw_path.to_vec())].concat()
             } else {
                 raw_path.to_vec()
             };
@@ -441,19 +460,14 @@ fn resolve_explicit_global(env: &Environment, cwd: &[u8]) -> Result<Vec<u8>, Dis
     if let Some(file) = env.var(vars::GIT_CONFIG_GLOBAL) {
         return Ok(path::from_arg(file));
     }
-    let home = env
-        .var(vars::HOME)
-        .map(path::from_path_env)
-        .ok_or(DiscoverError::HomeNotSet)?;
-    let dot = [&home[..], b"/.gitconfig"].concat();
+    let (xdg, dot) = default_global(env);
+    let dot = dot.ok_or(DiscoverError::HomeNotSet)?;
     if !matches!(read(cwd, &dot)?, ConfigFile::Missing) {
         return Ok(dot);
     }
-    let xdg = match env.var(vars::XDG_CONFIG_HOME).map(path::from_arg) {
-        Some(xdg) if !xdg.is_empty() => [xdg.as_slice(), b"/git/config"].concat(),
-        _ => [&home[..], b"/.config/git/config"].concat(),
-    };
-    if !matches!(read(cwd, &xdg)?, ConfigFile::Missing) {
+    if let Some(xdg) = xdg
+        && !matches!(read(cwd, &xdg)?, ConfigFile::Missing)
+    {
         return Ok(xdg);
     }
     Ok(dot)
@@ -467,10 +481,14 @@ fn push_explicit_file(
     require_file: bool,
     warnings: &mut Vec<Warning>,
 ) -> Result<(), DiscoverError> {
-    let file = if path_bytes.is_empty() {
-        ConfigFile::Missing
-    } else {
+    let file = if !path_bytes.is_empty() {
         read(cwd, path_bytes)?
+    } else if cfg!(windows) {
+        // The C library there refuses to open an empty name as invalid,
+        // where elsewhere there is just no such file.
+        ConfigFile::Unreadable(io::Error::from(io::ErrorKind::InvalidInput))
+    } else {
+        ConfigFile::Missing
     };
     match file {
         ConfigFile::Missing => {
@@ -642,6 +660,19 @@ mod tests {
         );
     }
 
+    /// On Windows the two names built from one `HOME` differ: only
+    /// `~/.gitconfig` has its backslashes turned.
+    #[test]
+    fn only_the_tilde_file_converts_home_s_backslashes() {
+        let l = located(&[("HOME", r"C:\h")]);
+        let dot = if cfg!(windows) {
+            "C:/h/.gitconfig"
+        } else {
+            r"C:\h/.gitconfig"
+        };
+        assert_eq!(l.global, files(&[r"C:\h/.config/git/config", dot]));
+    }
+
     #[test]
     fn the_default_system_file_is_asked_for_only_when_used() {
         assert!(Locations::needs_default_system(&env(&[])));
@@ -717,13 +748,64 @@ mod tests {
         );
     }
 
+    /// An empty name given by `-f` or a variable: no such file on Unix, and
+    /// on Windows a name that cannot be opened, which is warned about. No
+    /// file is reached for either.
+    #[test]
+    fn an_explicit_empty_name_is_refused_as_the_platform_opens_it() {
+        let env = env(&[("GIT_CONFIG_GLOBAL", ""), ("GIT_CONFIG_SYSTEM", "")]);
+        let interp = Interpolation::default();
+        let reason = if cfg!(windows) {
+            "Invalid argument"
+        } else {
+            "No such file or directory"
+        };
+        let warned: &[String] = if cfg!(windows) {
+            &[format!("unable to access '': {reason}")]
+        } else {
+            &[]
+        };
+        for source in [
+            ConfigSource::File(b""),
+            ConfigSource::Global,
+            ConfigSource::System,
+        ] {
+            for require_file in [false, true] {
+                let mut warnings = Vec::new();
+                let res = read_config(
+                    &ReadConfig {
+                        env: &env,
+                        repo: None,
+                        start_cwd: b"/",
+                        system_config: None,
+                        source,
+                        includes: false,
+                        require_file,
+                        interpolation: &interp,
+                    },
+                    &mut warnings,
+                );
+                let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+                assert_eq!(warnings, warned, "{source:?}");
+                if require_file {
+                    assert_eq!(
+                        res.unwrap_err().to_string(),
+                        format!("unable to read config file '': {reason}")
+                    );
+                } else {
+                    assert!(res.unwrap().is_empty());
+                }
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     #[cfg_attr(
         miri,
         ignore = "uses the real filesystem, which Miri's isolation keeps tests from"
     )]
-    fn explicit_empty_directory_and_unreadable_files_match_git() {
+    fn directory_and_unreadable_files_match_git() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("f");
@@ -749,17 +831,6 @@ mod tests {
             );
             (warnings, res)
         };
-
-        // Empty explicit path behaves like missing (`--get` succeeds empty, `--list` fails).
-        let (w, res) = call(ConfigSource::File(b""), false);
-        assert!(w.is_empty());
-        assert!(res.unwrap().is_empty());
-        let (w, res) = call(ConfigSource::File(b""), true);
-        assert!(w.is_empty());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            "unable to read config file '': No such file or directory"
-        );
 
         // Directory warns in both modes; fails only when `require_file` is true.
         let (w, res) = call(ConfigSource::File(&cwd), false);

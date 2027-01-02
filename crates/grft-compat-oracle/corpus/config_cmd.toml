@@ -395,3 +395,95 @@ run = [
   "config -f dir_cfg --list",
   "config -f dir_cfg --get a.k",
 ]
+
+# git C-quotes the file or blob name `--show-origin` gives, bytes above 0x7f
+# too whatever core.quotePath says, and writes it raw with -z.
+[[cases]]
+name = "config_show_origin_quotes_a_non_ascii_name"
+setup = [
+  "init -q",
+  { write = "né.cfg", content = "[a]\n\tk = v\n\tbare\n" },
+  { write = "inc.cfg", content = "[include]\n\tpath = né.cfg\n" },
+  "add né.cfg",
+  "commit -q -m init",
+]
+run = [
+  "config -f né.cfg --show-origin --list",
+  "config -f né.cfg --show-origin -z --list",
+  "-c core.quotePath=false config -f né.cfg --show-origin --get a.k",
+  "config -f né.cfg --show-scope --show-origin --get-all a.k",
+  "config -f inc.cfg --includes --show-origin --list",
+  "config -f inc.cfg --includes --show-origin -z --list",
+  "config --blob HEAD:né.cfg --show-origin --list",
+  "config --blob HEAD:né.cfg --show-origin -z --get a.k",
+  "config -f né.cfg --type=color --get a.bare",
+]
+
+# Names Windows cannot give a file.
+[[cases]]
+name = "config_show_origin_quotes_quotes_backslashes_and_tabs"
+platforms = ["unix"]
+setup = [
+  "init -q",
+  { write = "q\"u", content = "[a]\n\tk = v\n" },
+  { write = "b\\s", content = "[a]\n\tk = v\n\tbare\n" },
+  { write = "t\tb", content = "[a]\n\tk = v\n" },
+  { write = "sp ace", content = "[a]\n\tk = v\n" },
+  { write = "inc.cfg", content = "[include]\n\tpath = \"q\\\"u\"\n" },
+  "add .",
+  "commit -q -m init",
+]
+run = [
+  "config -f 'q\"u' --show-origin --list",
+  "config -f 'b\\s' --show-origin --list",
+  "config -f 'b\\s' --show-origin -z --list",
+  "config -f 't\tb' --show-origin --get a.k",
+  "config -f 't\tb' --show-origin -z --get a.k",
+  "config -f 'sp ace' --show-origin --list",
+  "config -f inc.cfg --includes --show-origin --list",
+  "config --blob 'HEAD:q\"u' --show-origin --list",
+  "config --blob 'HEAD:t\tb' --show-origin -z --list",
+  "config -f 'b\\s' --type=color --get a.bare",
+]
+
+# Git for Windows keeps the backslashes of a name as given, but turns them
+# into `/` in the part after the subdirectory prefix.
+[[cases]]
+name = "config_show_origin_keeps_backslashes_on_windows"
+platforms = ["windows"]
+setup = [
+  "init -q",
+  { write = "sub/rel.cfg", content = "[a]\n\tk = v\n\tbare\n" },
+]
+run = [
+  "config -f 'sub\\rel.cfg' --show-origin --list",
+  "config -f 'sub\\rel.cfg' --show-origin -z --list",
+  "config -f 'sub\\rel.cfg' --type=color --get a.bare",
+]
+
+[[cases]]
+name = "config_show_origin_relative_backslashes_in_a_subdirectory"
+platforms = ["windows"]
+setup = [
+  "init -q",
+  { write = "sub/rel.cfg", content = "[a]\n\tk = v\n" },
+]
+cwd = "sub"
+run = [
+  "config -f '.\\rel.cfg' --show-origin --list",
+  "config -f '..\\sub\\rel.cfg' --show-origin --list",
+]
+
+# With XDG_CONFIG_HOME empty git puts HOME as it is before
+# `.config/git/config`, its backslashes kept on Windows.
+[[cases]]
+name = "config_global_under_home_with_xdg_config_home_empty"
+env = { XDG_CONFIG_HOME = "" }
+setup = [
+  "init -q",
+  { write = "../home/.config/git/config", content = "[g]\n\tk = xdg\n" },
+]
+run = [
+  "config --global --show-origin --list",
+  "config --show-origin --list",
+]

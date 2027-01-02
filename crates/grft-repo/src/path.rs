@@ -144,12 +144,18 @@ pub fn from_arg(value: &OsStr) -> Vec<u8> {
     value.as_encoded_bytes().to_vec()
 }
 
-/// A variable that names a path (`HOME`, `GIT_CONFIG_SYSTEM`) as git takes
-/// it: Git for Windows turns the backslashes of those into `/` when it
-/// starts (seen in the config file names its messages give), and elsewhere
-/// the bytes are unchanged. Other variables go through [`from_arg`].
+/// A variable that names a path, where git converts it: Git for Windows
+/// turns the backslashes into `/` when it expands `~` to `HOME` and when it
+/// normalizes the name `GIT_CONFIG_SYSTEM` gives, and elsewhere the bytes
+/// are unchanged. Where git uses a variable as it is, `HOME` before
+/// `.config/git/config` included, it goes through [`from_arg`].
 pub(crate) fn from_path_env(value: &OsStr) -> Vec<u8> {
-    let mut out = from_arg(value);
+    forward_slashes(from_arg(value))
+}
+
+/// `out` with its backslashes turned into `/` on Windows, where git does so
+/// to some of the paths it is given; elsewhere they are part of a name.
+pub(crate) fn forward_slashes(mut out: Vec<u8>) -> Vec<u8> {
     if cfg!(windows) {
         for b in &mut out {
             if *b == b'\\' {

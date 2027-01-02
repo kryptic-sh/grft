@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, `HOME` is used as it is set, as git uses it, for the name of
+  `<HOME>/.config/git/config` in messages that name that file, and where the
+  owner check compares a directory with it; only `~` expansion turns its
+  backslashes into `/`.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added
