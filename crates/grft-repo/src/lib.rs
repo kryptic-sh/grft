@@ -64,4 +64,5 @@ pub use settings::{
     SettingError,
     SettingProblem,
     VariableSource,
+    check_outside_repository,
 };

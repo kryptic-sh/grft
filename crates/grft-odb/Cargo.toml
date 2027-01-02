@@ -1,6 +1,6 @@
 [package]
 name = "grft-odb"
-description = "Git object database reading (loose objects and packfiles) for grft."
+description = "Git object database (loose objects and packfiles) for grft."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

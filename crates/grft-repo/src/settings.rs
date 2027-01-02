@@ -30,6 +30,7 @@ use crate::config::{
 };
 use crate::discover::{
     DiscoverError,
+    Options,
     Warning,
 };
 use crate::format::EntryProblem;
@@ -570,6 +571,35 @@ impl Reader {
         }
         Ok(settings)
     }
+}
+
+/// Check the config a command reads outside any repository (the system and
+/// global files and the command line's, with their includes), as git
+/// checks it before such a command runs: what git warns about, and the
+/// first value it refuses.
+pub fn check_outside_repository(opts: &Options) -> (Vec<Warning>, Result<(), DiscoverError>) {
+    let mut warnings = Vec::new();
+    let mut reader = Reader::default();
+    let cx = IncludeContext {
+        follow: true,
+        cwd: opts.cwd.clone(),
+        interpolation: opts.interpolation.clone(),
+        repo: None,
+    };
+    let result = reader
+        .read_outside(&opts.cwd, &opts.locations)
+        .and_then(|()| {
+            reader.read_command_line(&opts.command_line);
+            reader.finish(false, &cx, &mut warnings)
+        })
+        .map(|_| ());
+    // git says this of a deprecated key once, however often it is set.
+    let mut deprecated_seen = false;
+    warnings.retain(|warning| {
+        *warning != Warning::FsyncObjectFilesDeprecated
+            || !std::mem::replace(&mut deprecated_seen, true)
+    });
+    (warnings, result)
 }
 
 /// Check the config file `data`, named `path` in messages, as git checks

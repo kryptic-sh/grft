@@ -7,8 +7,9 @@
 //! options that choose the repository (`-C`, `--git-dir`, `--work-tree`,
 //! `--bare`), `-c <name>=<value>`, `cat-file` (`-t`, `-s`, `-e`, `-p`, `<type>`),
 //! `config` (`--get`, `--get-all`, `--list`), `count-objects` (`-v`, `-H`),
-//! `describe`, `for-each-ref`, `log`, `ls-tree`, `merge-base`, `name-rev`,
-//! `rev-list`, `rev-parse` (repository questions and full `gitrevisions`
+//! `describe`, `for-each-ref`, `hash-object` (which reads the process's
+//! standard input for `--stdin` and `--stdin-paths`), `log`, `ls-tree`,
+//! `merge-base`, `name-rev`, `rev-list`, `rev-parse` (repository questions and full `gitrevisions`
 //! resolution), `show`, `show-ref`, `symbolic-ref` (reading), and
 //! `verify-pack` (`-v`, `-s`, `--object-format`).
 //! Anything else exits 1 with an error saying it is not implemented. Before
@@ -20,6 +21,7 @@ mod config;
 mod count_objects;
 mod describe;
 mod for_each_ref;
+mod hash_object;
 mod log;
 mod ls_tree;
 mod merge_base;
@@ -124,6 +126,7 @@ enum Builtin {
     CountObjects,
     Describe,
     ForEachRef,
+    HashObject,
     Log,
     LsTree,
     MergeBase,
@@ -147,6 +150,7 @@ const COMMANDS: &[(&str, Builtin)] = &[
     ("count-objects", Builtin::CountObjects),
     ("describe", Builtin::Describe),
     ("for-each-ref", Builtin::ForEachRef),
+    ("hash-object", Builtin::HashObject),
     ("log", Builtin::Log),
     ("ls-tree", Builtin::LsTree),
     ("merge-base", Builtin::MergeBase),
@@ -192,6 +196,7 @@ pub fn command_names() -> impl Iterator<Item = (&'static str, Vec<&'static str>)
                 Builtin::CountObjects => count_objects::option_names().collect(),
                 Builtin::Describe => describe::option_names().collect(),
                 Builtin::ForEachRef => for_each_ref::option_names().collect(),
+                Builtin::HashObject => hash_object::option_names().collect(),
                 Builtin::Log => log::option_names().collect(),
                 Builtin::LsTree => ls_tree::option_names().collect(),
                 Builtin::MergeBase => merge_base::option_names().collect(),
@@ -339,6 +344,7 @@ pub fn run(
         Some(Builtin::CountObjects) => count_objects::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::Describe) => describe::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::ForEachRef) => for_each_ref::run(&args[i + 1..], &cx, stdout, stderr),
+        Some(Builtin::HashObject) => hash_object::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::Log) => log::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::LsTree) => ls_tree::run(&args[i + 1..], &cx, stdout, stderr),
         Some(Builtin::MergeBase) => merge_base::run(&args[i + 1..], &cx, stdout, stderr),

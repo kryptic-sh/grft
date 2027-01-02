@@ -497,6 +497,26 @@ impl Odb {
         Ok(false)
     }
 
+    /// This store's own `.pack` files that hold `oid`, for the writer to
+    /// freshen. Packs that cannot be read hold nothing.
+    pub(crate) fn local_packs_holding(&self, oid: &ObjectId) -> Vec<&Path> {
+        let Ok(catalog) = self.pack_catalog() else {
+            return Vec::new();
+        };
+        let indexed = catalog
+            .midx
+            .as_ref()
+            .and_then(|midx| midx.lookup(oid))
+            .and_then(|entry| catalog.midx_packs.get(entry.pack_index as usize))
+            .map(|slot| slot.pack_path.as_path());
+        let rest = catalog
+            .extra_packs
+            .iter()
+            .filter(|slot| slot.index.lookup(oid).is_some())
+            .map(|slot| slot.pack_path.as_path());
+        indexed.into_iter().chain(rest).collect()
+    }
+
     /// Reads and decodes only the object header (`kind` and `size`) for `oid`
     /// from loose or packed storage.
     ///

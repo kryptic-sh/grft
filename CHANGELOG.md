@@ -9,15 +9,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 The new commands read SHA-1 and SHA-256 repositories, with loose or packed
-objects and `files` or `reftable` refs. None of them writes to a repository.
-What git has and grft lacks is refused, in most cases as not implemented; some
-options and revisions get git's error for an unknown one. A `log` or `show`
-format placeholder that git expands and grft does not is refused before anything
-is printed, and one git does not know is printed as written. No command reads
-the content of an object over 64 MiB: `cat-file -p` and `show` refuse one, and
-`verify-pack` fails a pack that holds one, while its type and size can still be
-read.
+objects and `files` or `reftable` refs. Apart from `hash-object -w`, none of
+them writes to a repository. What git has and grft lacks is refused, in most
+cases as not implemented; some options and revisions get git's error for an
+unknown one. A `log` or `show` format placeholder that git expands and grft does
+not is refused before anything is printed, and one git does not know is printed
+as written. No command reads the content of an object over 64 MiB: `cat-file -p`
+and `show` refuse one, and `verify-pack` fails a pack that holds one, while its
+type and size can still be read.
 
+- `grft hash-object` with `-t`, `-w`, `--stdin`, `--stdin-paths`, `--path`,
+  `--no-filters` and `--literally`, checking commits, trees and tags as git
+  does, the blobs a tree's `.gitmodules` and `.gitattributes` entries name
+  included. grft converts no content yet: a file that attributes or
+  `core.autocrlf` may have git convert is refused unless `--no-filters` is
+  given, as is `-w` of a file over `core.bigFileThreshold`.
 - `grft cat-file` with `-t`, `-s`, `-e`, `-p` and `<type> <object>`. The batch
   modes are refused.
 - `grft verify-pack` (`-v`, `-s`, `--object-format`) and `grft count-objects`
@@ -77,10 +83,16 @@ read.
   none of them do `@{upstream}`, `@{push}`, `@{<date>}` or `:<path>` (an index
   entry) resolve yet.
 - The `grft-object` crate (`grft_core::object`): parsers for blobs, trees,
-  commits and tags.
+  commits and tags, `check_object` (with `Checked` and `CheckError`), which
+  refuses the malformed objects `git hash-object` refuses, `check_attributes`,
+  `check_submodule`, `DotFile` and their messages for the blobs a tree names,
+  and `unquote_c_style`.
 - The `grft-odb` crate (`grft_core::odb`): reads loose objects and packs, with
   multi-pack-index, alternates and commit-graph. Objects over 64 MiB are refused
-  unless `Odb::with_max_object_bytes` raises the limit.
+  unless `Odb::with_max_object_bytes` raises the limit. It also writes loose
+  objects: `Odb::write_object` and `Odb::write_object_from`, which takes a
+  reader, with `WriteOptions`, `SharedRepository`, `SharedRepositoryError` and
+  `WriteError`; `hash_object_from` names content from a reader.
 - The `grft-refs` crate (`grft_core::refs`): reads loose refs, `packed-refs`,
   reftable and reflogs, and checks ref names.
 - The `grft-revision` crate (`grft_core::revision`): parses and resolves
@@ -91,12 +103,12 @@ read.
   `BoolOrInt` with `parse_bool_or_int`, `Entry::bool_or_int`,
   `ConfigFile::get_bool_or_int`, `Parser::blob`, `Parser::stdin`,
   `Origin::phrase` and `wildmatch::Flags::pathname`.
-- `grft-repo`: `config::read_config` (with `ReadConfig`, `ConfigSource` and
-  `Loaded`), which reads the config from a chosen source; `config::KeyResolver`
-  and `config::Scope::as_str`; on `Repository`, `include_context` and accessors
-  for `core.quotePath`, `core.abbrev`, `core.commitGraph` and
-  `core.multiPackIndex`; `safe::Interpolation::from_env` and
-  `safe::path_exists`.
+- `grft-repo`: `check_outside_repository`; `config::read_config` (with
+  `ReadConfig`, `ConfigSource` and `Loaded`), which reads the config from a
+  chosen source; `config::KeyResolver` and `config::Scope::as_str`; on
+  `Repository`, `include_context` and accessors for `core.quotePath`,
+  `core.abbrev`, `core.commitGraph` and `core.multiPackIndex`;
+  `safe::Interpolation::from_env` and `safe::path_exists`.
 - `grft-hash`: `ShortId`, an abbreviated object ID, `std::io::Write` for
   `Hasher`, and `parse_shallow` and `read_shallow_file` for the shallow file.
 - `grft-odb`: `Odb::with_shallow_file`, and `Odb::parse_commit`,

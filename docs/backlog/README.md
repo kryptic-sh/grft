@@ -26,6 +26,7 @@ deletes its file and its line.
 - [`config` reads some things differently from git](config-reading-differences.md)
 - [Discovery and `safe.directory` differ from git in corners](discovery-and-safe-directory-differences.md)
 - [The grafts file is not read](grafts.md)
+- [`hash-object` refuses some of what git does](hash-object-refusals.md)
 - [Give grft an install prefix and exec dir of its own](install-prefix.md)
 - [`log` and `show` print some commits differently from git](log-output-differences.md)
 - [Objects over 64 MiB cannot be read](object-size-limit.md)

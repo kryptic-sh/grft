@@ -20,10 +20,10 @@ there are now are in [CONTRIBUTING.md](../CONTRIBUTING.md) "Repo layout". The
 seams still expected from git's own structure, in the order the
 [plans](plan/README.md) reach them:
 
-| Crate (expected) | Owns                                     |
-| ---------------- | ---------------------------------------- |
-| `grft-index`     | The index file and its extensions        |
-| `grft-diff`      | Tree and blob diffs, diff output formats |
+| Crate (expected) | Owns                                      |
+| ---------------- | ----------------------------------------- |
+| `grft-index`     | The index file and its extensions         |
+| `grft-diff`      | Tree and blob diffs, diff output formats  |
 | `grft-protocol`  | Pack protocol v0/v1/v2 and its transports |
 
 A crate is split out when its code exists and has a name, never ahead of it.
@@ -35,8 +35,8 @@ library user depends on one crate; `grft-command` sits on top of it.
 Linux, macOS and Windows from the start, as every kryptic-sh project: grft is
 tested and compared with git on all three. File modes, symlinks,
 case-insensitive filesystems and `core.autocrlf` are to be handled the way git
-handles them on each. Today grft only checks the value of `core.autocrlf`, and
-discovery compares paths case-sensitively
+handles them on each. Today grft converts no file content (`hash-object` refuses
+a file git may convert), and discovery compares paths case-sensitively
 ([item](backlog/discovery-and-safe-directory-differences.md)); work-tree files
 come with the [write path](plan/write-path.md).
 

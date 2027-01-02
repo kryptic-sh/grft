@@ -173,6 +173,7 @@ fn command() -> Command {
         .subcommand(count_objects())
         .subcommand(describe())
         .subcommand(for_each_ref())
+        .subcommand(hash_object())
         .subcommand(log())
         .subcommand(ls_tree())
         .subcommand(merge_base())
@@ -194,6 +195,29 @@ fn for_each_ref() -> Command {
             value("sort", "key", "Field name to sort on")
                 .long("sort")
                 .action(ArgAction::Append),
+        )
+}
+
+fn hash_object() -> Command {
+    Command::new("hash-object")
+        .about("Compute an object ID and optionally write the object")
+        .arg(value("t", "type", "Object type (default blob)").short('t'))
+        .arg(short_flag(
+            "w",
+            'w',
+            "Write the object into the object database",
+        ))
+        .arg(flag("stdin", "Read the object from standard input"))
+        .arg(flag("stdin-paths", "Read file names from standard input"))
+        .arg(flag("no-filters", "Hash the content as it is"))
+        .arg(flag("literally", "Do not check the object's format"))
+        .arg(
+            value(
+                "path",
+                "file",
+                "Process the content as if it were at <file>",
+            )
+            .long("path"),
         )
 }
 

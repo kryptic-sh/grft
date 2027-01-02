@@ -1,4 +1,4 @@
-//! Git object database reading for `grft`.
+//! Git object database reading and loose object writing for `grft`.
 //!
 //! Implements zlib-compressed loose object decoding, packfile (`.pack`) and
 //! pack index (`.idx` v1/v2) parsing with `OFS_DELTA` and `REF_DELTA`
@@ -13,6 +13,7 @@ mod loose;
 pub mod midx;
 pub mod pack;
 mod store;
+mod write;
 
 use std::io;
 
@@ -53,6 +54,13 @@ pub use midx::{
 pub use store::{
     Odb,
     PrefixMatch,
+};
+pub use write::{
+    SharedRepository,
+    SharedRepositoryError,
+    WriteError,
+    WriteOptions,
+    hash_object_from,
 };
 
 /// Maximum number of decompressed bytes read while searching for the NUL

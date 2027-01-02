@@ -6,16 +6,29 @@
 //! SHA-256 objects share one code path.
 
 mod blob;
+mod check;
 mod commit;
 mod header;
 mod ident;
 mod tag;
 mod tree;
+mod unquote;
 
 use std::fmt;
 use std::str::FromStr;
 
 pub use blob::Blob;
+pub use check::{
+    ATTRIBUTES_MAX_BYTES,
+    CheckError,
+    Checked,
+    DotFile,
+    attributes_too_large,
+    check_attributes,
+    check_object,
+    check_submodule,
+    modules_unparsable,
+};
 pub use commit::{
     Commit,
     CommitError,
@@ -40,6 +53,7 @@ pub use tree::{
     TreeError,
     quote_path_c_style,
 };
+pub use unquote::unquote_c_style;
 
 /// One of git's four object types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -5,7 +5,7 @@ status.
 
 - Compatibility oracle: done.
 - Read path: done.
-- [Write path](write-path.md): planned.
+- [Write path](write-path.md): in progress.
 - [Later phases](later-phases.md): outline.
 - CI and release: done.
 - [Refactor](refactor.md): planned, not started.
