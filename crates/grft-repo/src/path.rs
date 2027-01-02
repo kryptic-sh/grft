@@ -540,9 +540,11 @@ pub fn os_error_message(e: &io::Error) -> String {
             return "Invalid argument".into();
         }
     }
+    // Rust gives `EPERM` the kind of `EACCES`, whose words differ.
+    let not_permitted = cfg!(unix) && e.raw_os_error() == Some(1);
     match e.kind() {
         io::ErrorKind::NotFound => "No such file or directory".into(),
-        io::ErrorKind::PermissionDenied => "Permission denied".into(),
+        io::ErrorKind::PermissionDenied if !not_permitted => "Permission denied".into(),
         io::ErrorKind::NotADirectory => "Not a directory".into(),
         io::ErrorKind::IsADirectory => "Is a directory".into(),
         _ => {

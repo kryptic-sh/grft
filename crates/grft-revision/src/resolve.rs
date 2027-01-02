@@ -39,6 +39,7 @@ use search::{
 use tree_path::resolve_tree_path;
 
 use crate::RevisionError;
+use crate::commit::commit_links;
 use crate::spec::{
     PeelKind,
     RangeSpec,
@@ -412,20 +413,7 @@ fn resolve_chain(
                     if !seen.insert(oid) {
                         return Err(RevisionError::CommitCycle(oid));
                     }
-                    let first_parent = if let Some(cg) = odb.commit_graph_entry(&oid) {
-                        cg.parents.first().copied()
-                    } else {
-                        let obj = odb.read_object(&oid)?;
-                        if obj.kind != ObjectType::Commit {
-                            return Err(RevisionError::InvalidObjectType {
-                                oid,
-                                expected: "commit",
-                                actual: obj.kind,
-                            });
-                        }
-                        let commit = Commit::parse(odb.format(), &obj.data)?;
-                        commit.parents.first().copied()
-                    };
+                    let first_parent = commit_links(odb, oid)?.parents.first().copied();
                     oid = first_parent.ok_or(RevisionError::MissingParent { oid, parent: 1 })?;
                 }
                 current = Some(ResolvedRevision {
@@ -595,11 +583,17 @@ fn peel_with_kind(
     match kind {
         PeelKind::Object => {
             let hdr = odb.read_header(&start)?;
+            if hdr.kind == ObjectType::Commit {
+                odb.check_history()?;
+            }
             Ok((start, hdr.kind))
         }
         PeelKind::Tag => {
             let hdr = odb.read_header(&start)?;
             if hdr.kind != ObjectType::Tag {
+                if hdr.kind == ObjectType::Commit {
+                    odb.check_history()?;
+                }
                 return Err(RevisionError::InvalidObjectType {
                     oid: start,
                     expected: "tag",
@@ -608,7 +602,13 @@ fn peel_with_kind(
             }
             Ok((start, ObjectType::Tag))
         }
-        PeelKind::Any => peel_tags_to_non_tag(odb, start),
+        PeelKind::Any => {
+            let (oid, kind) = peel_tags_to_non_tag(odb, start)?;
+            if kind == ObjectType::Commit {
+                odb.check_history()?;
+            }
+            Ok((oid, kind))
+        }
         PeelKind::Commit => {
             let (oid, actual) = peel_tags_to_non_tag(odb, start)?;
             if actual != ObjectType::Commit {
@@ -618,10 +618,14 @@ fn peel_with_kind(
                     actual,
                 });
             }
+            odb.check_history()?;
             Ok((oid, ObjectType::Commit))
         }
         PeelKind::Blob => {
             let (oid, actual) = peel_tags_to_non_tag(odb, start)?;
+            if actual == ObjectType::Commit {
+                odb.check_history()?;
+            }
             if actual != ObjectType::Blob {
                 return Err(RevisionError::InvalidObjectType {
                     oid,
@@ -632,7 +636,10 @@ fn peel_with_kind(
             Ok((oid, ObjectType::Blob))
         }
         PeelKind::Tree => {
-            let tree_oid = peel_to_tree_oid(odb, start)?;
+            let (tree_oid, from_commit) = peel_to_tree_oid(odb, start)?;
+            if from_commit {
+                odb.check_history()?;
+            }
             Ok((tree_oid, ObjectType::Tree))
         }
     }
@@ -674,12 +681,7 @@ fn read_peeled_commit_parents(
     start: ObjectId,
 ) -> Result<(ObjectId, Vec<ObjectId>), RevisionError> {
     let oid = peel_to_commit_oid(odb, start)?;
-    if let Some(cg) = odb.commit_graph_entry(&oid) {
-        return Ok((oid, cg.parents));
-    }
-    let obj = odb.read_object(&oid)?;
-    let parsed = Commit::parse(odb.format(), &obj.data)?;
-    Ok((oid, parsed.parents))
+    Ok((oid, commit_links(odb, oid)?.parents))
 }
 
 pub(crate) fn peel_to_commit_oid(odb: &Odb, start: ObjectId) -> Result<ObjectId, RevisionError> {
@@ -691,20 +693,27 @@ pub(crate) fn peel_to_commit_oid(odb: &Odb, start: ObjectId) -> Result<ObjectId,
             actual: kind,
         });
     }
+    odb.check_history()?;
     Ok(oid)
 }
 
-fn peel_to_tree_oid(odb: &Odb, start: ObjectId) -> Result<ObjectId, RevisionError> {
+/// The tree of `start`, and whether a commit was passed on the way. The tree
+/// is read from the commit's first line, whatever its parents.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "only the tree is taken, which git reads with a shallow file it refuses elsewhere"
+)]
+fn peel_to_tree_oid(odb: &Odb, start: ObjectId) -> Result<(ObjectId, bool), RevisionError> {
     let (oid, kind) = peel_tags_to_non_tag(odb, start)?;
     match kind {
-        ObjectType::Tree => Ok(oid),
+        ObjectType::Tree => Ok((oid, false)),
         ObjectType::Commit => {
             if let Some(cg) = odb.commit_graph_entry(&oid) {
-                return Ok(cg.tree_oid);
+                return Ok((cg.tree_oid, true));
             }
             let obj = odb.read_object(&oid)?;
             let commit = Commit::parse(odb.format(), &obj.data)?;
-            Ok(commit.tree)
+            Ok((commit.tree, true))
         }
         other => Err(RevisionError::InvalidObjectType {
             oid,

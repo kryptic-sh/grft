@@ -10,10 +10,7 @@ use std::collections::{
 };
 
 use grft_hash::ObjectId;
-use grft_object::{
-    Commit,
-    ObjectType,
-};
+use grft_object::ObjectType;
 use grft_odb::{
     Odb,
     OdbError,
@@ -300,7 +297,7 @@ fn load_commit<'a>(
                     actual: obj.kind,
                 });
             }
-            let commit = Commit::parse(odb.format(), &obj.data)?;
+            let commit = odb.parse_commit(&oid, &obj.data)?;
             Ok(entry.insert(CommitInfo {
                 committer_ts: commit.committer.timestamp,
                 author_ts: commit.author.timestamp,

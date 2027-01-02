@@ -197,6 +197,9 @@ pub struct CommitView<'a> {
     pub source: Option<&'a [u8]>,
     /// Whether a left tip of `a...b` reaches the commit (`%m`).
     pub left: bool,
+    /// The parents the commit object names, where `commit` has those of
+    /// history instead: the raw format shows the object's.
+    pub written_parents: Option<&'a [ObjectId]>,
 }
 
 /// Why a commit could not be formatted.
@@ -338,7 +341,7 @@ pub fn format_commit(
             out.extend_from_slice(b"tree ");
             out.extend_from_slice(commit.tree.to_string().as_bytes());
             out.push(b'\n');
-            for parent in &commit.parents {
+            for parent in view.written_parents.unwrap_or(&commit.parents) {
                 out.extend_from_slice(b"parent ");
                 out.extend_from_slice(parent.to_string().as_bytes());
                 out.push(b'\n');

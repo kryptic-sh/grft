@@ -1,0 +1,5 @@
+[submodule "../a"]
+	path = -p
+	url = -u
+	update = !c
+[bad

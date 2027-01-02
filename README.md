@@ -13,13 +13,13 @@ Part of the [kryptic.sh](https://kryptic.sh) suite.
 **Early development: not a replacement for git yet.** grft can read a
 repository, with `cat-file`, `config`, `count-objects`, `describe`,
 `for-each-ref`, `log`, `ls-tree`, `merge-base`, `name-rev`, `rev-list`,
-`rev-parse`, `show`, `show-ref`, `symbolic-ref` and `verify-pack`, each with
-only part of git's options; it also answers `version` and `--exec-path`. Nothing
-writes to a repository yet, there are no diffs, and other git commands are
-refused. The library crates cover hashing, objects, the object database, refs,
-revisions, config files and repositories. The build order is in
-[the plans](docs/plan/README.md), and open work is in
-[the backlog](docs/backlog/README.md).
+`rev-parse`, `show`, `show-ref`, `symbolic-ref` and `verify-pack`, and name and
+store objects with `hash-object`, each with only part of git's options; it also
+answers `version` and `--exec-path`. `hash-object -w` is all that writes to a
+repository, there are no diffs, and other git commands are refused. The library
+crates cover hashing, objects, the object database, refs, revisions, config
+files and repositories. The build order is in [the plans](docs/plan/README.md),
+and open work is in [the backlog](docs/backlog/README.md).
 
 ## What it is for
 

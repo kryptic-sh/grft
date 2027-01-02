@@ -1,0 +1,3 @@
+*.txt text eol=lf
+"*.sh"text
+[attr]m -diff

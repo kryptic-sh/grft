@@ -1,0 +1,439 @@
+# `git hash-object`: object IDs, loose object writing, the checks of trees,
+# commits and tags, and the options, in both SHA-1 and SHA-256. The `repo`
+# check compares every object by content and runs `fsck --strict`.
+
+[[cases]]
+name = "hash_object_writes_files_and_says_their_ids"
+setup = [
+  "init -q",
+  { write = "a", content = "hello\n" },
+  { write = "empty", content = "" },
+  { write = "crlf", content = "a\r\nb\r\n" },
+  { write = "d/zero-byte", content = "a\u0000b" },
+]
+run = [
+  "hash-object a empty crlf d/zero-byte",
+  "hash-object -w a",
+  "hash-object -w -t blob a empty crlf d/zero-byte a",
+  "hash-object -wtblob --no-filters -- crlf",
+  "count-objects",
+]
+
+[[cases]]
+name = "hash_object_reads_stdin_before_the_files"
+setup = ["init -q", { write = "a", content = "file\n" }]
+stdin = "from stdin\r\n"
+run = [
+  "hash-object --stdin",
+  "hash-object a --stdin",
+  "hash-object -w --stdin",
+  "hash-object --stdin --no-stdin a",
+  "hash-object --stdi a",
+]
+
+[[cases]]
+name = "hash_object_reads_paths_from_stdin"
+setup = [
+  "init -q",
+  { write = "a", content = "one\n" },
+  { write = "d/b", content = "two\n" },
+]
+stdin = "a\nd/b\r\n\"d\\057b\"junk\na\u0000rest\nd/b"
+run = [
+  "hash-object --stdin-paths",
+  "hash-object -w --stdin-paths --no-filters",
+]
+
+[[cases]]
+name = "hash_object_stops_at_an_empty_line_of_paths"
+platforms = ["unix"]
+setup = ["init -q", { write = "a", content = "one\n" }]
+stdin = "a\n\na\n"
+run = "hash-object -w --stdin-paths"
+expect_status = 128
+
+[[cases]]
+name = "hash_object_refuses_a_badly_quoted_path"
+setup = ["init -q", { write = "a", content = "one\n" }]
+stdin = "a\n\"a\\q\"\na\n"
+run = "hash-object --stdin-paths"
+expect_status = 128
+
+[[cases]]
+name = "hash_object_takes_paths_from_a_subdirectory"
+setup = [
+  "init -q",
+  { write = "top", content = "top\n" },
+  { write = "sub/a", content = "below\n" },
+]
+cwd = "sub"
+stdin = "top\nsub/a\n"
+run = [
+  "hash-object -w a ../top",
+  "hash-object --stdin-paths",
+]
+
+[[cases]]
+name = "hash_object_stops_at_the_first_file_it_cannot_open"
+platforms = ["unix"]
+setup = ["init -q", { write = "a", content = "one\n" }]
+run = [
+  "hash-object -w a missing a",
+  "hash-object -w \"\"",
+  "hash-object a/b",
+  "hash-object a missing a",
+  "hash-object -t bogus missing",
+  "hash-object --end-of-options -w",
+]
+
+[[cases]]
+name = "hash_object_cannot_hash_a_directory"
+platforms = ["unix"]
+setup = ["init -q", { write = "d/a", content = "one\n" }]
+stdin = "d\n"
+run = [
+  "hash-object d",
+  "hash-object -w d/",
+  "hash-object --no-filters d",
+  "hash-object -w --path=other d",
+  "hash-object --stdin-paths",
+]
+
+[[cases]]
+name = "hash_object_outside_a_repository"
+setup = [{ write = "a", content = "hello\n" }]
+env = { GIT_DEFAULT_HASH = "sha256" }
+formats = ["sha1"]
+run = [
+  "hash-object a",
+  "hash-object --path=x a",
+  "hash-object -w a",
+  "hash-object -w --stdin-paths a",
+  "-c core.compression=99 hash-object a",
+  "-c core.fsync=bogus hash-object a",
+  "-c core.bigFileThreshold=x hash-object a",
+  "hash-object -h",
+]
+
+[[cases]]
+name = "hash_object_in_a_bare_repository"
+setup = ["init -q --bare", { write = "a", content = "hello\n" }]
+formats = ["sha1"]
+run = ["hash-object -w a", "hash-object -w --path=x a"]
+
+[[cases]]
+name = "hash_object_leaves_a_newer_repository_alone"
+setup = [
+  "init -q",
+  { write = "a", content = "hello\n" },
+  "config core.repositoryformatversion 99",
+]
+formats = ["sha1"]
+checks = ["stdout", "stderr", "status"]
+run = ["hash-object a", "hash-object -w a"]
+
+[[cases]]
+name = "hash_object_options_that_do_not_go_together"
+setup = ["init -q", { write = "a", content = "x\n" }]
+run = [
+  "hash-object --stdin-paths --stdin --path=x a",
+  "hash-object --stdin-paths --path=x a",
+  "hash-object --stdin-paths --path=x",
+  "hash-object --stdin-paths --path=x --no-filters",
+  "hash-object --path=x --no-filters --stdin --stdin",
+  "hash-object --stdin --stdin --stdin-paths",
+  "hash-object --stdin --stdin",
+  "hash-object --path=x --no-filters a",
+  "hash-object --path=x --no-path --no-filters a",
+  "hash-object --path=x --filters a",
+]
+
+[[cases]]
+name = "hash_object_reads_its_command_line_as_git_does"
+setup = ["init -q", { write = "a", content = "x\n" }]
+run = [
+  "hash-object",
+  "hash-object -w --",
+  "hash-object -h",
+  "hash-object a -wh",
+  "hash-object --help-all",
+  "hash-object --bogus",
+  "hash-object -x",
+  "hash-object -é",
+  "hash-object -w-foo a",
+  "hash-object -w-",
+  "hash-object -t",
+  "hash-object --path",
+  "hash-object --stdin=1",
+  "hash-object --filters=1",
+  "hash-object --fil=1",
+  "hash-object --no-path=1",
+  "hash-object --st",
+  "hash-object --no",
+  "hash-object --n",
+  "hash-object --no-",
+  "hash-object --no-s",
+  "hash-object --=x",
+  "hash-object --no-=x",
+  "hash-object --no=x",
+  "hash-object --n=x",
+  "hash-object --no-n",
+  "hash-object --no-no",
+  "hash-object --f a",
+  "hash-object --no-f a",
+  "hash-object --no-no- a",
+  "hash-object --l --p=x a",
+  "hash-object a -w",
+]
+
+[[cases]]
+name = "hash_object_reads_the_type_only_for_an_object"
+setup = ["init -q", { write = "a", content = "x\n" }]
+run = [
+  "hash-object -t bogus",
+  "hash-object -t bogus a",
+  "hash-object -t Blob --literally a",
+  "hash-object -t \"\" a",
+]
+
+[[cases]]
+name = "hash_object_takes_well_formed_objects"
+setup = [
+  "init -q",
+  { write = "a", content = "hello\n" },
+  "add a",
+  "commit -q -m one",
+  "tag -a -m two v1",
+  { write = "none", content = "" },
+]
+run = [
+  "hash-object -w -t tree none",
+  "hash-object -w none",
+  "hash-object -w -t commit --path=a none --literally",
+]
+
+[[cases]]
+name = "hash_object_refuses_malformed_commits"
+setup = [
+  "init -q",
+  { write = "empty", content = "" },
+  { write = "junk", content = "junk\n" },
+  { write = "zero", content = "tree \u0000" },
+  { write = "tree", content = "tree abc\n" },
+]
+run = [
+  "hash-object -t commit empty",
+  "hash-object -t commit junk",
+  "hash-object -w -t commit zero",
+  "hash-object -t commit tree",
+  "hash-object -t tag empty",
+  "hash-object -t tag junk",
+  "hash-object -w -t commit --literally junk",
+]
+
+[[cases]]
+name = "hash_object_checks_each_part_of_a_sha1_commit"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "ok", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +0000\ncommitter C <c@x> 1 +0000\n\nm\n" },
+  { write = "parent", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent x\n" },
+  { write = "noauthor", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\n" },
+  { write = "authors", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +0000\nauthor A <a@x> 1 +0000\n\n" },
+  { write = "date", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 01 +0000\n\n" },
+  { write = "zone", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +000\n\n" },
+  { write = "email", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a\n\n" },
+  { write = "committer", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +0000\n\n" },
+  { write = "body", content = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@x> 1 +0000\ncommitter C <c@x> 1 +0000\n\nm\u0000\n" },
+]
+run = [
+  "hash-object -w -t commit ok",
+  "hash-object -t commit parent",
+  "hash-object -t commit noauthor",
+  "hash-object -t commit authors",
+  "hash-object -t commit date",
+  "hash-object -t commit zone",
+  "hash-object -t commit email",
+  "hash-object -t commit committer",
+  "hash-object -t commit body",
+]
+
+[[cases]]
+name = "hash_object_checks_each_part_of_a_sha1_tag"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "ok", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype tree\ntag v1\ntagger T <t@x> 1 +0000\n\nm\n" },
+  { write = "type", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype trees\n" },
+  { write = "name", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype tree\ntag a..b\u0001\n" },
+  { write = "untagged", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype tree\ntag v1\n\n" },
+  { write = "tagger", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype tree\ntag v1\ntagger T\n\n" },
+  { write = "signed", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype tree\ntag v1\ntagger T\ngpgsig x\n y\n" },
+  { write = "taken", content = "object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype tree\ntag v1\ntagger T\nmore x\n" },
+]
+run = [
+  "hash-object -w -t tag ok",
+  "hash-object -t tag type",
+  "hash-object -t tag name",
+  "hash-object -t tag untagged",
+  "hash-object -t tag tagger",
+  "hash-object -t tag signed",
+  "hash-object -w -t tag taken",
+]
+
+# A tree holds raw object IDs; bytes 0x11 are one in either format, and
+# these files are written for SHA-1's twenty.
+[[cases]]
+name = "hash_object_checks_the_entries_of_a_sha1_tree"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "behind", content = "120000 x\\.git\u200cmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "twice-named", content = "120000 .gitattributes:\\.gitmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011120000 .gitmodules:\\.gitmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "prefix", content = "40000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a/b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "forgotten", content = "100644 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a.x\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 b.x\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a.y\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "ok", content = "100644 a.c\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "modes", content = "100664 b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011040000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "names", content = "100644 .\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 ..\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 GIT~1\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a/b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "links", content = "120000 .gitignore\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011120000 g~123456\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "twice", content = "100644 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a.x\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 ab\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 a.y\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u001140000 a\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "short", content = "100664 b\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011zz" },
+  { write = "empty-name", content = "040000 ..\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100644 \u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+]
+run = [
+  "hash-object -t tree ok",
+  "hash-object -t tree modes",
+  "hash-object -t tree names",
+  "hash-object -t tree links",
+  "hash-object -t tree twice",
+  "hash-object -t tree short",
+  "hash-object -w -t tree empty-name",
+  "hash-object -t tree behind",
+  "hash-object -t tree twice-named",
+  "hash-object -t tree prefix",
+  "hash-object -t tree forgotten",
+]
+
+[[cases]]
+name = "hash_object_keeps_an_object_that_is_there"
+setup = [
+  "init -q",
+  { write = "a", content = "hello\n" },
+  { write = "b", content = "new\n" },
+  "add a",
+  "commit -q -m one",
+  "repack -a -d -q",
+]
+run = [
+  "-c core.sharedRepository=x hash-object -w a",
+  "count-objects -v",
+  "-c core.sharedRepository=x hash-object -w b",
+  "-c core.sharedRepository=3 hash-object -w b",
+  "count-objects -v",
+]
+
+[[cases]]
+name = "hash_object_keeps_an_object_an_alternate_has"
+setup = [
+  "init -q --bare other",
+  "init -q",
+  { write = "a", content = "hello\n" },
+  "--git-dir=other hash-object -w a",
+  { write = ".git/objects/info/alternates", content = "../../other/objects\n" },
+]
+formats = ["sha1"]
+run = ["hash-object -w a", "count-objects"]
+
+[[cases]]
+name = "hash_object_writes_into_git_object_directory"
+# What is written stays under `.git`: the files outside it are compared byte
+# for byte, and compressed objects need not be.
+setup = ["init -q", { write = "a", content = "hello\n" }]
+env = { GIT_OBJECT_DIRECTORY = ".git/od" }
+run = ["hash-object -w a", "cat-file -p ce013625030ba8dba906f756967f9e9ca394464a"]
+
+[[cases]]
+name = "hash_object_takes_its_settings"
+setup = ["init -q", { write = "a", content = "hello\n" }]
+run = [
+  "-c core.compression=0 hash-object -w a",
+  "-c core.looseCompression=9 -c core.fsync=all hash-object -w --stdin",
+  "-c core.createObject=rename -c core.sharedRepository=group hash-object -w -t tree --stdin",
+  "-c core.bigFileThreshold=1 hash-object a",
+  "-c core.bigFileThreshold=-1 hash-object a",
+  "-c core.bigFileThreshold=-1 hash-object --stdin",
+  "-c core.autocrlf=true hash-object a",
+  "-c core.autocrlf=true -c core.safecrlf=false hash-object -w a",
+  "-c core.autocrlf=input hash-object -w a",
+  "-c core.autocrlf=true hash-object --no-filters a",
+  "-c core.autocrlf=x hash-object a",
+  "-c core.compression=x hash-object a",
+  "-c filter.x.clean hash-object --stdin",
+  "-c core.fsync=none -c core.fsyncObjectFiles=true hash-object -w a",
+  "-c core.attributesfile=:(optional)missing hash-object a",
+  "-c core.excludesfile=~grft-no-such-user/x hash-object --no-filters a",
+]
+
+# Attributes that only mark files binary or for diffs convert nothing, and
+# no attribute file is read without a path.
+[[cases]]
+name = "hash_object_ignores_attributes_that_convert_nothing"
+setup = [
+  "init -q",
+  { write = ".gitattributes", content = "*.bin binary\n*.rtf diff=astextplain\n* export-ignore\n" },
+  { write = "a", content = "a\r\n" },
+]
+run = ["hash-object -w a", "hash-object --path=b.bin a"]
+
+[[cases]]
+name = "hash_object_without_filters_passes_attributes_by"
+setup = [
+  "init -q",
+  { write = ".gitattributes", content = "* text ident\n" },
+  { write = "a", content = "$Id: x $\r\n" },
+]
+stdin = "a\r\n"
+run = [
+  "hash-object -w --no-filters a",
+  "hash-object -w --stdin",
+  "hash-object -t tag --literally a",
+  "hash-object --no-filters --stdin",
+]
+
+# A tree may name blobs git looks into. It says what it finds and takes the
+# tree all the same. Every ID here is all ASCII, so that a TOML string can
+# hold it: the contents end in a number searched for that.
+[[cases]]
+name = "hash_object_checks_the_blobs_a_sha1_tree_names"
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "modules", content = "[submodule \"../a\"]\n\tpath = -p\n\turl = -u\n\tupdate = !c\n[submodule \"b\"]\n\turl = https://example.com/b.git\n[bad\n# 787811\n" },
+  { write = "attributes", content = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n# 120143\n" },
+  { write = "inner", content = "100644 f247951\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "both", content = "100644 .gitattributes\u0000v\u001e\u000ffm\u000dI6&3FB]9\u001e\u0017}I1g100644 .gitmodules\u0000{\u00037F<\u0011H!'>H-\u0002!a|>6HZ" },
+  { write = "absent", content = "100644 .gitattributes\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011100755 .gitmodules\u0000\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011\u0011" },
+  { write = "notblob", content = "40000 .gitmodules\u0000\u000d-&n*d0>*\u0012?\u0016#\u001fZ;\\\u001en\u000c" },
+  { write = "alias", content = "100644 GI7EBA~1\u0000{\u00037F<\u0011H!'>H-\u0002!a|>6HZ" },
+  "hash-object -w modules attributes",
+  "hash-object -w --literally -t tree inner",
+]
+run = [
+  "hash-object -t tree both",
+  "hash-object -t tree absent",
+  "hash-object -t tree notblob",
+  "hash-object -w -t tree alias both",
+]
+
+# The message ends with what the OS says.
+[[cases]]
+name = "hash_object_cannot_write_into_what_is_no_directory"
+platforms = ["unix"]
+formats = ["sha1"]
+setup = [
+  "init -q",
+  { write = "a", content = "hello\n" },
+  { write = ".git/objects/ce", content = "" },
+]
+run = "hash-object -w a"
+expect_status = 128

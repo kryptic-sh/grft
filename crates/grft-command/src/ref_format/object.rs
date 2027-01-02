@@ -63,14 +63,21 @@ pub(super) fn load(odb: &Odb, oid: ObjectId, content: bool) -> Result<Object, Od
     Ok(object)
 }
 
-/// Why an object's headers are no good: git's `error:` line, if it has one.
-pub(super) struct Bogus(pub Option<Vec<u8>>);
+/// Why an object's headers are no good.
+pub(super) enum Bogus {
+    /// git's `error:` line for the headers, if it has one.
+    Headers(Option<Vec<u8>>),
+    /// The parents history gives a commit could not be learnt.
+    History(OdbError),
+}
 
-/// Checks a commit's or tag's headers, then cuts the content at its NUL.
-pub(super) fn check(format: ObjectFormat, mut object: Object) -> Result<Object, Bogus> {
+/// Checks a commit's or tag's headers, then cuts the content at its NUL. A
+/// commit gets the parents history gives it.
+pub(super) fn check(odb: &Odb, mut object: Object) -> Result<Object, Bogus> {
     let oid = object.oid;
+    let format = oid.format();
     object.header = match object.kind {
-        ObjectType::Commit => commit_header(format, &oid, &object.content)?,
+        ObjectType::Commit => commit_header(odb, &oid, &object.content)?,
         ObjectType::Tag => tag_header(format, &oid, &object.content)?,
         ObjectType::Tree | ObjectType::Blob => Header::Other,
     };
@@ -88,8 +95,9 @@ fn oid_line<'a>(format: ObjectFormat, data: &'a [u8], name: &[u8]) -> Option<(Ob
     Some((oid, rest.strip_prefix(b"\n")?))
 }
 
-fn commit_header(format: ObjectFormat, oid: &ObjectId, data: &[u8]) -> Result<Header, Bogus> {
-    let complain = |what: &str| Bogus(Some(format!("{what} {oid}").into_bytes()));
+fn commit_header(odb: &Odb, oid: &ObjectId, data: &[u8]) -> Result<Header, Bogus> {
+    let format = odb.format();
+    let complain = |what: &str| Bogus::Headers(Some(format!("{what} {oid}").into_bytes()));
     // The tree line must be there at its length, with something after it,
     // before its ID is looked at.
     let line_len = b"tree \n".len() + format.hex_len();
@@ -111,6 +119,7 @@ fn commit_header(format: ObjectFormat, oid: &ObjectId, data: &[u8]) -> Result<He
         parents.push(parent);
         rest = after;
     }
+    let parents = odb.history_parents(oid, parents).map_err(Bogus::History)?;
     Ok(Header::Commit { tree, parents })
 }
 
@@ -129,12 +138,12 @@ fn text_line<'a>(data: &'a [u8], name: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
 
 fn tag_header(format: ObjectFormat, oid: &ObjectId, data: &[u8]) -> Result<Header, Bogus> {
     if data.len() < format.hex_len() + TAG_MIN_EXTRA_BYTES {
-        return Err(Bogus(None));
+        return Err(Bogus::Headers(None));
     }
-    let (target, rest) = oid_line(format, data, b"object").ok_or(Bogus(None))?;
-    let (kind, rest) = text_line(rest, b"type").ok_or(Bogus(None))?;
+    let (target, rest) = oid_line(format, data, b"object").ok_or(Bogus::Headers(None))?;
+    let (kind, rest) = text_line(rest, b"type").ok_or(Bogus::Headers(None))?;
     if kind.len() >= TAG_TYPE_LINE_END {
-        return Err(Bogus(None));
+        return Err(Bogus::Headers(None));
     }
     let kind = kind.split(|&b| b == 0).next().unwrap_or_default();
     let Ok(kind) = ObjectType::from_bytes(kind) else {
@@ -145,9 +154,9 @@ fn tag_header(format: ObjectFormat, oid: &ObjectId, data: &[u8]) -> Result<Heade
             oid.to_string().as_bytes(),
         ]
         .concat();
-        return Err(Bogus(Some(message)));
+        return Err(Bogus::Headers(Some(message)));
     };
-    let (name, _) = text_line(rest, b"tag").ok_or(Bogus(None))?;
+    let (name, _) = text_line(rest, b"tag").ok_or(Bogus::Headers(None))?;
     let name = name.split(|&b| b == 0).next().unwrap_or_default();
     Ok(Header::Tag {
         target,
@@ -158,9 +167,13 @@ fn tag_header(format: ObjectFormat, oid: &ObjectId, data: &[u8]) -> Result<Heade
 
 /// git's failure for the object `oid` of the ref `refname`.
 pub(super) fn parse_failure(oid: &ObjectId, refname: &[u8], bogus: Bogus) -> FieldError {
+    let error = match bogus {
+        Bogus::Headers(error) => error,
+        Bogus::History(err) => return FieldError::fatal(err.to_string().into_bytes()),
+    };
     let hex = oid.to_string();
     FieldError {
-        error: bogus.0,
+        error,
         fatal: [
             b"parse_object_buffer failed on ",
             hex.as_bytes(),
@@ -194,7 +207,7 @@ pub(super) fn packed_peeled(
     if !content {
         return Ok(object);
     }
-    check(oid.format(), object).map_err(|bogus| parse_failure(&oid, refname, bogus))
+    check(odb, object).map_err(|bogus| parse_failure(&oid, refname, bogus))
 }
 
 /// The first object past the tag `tag` and the tags it points at, with its
@@ -205,7 +218,6 @@ pub(super) fn peel(
     content: bool,
     refname: &[u8],
 ) -> Result<Object, FieldError> {
-    let format = tag.oid.format();
     let bad_tag = |error| FieldError {
         error,
         fatal: b"bad tag".to_vec(),
@@ -239,9 +251,12 @@ pub(super) fn peel(
                 return Ok(object);
             }
             let oid = object.oid;
-            return check(format, object).map_err(|bogus| parse_failure(&oid, refname, bogus));
+            return check(odb, object).map_err(|bogus| parse_failure(&oid, refname, bogus));
         }
-        let object = check(format, object).map_err(|bogus| bad_tag(bogus.0))?;
+        let object = check(odb, object).map_err(|bogus| match bogus {
+            Bogus::Headers(error) => bad_tag(error),
+            Bogus::History(err) => FieldError::fatal(err.to_string().into_bytes()),
+        })?;
         let Header::Tag {
             target: next, kind, ..
         } = object.header

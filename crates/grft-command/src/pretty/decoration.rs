@@ -14,6 +14,8 @@ use crate::peel_tag;
 /// Kind of ref decoration attached to a commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecorationKind {
+    /// A commit the shallow file lists.
+    Grafted,
     Head,
     HeadBranch,
     Branch,
@@ -30,12 +32,23 @@ pub struct Decoration {
     pub full_name: Vec<u8>,
 }
 
-/// Loads commit decorations from `store` and `odb` mapped by target OID.
+/// Loads commit decorations from `store` and `odb` mapped by target OID. A
+/// commit the shallow file lists is decorated `grafted`, before any ref.
 pub fn load_decorations(
     store: &RefStore,
     odb: &Odb,
 ) -> Result<HashMap<ObjectId, Vec<Decoration>>, String> {
     let mut map: HashMap<ObjectId, Vec<Decoration>> = HashMap::new();
+
+    // An ID that is no commit here is never looked up.
+    let shallow = odb.shallow_commits().map_err(|e| e.to_string())?;
+    for &oid in shallow.into_iter().flatten() {
+        map.entry(oid).or_default().push(Decoration {
+            kind: DecorationKind::Grafted,
+            short_name: b"grafted".to_vec(),
+            full_name: b"grafted".to_vec(),
+        });
+    }
 
     let head_raw = store.read_raw(b"HEAD").map_err(|e| e.to_string())?;
     let head_resolved = store.resolve(b"HEAD").map_err(|e| e.to_string())?;
@@ -158,6 +171,7 @@ pub(super) fn write_decorations(
         };
         match dec.kind {
             DecorationKind::Head => out.extend_from_slice(b"HEAD"),
+            DecorationKind::Grafted => out.extend_from_slice(name),
             DecorationKind::HeadBranch => {
                 out.extend_from_slice(b"HEAD");
                 out.extend_from_slice(&style.pointer);

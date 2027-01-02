@@ -9,15 +9,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 The new commands read SHA-1 and SHA-256 repositories, with loose or packed
-objects and `files` or `reftable` refs. None of them writes to a repository.
-What git has and grft lacks is refused, in most cases as not implemented; some
-options and revisions get git's error for an unknown one. A `log` or `show`
-format placeholder that git expands and grft does not is refused before anything
-is printed, and one git does not know is printed as written. No command reads
-the content of an object over 64 MiB: `cat-file -p` and `show` refuse one, and
-`verify-pack` fails a pack that holds one, while its type and size can still be
-read.
+objects and `files` or `reftable` refs. Apart from `hash-object -w`, none of
+them writes to a repository. What git has and grft lacks is refused, in most
+cases as not implemented; some options and revisions get git's error for an
+unknown one. A `log` or `show` format placeholder that git expands and grft does
+not is refused before anything is printed, and one git does not know is printed
+as written. No command reads the content of an object over 64 MiB: `cat-file -p`
+and `show` refuse one, and `verify-pack` fails a pack that holds one, while its
+type and size can still be read.
 
+- `grft hash-object` with `-t`, `-w`, `--stdin`, `--stdin-paths`, `--path`,
+  `--no-filters` and `--literally`, checking commits, trees and tags as git
+  does, the blobs a tree's `.gitmodules` and `.gitattributes` entries name
+  included. grft converts no content yet: a file that attributes or
+  `core.autocrlf` may have git convert is refused unless `--no-filters` is
+  given, as is `-w` of a file over `core.bigFileThreshold`.
 - `grft cat-file` with `-t`, `-s`, `-e`, `-p` and `<type> <object>`. The batch
   modes are refused.
 - `grft verify-pack` (`-v`, `-s`, `--object-format`) and `grft count-objects`
@@ -65,6 +71,11 @@ read.
   `--worktree`, `-f`, `--blob`), includes, `--type` (`bool`, `int`,
   `bool-or-int`, `path`, `color`), `--default`, `-z`, `--name-only`,
   `--show-origin` and `--show-scope`. Writing and value patterns are refused.
+- The history commands stop at the edge of a shallow clone: a commit the shallow
+  file (`GIT_SHALLOW_FILE`, else `<common dir>/shallow`) lists has no parents,
+  whether or not they are there, and no commit-graph is read. A malformed file
+  is refused with git's message. `%d`, `%D` and `%(decorate)` mark a listed
+  commit `grafted`.
 - `grft rev-parse` resolves revisions and ranges, such as `HEAD~2`, `v1^{tree}`,
   `HEAD:path`, `@{-1}`, `:/text`, abbreviated object IDs and `a...b`, and takes
   `--verify`, `-q`, `--short`, `--symbolic`, `--symbolic-full-name` and
@@ -72,10 +83,17 @@ read.
   none of them do `@{upstream}`, `@{push}`, `@{<date>}` or `:<path>` (an index
   entry) resolve yet.
 - The `grft-object` crate (`grft_core::object`): parsers for blobs, trees,
-  commits and tags.
+  commits and tags, `check_object` (with `Checked` and `CheckError`), which
+  refuses the malformed objects `git hash-object` refuses, `check_attributes`,
+  `check_submodule`, `DotFile` and their messages for the blobs a tree names,
+  `scan_attributes` (with `AttributesScan`), which says whether an attributes
+  file may have git convert or warn, and `unquote_c_style`.
 - The `grft-odb` crate (`grft_core::odb`): reads loose objects and packs, with
   multi-pack-index, alternates and commit-graph. Objects over 64 MiB are refused
-  unless `Odb::with_max_object_bytes` raises the limit.
+  unless `Odb::with_max_object_bytes` raises the limit. It also writes loose
+  objects: `Odb::write_object` and `Odb::write_object_from`, which takes a
+  reader, with `WriteOptions`, `SharedRepository`, `SharedRepositoryError` and
+  `WriteError`; `hash_object_from` names content from a reader.
 - The `grft-refs` crate (`grft_core::refs`): reads loose refs, `packed-refs`,
   reftable and reflogs, and checks ref names.
 - The `grft-revision` crate (`grft_core::revision`): parses and resolves
@@ -86,20 +104,26 @@ read.
   `BoolOrInt` with `parse_bool_or_int`, `Entry::bool_or_int`,
   `ConfigFile::get_bool_or_int`, `Parser::blob`, `Parser::stdin`,
   `Origin::phrase` and `wildmatch::Flags::pathname`.
-- `grft-repo`: `config::read_config` (with `ReadConfig`, `ConfigSource` and
-  `Loaded`), which reads the config from a chosen source; `config::KeyResolver`
-  and `config::Scope::as_str`; on `Repository`, `include_context` and accessors
-  for `core.quotePath`, `core.abbrev`, `core.commitGraph` and
-  `core.multiPackIndex`; `safe::Interpolation::from_env` and
-  `safe::path_exists`.
-- `grft-hash`: `ShortId`, an abbreviated object ID, and `std::io::Write` for
-  `Hasher`.
+- `grft-repo`: `check_outside_repository`; `config::read_config` (with
+  `ReadConfig`, `ConfigSource` and `Loaded`), which reads the config from a
+  chosen source; `config::KeyResolver` and `config::Scope::as_str`; on
+  `Repository`, `include_context` and accessors for `core.quotePath`,
+  `core.abbrev`, `core.commitGraph` and `core.multiPackIndex`;
+  `safe::Interpolation::from_env` and `safe::path_exists`.
+- `grft-hash`: `ShortId`, an abbreviated object ID, `std::io::Write` for
+  `Hasher`, and `parse_shallow` and `read_shallow_file` for the shallow file.
+- `grft-odb`: `Odb::with_shallow_file`, and `Odb::parse_commit`,
+  `parse_commit_with_written`, `history_parents`, `shallow_commits` and
+  `check_history`, which give a commit the parents history sees.
+  `Repository::shallow_file` in `grft-repo` names the file.
 
 ### Changed
 
 - **Breaking:** `grft_config::wildmatch::Flags` has a new `pathname` field, so a
   `Flags { casefold }` literal no longer compiles. Add `..Flags::default()`,
   which matches paths as before.
+- **Breaking:** `grft_repo::ShallowError` is an enum, with `BadLine` for the
+  line it held and `TooLarge` for a file over `SHALLOW_FILE_MAX_BYTES`.
 - The "not implemented" message names the command or option that was refused,
   instead of saying that no git commands are implemented.
 - The shell completions and man pages cover the new commands, and `--man-dir`
@@ -107,6 +131,8 @@ read.
 
 ### Fixed
 
+- An operation the system does not permit (`EPERM`) is reported as
+  `Operation not permitted`, as git reports it, not as `Permission denied`.
 - On Windows, `HOME` is used as it is set, as git uses it, for the name of
   `<HOME>/.config/git/config` in messages that name that file, and where the
   owner check compares a directory with it; only `~` expansion turns its

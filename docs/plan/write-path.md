@@ -27,11 +27,12 @@ cases matching git in both object formats and with the
 [snapshot](#the-oracles-snapshot) section for what it writes. One that turns out
 too big for a single review is split.
 
-1. **Loose object writing:** `hash-object` (`-w`, `-t`, `--stdin`,
-   `--stdin-paths`, `--literally`, `--path` without filters). Objects are
-   compared by content, since `zlib-rs` and git's zlib compress differently. A
-   blob over `core.bigFileThreshold` goes into a pack in git; that waits for
-   slice 12.
+1. **Loose object writing** (done; what it refuses is in the
+   [backlog](../backlog/hash-object-refusals.md))**:** `hash-object` (`-w`,
+   `-t`, `--stdin`, `--stdin-paths`, `--literally`, `--path` without filters).
+   Objects are compared by content, since `zlib-rs` and git's zlib compress
+   differently. A blob over `core.bigFileThreshold` goes into a pack in git;
+   that waits for slice 12.
 2. **Config writing:** set, unset, add, replace, and renaming and removing a
    section, keeping the rest of the file's bytes as git keeps them. It comes
    before `init`, which writes a config file.

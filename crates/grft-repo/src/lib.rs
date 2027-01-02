@@ -37,8 +37,6 @@ pub use discover::{
     Options,
     REPORT_LINE_MAX,
     Repository,
-    SHALLOW_PIECE_MAX,
-    ShallowError,
     Warning,
     discover,
     discover_with_warnings,
@@ -53,6 +51,11 @@ pub use format::{
     FormatError,
     RefStorage,
 };
+/// The shallow file, which [`Repository::is_shallow`] reads.
+pub use grft_hash::{
+    SHALLOW_PIECE_MAX,
+    ShallowError,
+};
 pub use search::{
     ceilings,
     longest_ceiling,
@@ -61,4 +64,5 @@ pub use settings::{
     SettingError,
     SettingProblem,
     VariableSource,
+    check_outside_repository,
 };

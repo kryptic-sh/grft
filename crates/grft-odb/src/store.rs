@@ -1,6 +1,8 @@
 //! Filesystem object database (loose objects, packfiles, MIDX, alternates,
 //! and commit-graph).
 
+mod history;
+
 use std::collections::{
     BTreeSet,
     HashSet,
@@ -20,6 +22,7 @@ use grft_hash::{
     MIN_SHORT_ID_LEN,
     ObjectFormat,
     ObjectId,
+    ShallowError,
     ShortId,
 };
 use grft_object::ObjectType;
@@ -132,6 +135,8 @@ pub struct Odb {
     packs: OnceLock<PackCatalog>,
     alternates: OnceLock<Vec<Self>>,
     commit_graph: OnceLock<Option<CommitGraph>>,
+    shallow_file: Option<PathBuf>,
+    shallow: OnceLock<Result<Option<HashSet<ObjectId>>, ShallowError>>,
 }
 
 impl PartialEq for Odb {
@@ -142,6 +147,7 @@ impl PartialEq for Odb {
             && self.use_midx == other.use_midx
             && self.use_commit_graph == other.use_commit_graph
             && self.extra_alternate_dirs == other.extra_alternate_dirs
+            && self.shallow_file == other.shallow_file
     }
 }
 
@@ -150,6 +156,9 @@ impl Eq for Odb {}
 impl Odb {
     /// Opens an object database at `objects_dir` using `format` and
     /// [`DEFAULT_OBJECT_MAX_BYTES`].
+    ///
+    /// It knows of no shallow file: for a repository's history, name one with
+    /// [`Self::with_shallow_file`].
     pub fn open(objects_dir: impl Into<PathBuf>, format: ObjectFormat) -> Self {
         Self {
             objects_dir: objects_dir.into(),
@@ -161,7 +170,18 @@ impl Odb {
             packs: OnceLock::new(),
             alternates: OnceLock::new(),
             commit_graph: OnceLock::new(),
+            shallow_file: None,
+            shallow: OnceLock::new(),
         }
+    }
+
+    /// Names the repository's shallow file, which need not exist: the commits
+    /// it lists have no parents, and while it can be opened no commit-graph
+    /// is used. It is read when history first is.
+    pub fn with_shallow_file(mut self, file: Option<PathBuf>) -> Self {
+        self.shallow_file = file;
+        self.shallow = OnceLock::new();
+        self
     }
 
     /// Sets the maximum uncompressed object payload size accepted by
@@ -248,6 +268,8 @@ impl Odb {
                     packs: OnceLock::new(),
                     alternates: empty_alts,
                     commit_graph: OnceLock::new(),
+                    shallow_file: None,
+                    shallow: OnceLock::new(),
                 }
             })
             .collect();
@@ -260,9 +282,15 @@ impl Odb {
     /// call.
     ///
     /// Returns `None` if `core.commitGraph` is disabled, no valid commit-graph
-    /// exists, or `oid` is not present in the graph.
+    /// exists, `oid` is not present in the graph, or the shallow file can be
+    /// opened: the graph holds the parents the commits name, and git reads
+    /// none in a shallow repository.
     pub fn commit_graph_entry(&self, oid: &ObjectId) -> Option<CommitGraphEntry> {
         if !self.use_commit_graph || oid.format() != self.format {
+            return None;
+        }
+        // A malformed file is reported by whatever then reads the commit.
+        if !matches!(self.shallow_commits(), Ok(None)) {
             return None;
         }
         if let Some(entry) = self.local_commit_graph().and_then(|cg| cg.lookup(oid)) {
@@ -467,6 +495,26 @@ impl Odb {
             }
         }
         Ok(false)
+    }
+
+    /// This store's own `.pack` files that hold `oid`, for the writer to
+    /// freshen. Packs that cannot be read hold nothing.
+    pub(crate) fn local_packs_holding(&self, oid: &ObjectId) -> Vec<&Path> {
+        let Ok(catalog) = self.pack_catalog() else {
+            return Vec::new();
+        };
+        let indexed = catalog
+            .midx
+            .as_ref()
+            .and_then(|midx| midx.lookup(oid))
+            .and_then(|entry| catalog.midx_packs.get(entry.pack_index as usize))
+            .map(|slot| slot.pack_path.as_path());
+        let rest = catalog
+            .extra_packs
+            .iter()
+            .filter(|slot| slot.index.lookup(oid).is_some())
+            .map(|slot| slot.pack_path.as_path());
+        indexed.into_iter().chain(rest).collect()
     }
 
     /// Reads and decodes only the object header (`kind` and `size`) for `oid`

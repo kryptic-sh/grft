@@ -217,6 +217,10 @@ pub fn run(args: &[OsString], cx: &Context, stdout: &mut dyn Write, stderr: &mut
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "only the tree is taken, which git reads with a shallow file it refuses elsewhere"
+)]
 fn read_peeled(
     odb: &Odb,
     repo: &Repository,
